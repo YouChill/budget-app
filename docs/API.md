@@ -113,7 +113,7 @@ Metody jak wyżej, z jedną różnicą: **POST to upsert** po `(kontrahent, doku
 
 - Pole przysłane z wartością → nadpisuje. Pole opcjonalne przysłane jako `null` lub `""` → zapisuje `NULL` (wyjątek: `status` i `sposob` są NOT NULL — jawny `null` daje `400`; pomiń pole, by zachować obecną wartość).
 - Nowy rekord bez `status`/`sposob` dostaje domyślne `otwarte`/`przelew`.
-- Ten sam `(kontrahent, dokument)` dwa razy w jednej paczce (po normalizacji: małe litery, bez spacji na brzegach) → `400` z indeksami rekordów, nic nie jest zapisywane.
+- Ten sam `(kontrahent, dokument)` dwa razy w jednej paczce (po normalizacji: małe litery, bez spacji na brzegach) → `400` z indeksami rekordów, nic nie jest zapisywane (do #179 baza odrzucała taką paczkę błędem `500`).
 - Jak to działa: API dzieli paczkę na grupy rekordów o identycznym zestawie pól i wykonuje osobny upsert na grupę. Paczka jednorodna (i pojedynczy rekord) to jedno wywołanie i jedna transakcja bazy. Paczka mieszana to kilka transakcji: cała walidacja odbywa się przed pierwszym zapisem, ale gdyby zapis kolejnej grupy się nie powiódł (awaria bazy, wygasły token), odpowiedź błędu zawiera `details: {"czesciowy_zapis": true, "zapisane": [indeksy], "niezapisane": [indeksy]}`. Upsert jest idempotentny, więc można bezpiecznie ponowić całą paczkę.
 
 Parametry listy: `status` (`otwarte`/`oplacone`/`anulowane`), `kontrahent`, `od`/`do` (po `termin`).
