@@ -8,7 +8,7 @@
 --
 -- Data API: schemat trzeba dodać do „Exposed schemas” (Project Settings → API) —
 -- lokalnie supabase/config.toml (#162), na produkcji krok ręczny.
--- Rollback: supabase/rollbacks/20261209120000_schemat_energia.sql.
+-- Rollback: supabase/rollbacks/20261209130000_schemat_energia.sql.
 
 -- btree_gist: EXCLUDE w energia.taryfy łączy `household_id WITH =` (uuid)
 -- z `daterange WITH &&` — bez rozszerzenia gist nie ma klasy operatorów dla uuid.
