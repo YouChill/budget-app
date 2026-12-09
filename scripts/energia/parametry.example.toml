@@ -1,0 +1,72 @@
+# Parametry modułu Prąd — SZABLON (#166, decyzja D1). Bez prawdziwych danych.
+#
+#   cp scripts/energia/parametry.example.toml scripts/energia/dane/parametry.toml
+#
+# Wypełnij kopię w dane/ (katalog jest w .gitignore — repo jest publiczne).
+# Liczby przepisz z arkusza, nie przeliczaj. Daty: RRRR-MM-DD bez cudzysłowu.
+# Pole pominięte = NULL w bazie (dla inwestycji: wartość domyślna kolumny).
+# Import: python import_historii.py --parametry dane/parametry.toml [--dry-run]
+# Ponowne uruchomienie aktualizuje wiersze po kluczu naturalnym (podanym przy sekcji).
+
+# ── 1 wiersz na gospodarstwo ─────────────────────────────────────────────
+[inwestycja]
+koszt_netto = 0.00                 # zł, PO dotacji i uldze — baza nic nie odlicza
+data_uruchomienia = 2000-01-01
+zuzycie_bazowe_kwh = 0.0           # roczne zużycie domu bez pompy
+rok_bazowy = 2000
+wegiel_t_rok = 0.0                 # t węgla rocznie przed pompą
+wspolczynnik_netmetering = 0.8     # współczynnik (0.8 = 1:0,8), nie procent
+lata_sredniej = 3
+wzrost_cen_pradu = 0.0             # PROCENT rok do roku (5 = 5%)
+wzrost_cen_wegla = 0.0             # PROCENT rok do roku (5 = 5%)
+# szer_geo = 0.0                   # współrzędne do Open-Meteo (#167)
+# dl_geo = 0.0
+temp_bazowa_hdd = 18.0
+# dotacja_info = "…"
+# ulga_info = "…"
+# uwagi = "…"
+
+# ── Taryfy — klucz: od. Okresy [od, do] domknięte, nie mogą się nakładać ─
+[[taryfy]]
+od = 2000-01-01
+do = 2000-12-31                    # pomiń = obowiązuje nadal
+taryfa = "G11"
+cena_kwh_brutto = 0.0000           # zł/kWh, cena zmienna
+# mrożenie cen: oba pola razem albo żadne
+# cena_ponad_limit_brutto = 0.0000
+# limit_kwh = 0.0
+# uwagi = "…"
+
+# ── Faktury i korekty — klucz: numer; bez numeru: typ + data_wystawienia + okres ─
+[[faktury]]
+numer = "XX/0000/0000"             # pomiń dla dokumentu bez numeru
+data_wystawienia = 2000-01-31
+okres_od = 2000-01-01
+okres_do = 2000-01-31
+kwota_brutto = 0.00                # korekty mogą być ujemne
+zuzycie_kwh = 0.0
+typ = "rozliczeniowa"              # rozliczeniowa | prognoza | korekta | nota
+# uwagi = "…"
+
+# ── Ceny węgla — klucz: rok ──────────────────────────────────────────────
+[[ceny_wegla]]
+rok = 2000
+cena_t_brutto = 0.00
+zrodlo = "gus"                     # gus | prognoza
+
+# ── Instalacja (zmiany mocy PV / pompy) — klucz: od + typ ────────────────
+[[instalacja]]
+od = 2000-01-01
+typ = "pv"                         # pv | pompa
+moc_kw = 1.000
+# opis = "…"
+
+# ── Dziennik zmian ustawień pompy — klucz: od + kategoria ────────────────
+# od/do: data albo data i godzina (czas lokalny Europe/Warsaw, np. 2000-01-01T22:00:00)
+[[zmiany_ustawien]]
+od = 2000-01-01T12:00:00
+kategoria = "obnizenie"            # krzywa | obnizenie | cwu | inne
+opis = "…"
+parametry = { obnizenie_k = 0, godziny = "22-5" }
+# do = 2000-02-01
+# wynik = "…"

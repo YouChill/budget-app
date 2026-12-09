@@ -1,0 +1,78 @@
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from energia import parametry
+from energia.pliki import BladFormatu
+
+SZABLON = Path(__file__).resolve().parents[1] / "parametry.example.toml"
+
+
+def test_szablon_jest_poprawny():
+    d = parametry.wczytaj(SZABLON)
+    assert set(d) == set(parametry.TABELE)
+    inw = d["inwestycja"][0]
+    assert inw["wspolczynnik_netmetering"] == Decimal("0.8") and inw["data_uruchomienia"] == "2000-01-01"
+    assert "szer_geo" not in inw  # zakomentowane — nie wysyłane (domyślna wartość / NULL)
+    assert d["taryfy"][0]["do"] == "2000-12-31"
+    assert d["zmiany_ustawien"][0]["od"] == "2000-01-01T12:00:00+01:00"  # czas lokalny → Europe/Warsaw
+    assert d["zmiany_ustawien"][0]["parametry"] == {"obnizenie_k": 0, "godziny": "22-5"}
+
+
+def zapisz(tmp_path, tekst: str) -> Path:
+    p = tmp_path / "p.toml"
+    p.write_text(tekst, encoding="utf-8")
+    return p
+
+
+def test_procenty_i_czas_letni(tmp_path):
+    d = parametry.wczytaj(zapisz(tmp_path, """
+[inwestycja]
+wzrost_cen_pradu = 5
+wzrost_cen_wegla = 12.5
+[[zmiany_ustawien]]
+od = 2030-07-01T22:00:00
+kategoria = "cwu"
+opis = "x"
+[[zmiany_ustawien]]
+od = 2030-07-02
+kategoria = "cwu"
+opis = "y"
+"""))
+    assert d["inwestycja"][0] == {"wzrost_cen_pradu": 5, "wzrost_cen_wegla": Decimal("12.5")}
+    assert d["zmiany_ustawien"][0]["od"] == "2030-07-01T22:00:00+02:00"
+    assert d["zmiany_ustawien"][1]["od"] == "2030-07-02T00:00:00+02:00"
+
+
+@pytest.mark.parametrize("tekst,blad", [
+    ("[[taryfy]]\nod = 2030-01-01\ntaryfa = 'G11'\ncena = 1\n", "nieznane pola"),
+    ("[[taryfy]]\nod = 2030-01-01\ntaryfa = 'G11'\n", "brak pól"),
+    ("[[inwestycja]]\nkoszt_netto = 1\n", "pojedyncza sekcja"),
+    ("[pogoda]\nx = 1\n", "nieznane sekcje"),
+    ("[[faktury]]\nnumer = ' '\ndata_wystawienia = 2030-01-01\ntyp = 'nota'\n", "pusty numer"),
+    ("[[zmiany_ustawien]]\nod = 2030-01-01\nkategoria = 'inne'\nopis = 'x'\nparametry = [1]\n", "tabela TOML"),
+    ("[[ceny_wegla]]\nrok = 2030\ncena_t_brutto = 1\n[[ceny_wegla]]\nrok = 2030\ncena_t_brutto = 2\n", "powtórzony klucz"),
+    ("[[faktury]]\ndata_wystawienia = 2030-01-01\ntyp = 'nota'\n[[faktury]]\ndata_wystawienia = 2030-01-01\ntyp = 'nota'\n",
+     "powtórzony klucz"),
+    ("a = \n", "p.toml"),
+])
+def test_bledy(tmp_path, tekst, blad):
+    with pytest.raises(BladFormatu, match=blad):
+        parametry.wczytaj(zapisz(tmp_path, tekst))
+
+
+def test_faktury_bez_numeru_rozne_klucze(tmp_path):
+    d = parametry.wczytaj(zapisz(tmp_path, """
+[[faktury]]
+data_wystawienia = 2030-01-01
+typ = "nota"
+[[faktury]]
+data_wystawienia = 2030-01-01
+typ = "korekta"
+[[faktury]]
+numer = "A/1"
+data_wystawienia = 2030-01-01
+typ = "nota"
+"""))
+    assert len(d["faktury"]) == 3
