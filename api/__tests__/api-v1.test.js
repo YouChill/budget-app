@@ -674,7 +674,7 @@ describe('routing z req.url, gdy Vercel nie przekazuje query.route', () => {
 
   it('GET /api/v1/me → profil', async () => {
     const res = await call({ url: '/api/v1/me' });
-    expect(res.statusCode).not.toBe(404);
+    expect(res.statusCode).toBe(200);
   });
 
   it('pusty /api/v1/ → 404 Nieznana ścieżka', async () => {
@@ -693,9 +693,26 @@ describe('routing z req.url, gdy Vercel nie przekazuje query.route', () => {
     expect(res.statusCode).toBe(404);
   });
 
+  it('segmenty są dekodowane (transakcj%65 → transakcje)', async () => {
+    state.tables.transakcje = { data: [], error: null };
+    const res = await call({ url: '/api/v1/transakcj%65' });
+    expect(res.statusCode).toBe(200);
+  });
+
   it('query.route ma pierwszeństwo przed url', async () => {
     state.tables.osoby = { data: [], error: null };
-    const res = await call({ route: ['osoby'], url: undefined });
+    const req = mockReq({ route: ['osoby'] });
+    req.url = '/api/v1/nieistnieje';
+    const res = mockRes();
+    await handler(req, res);
     expect(res.statusCode).toBe(200);
+    expect(state.chains.osoby.schema).toBe('budzet');
+  });
+
+  it('klucze prototypu nie są zasobami → 404', async () => {
+    for (const name of ['constructor', 'toString', '__proto__']) {
+      const res = await call({ url: `/api/v1/${name}` });
+      expect(res.statusCode).toBe(404);
+    }
   });
 });
