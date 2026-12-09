@@ -11,6 +11,7 @@
 #      w bazie przez krok 1), każda z opcjonalnym:
 #        supabase/tests/<nazwa>.test.sql     — asercje po migracji,
 #        supabase/rollbacks/<nazwa>.sql      — sprawdzane: rollback → ponowne wdrożenie.
+#        supabase/tests/<nazwa>.rollback.test.sql — asercje po rollbacku (przed ponownym wdrożeniem).
 #      Każda nowa tabela w public musi mieć GRANT dla authenticated (od 2026-10-30
 #      Supabase nie nadaje go sam — bez niego Data API zwraca „permission denied”).
 #      Tabela celowo niewystawiona: komentarz `-- BEZ_DATA_API: nazwa_tabeli` w migracji.
@@ -67,6 +68,7 @@ for f in "$ROOT"/supabase/migrations/*.sql; do
   [ -f "$ROOT/supabase/tests/$name.test.sql" ] && run "$ROOT/supabase/tests/$name.test.sql"
   if [ -f "$ROOT/supabase/rollbacks/$name.sql" ]; then
     run "$ROOT/supabase/rollbacks/$name.sql"
+    [ -f "$ROOT/supabase/tests/$name.rollback.test.sql" ] && run "$ROOT/supabase/tests/$name.rollback.test.sql"
     run "$f"
   fi
 done

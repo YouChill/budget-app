@@ -21,11 +21,13 @@ BEGIN
     = ARRAY['households', 'profiles'], 'w public zostały tylko profiles i households';
   ASSERT (SELECT array_agg(viewname::text ORDER BY viewname) FROM pg_views WHERE schemaname = 'public') = v_frontu,
     'w public tylko widoki zgodności';
-  ASSERT (SELECT count(*) FROM pg_tables WHERE schemaname = 'budzet') = 9, '9 tabel w budzet (w CI bez kopii zapasowych)';
+  ASSERT (SELECT count(*) FROM pg_tables WHERE schemaname = 'budzet' AND tablename NOT LIKE 'transakcje\_backup\_%') = 9,
+    '9 tabel modułu w budzet (kopie transakcje_backup_* pomijane — w CI ich nie ma)';
 END $$;
 
 -- ── 2. RLS i polityki ───────────────────────────────────────────────────────
--- Liczby polityk jak w atrapie (supabase_stub.sql + 014 + reguły); migracja sama
+-- Liczby polityk jak w atrapie (supabase_stub.sql + 014 + reguły), bez kopii
+-- transakcje_backup_* (na produkcji 0 polityk); migracja sama
 -- porównuje je ze stanem sprzed przeniesienia i przerywa się przy różnicy.
 DO $$
 DECLARE r record;
@@ -35,7 +37,8 @@ BEGIN
     ASSERT r.relrowsecurity, r.t || ': RLS włączone';
   END LOOP;
   ASSERT (SELECT jsonb_object_agg(c.relname, (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid))
-            FROM pg_class c WHERE c.relnamespace = 'budzet'::regnamespace AND c.relkind = 'r')
+            FROM pg_class c WHERE c.relnamespace = 'budzet'::regnamespace AND c.relkind = 'r'
+             AND c.relname NOT LIKE 'transakcje\_backup\_%')
     = '{"transakcje":1,"transakcje_dowody":4,"zobowiazania":4,"kontrahenci_aliasy":4,"reguly_rozpoznawania":4,
         "kategorie":4,"budzety":4,"osoby":4,"category_rules":3}'::jsonb, 'polityki przeszły z tabelami';
   ASSERT (SELECT count(*) FROM pg_policy WHERE polrelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'v')) = 0,

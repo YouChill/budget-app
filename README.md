@@ -433,9 +433,9 @@ Przenosiny idą w trybie expand → contract:
 3. **#164 (contract):** usunięcie widoków i wrapperów z `public`.
 
 **Krok ręczny na produkcji (CLI go nie robi):** Supabase → Project Settings →
-API → **Exposed schemas** → dodać `budzet` i `energia` (lokalnie robi to
-`supabase/config.toml`). Potrzebne przed wdrożeniem #163 — warstwa zgodności z
-#162 działa bez tego. Sprawdzenie: zapytanie REST z nagłówkiem
+API → **Exposed schemas** → dodać `budzet` (przed wdrożeniem #163 — warstwa
+zgodności z #162 działa bez tego) oraz `energia` — dopiero **po wdrożeniu #165 (PR #174)**
+(schemat musi już istnieć w bazie). Lokalnie oba wystawia `supabase/config.toml`. Sprawdzenie: zapytanie REST z nagłówkiem
 `Accept-Profile: budzet` nie zwraca błędu `PGRST106`.
 
 Nowe tabele w `budzet` / `energia` potrzebują jawnych `GRANT` (jak w `public`)

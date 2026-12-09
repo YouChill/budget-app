@@ -10,7 +10,8 @@ enabled = true
 port = 54321
 # Schemas to expose in your API. Tables, views and stored procedures in this schema will get API
 # endpoints. `public` and `graphql_public` schemas are included by default.
-# budzet i energia (#162, epik #172) — na produkcji dodać ręcznie: Project Settings → API → Exposed schemas.
+# budzet i energia (#162, epik #172) — na produkcji dodać ręcznie: Project Settings → API → Exposed schemas
+# (energia dopiero po wdrożeniu #165 — README → „Schematy budzet i energia”).
 schemas = ["public", "graphql_public", "budzet", "energia"]
 # Extra schemas to add to the search_path of every request.
 extra_search_path = ["public", "extensions"]
