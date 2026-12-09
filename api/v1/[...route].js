@@ -360,10 +360,28 @@ async function createTransakcje(ctx, resource, req, res) {
   });
 }
 
+const ZOBOWIAZANIA_ON_CONFLICT = 'household_id,kontrahent,dokument';
+const kluczZobowiazania = r => `${r.kontrahent}\u0000${r.dokument}`;
+
 /**
  * POST /zobowiazania — upsert po (household_id, kontrahent, dokument).
- * defaultToNull: false — pola nieprzysłane NIE nadpisują istniejących,
- * więc ponowne wysłanie faktury nie cofa statusu „oplacone" na „otwarte".
+ *
+ * Pola nieprzysłane w danym rekordzie NIE są nadpisywane (#179): ponowne
+ * wysłanie faktury nie cofa statusu „oplacone" na „otwarte" ani nie zeruje
+ * kategorii / terminu / kwoty.
+ *
+ * Dlaczego grupy: postgrest-js wysyła jako `columns` SUMĘ kluczy wszystkich
+ * rekordów żądania, a PostgREST (missing=default + merge-duplicates) w ON
+ * CONFLICT DO UPDATE ustawia każdą kolumnę z `columns` — brakująca w rekordzie
+ * dostaje DEFAULT albo NULL. Dlatego paczka jest dzielona na grupy rekordów
+ * o IDENTYCZNYM zestawie kluczy i każda grupa to osobny upsert. Jednorodna
+ * paczka (i pojedynczy rekord) = jedna grupa = jedno wywołanie, jak dotąd.
+ *
+ * Atomowość: każda grupa to osobna transakcja bazy. Cała walidacja (pola,
+ * duplikaty klucza w paczce) odbywa się PRZED pierwszym zapisem; jeśli mimo to
+ * zapis grupy k>1 się nie powiedzie (awaria PostgREST, wygasły token), błąd
+ * zawiera w `details` indeksy rekordów już zapisanych i niezapisanych.
+ * Upsert jest idempotentny — ponowne wysłanie całej paczki jest bezpieczne.
  */
 async function upsertZobowiazania(ctx, resource, req, res) {
   const { isBatch, inputs } = readBatch(req);
@@ -379,13 +397,63 @@ async function upsertZobowiazania(ctx, resource, req, res) {
     return { ...values, household_id: ctx.householdId };
   });
 
-  const { data, error } = await ctx.budzet
-    .from(resource.table)
-    .upsert(rows, { onConflict: 'household_id,kontrahent,dokument', defaultToNull: false })
-    .select(resource.columns);
+  // Duplikat klucza w jednej paczce: w jednym upsercie Postgres odrzuca go
+  // (21000), ale rozbity na grupy przeszedłby po cichu (druga grupa nadpisałaby
+  // pierwszą). Odrzucamy przed jakimkolwiek zapisem.
+  const pierwszy = new Map();
+  const duplikaty = [];
+  rows.forEach((row, i) => {
+    const k = kluczZobowiazania(row);
+    if (pierwszy.has(k)) {
+      duplikaty.push(`Rekord ${i} powtarza (kontrahent, dokument) rekordu ${pierwszy.get(k)}: ${row.kontrahent} / ${row.dokument}`);
+    } else {
+      pierwszy.set(k, i);
+    }
+  });
+  if (duplikaty.length > 0) {
+    throw badRequest('Paczka zawiera powtórzony klucz (kontrahent, dokument)', duplikaty);
+  }
 
-  if (error) throw fromDbError(error);
-  return res.status(200).json(isBatch ? { items: data, count: data.length } : data[0]);
+  // Grupy o identycznym zestawie kluczy, w kolejności pierwszego wystąpienia
+  const grupy = new Map();
+  rows.forEach((row, i) => {
+    const sygnatura = Object.keys(row).sort().join(',');
+    if (!grupy.has(sygnatura)) grupy.set(sygnatura, { rows: [], indeksy: [] });
+    const g = grupy.get(sygnatura);
+    g.rows.push(row);
+    g.indeksy.push(i);
+  });
+
+  const items = new Array(rows.length);
+  const zapisane = [];
+  for (const g of grupy.values()) {
+    const { data, error } = await ctx.budzet
+      .from(resource.table)
+      .upsert(g.rows, { onConflict: ZOBOWIAZANIA_ON_CONFLICT, defaultToNull: false })
+      .select(resource.columns);
+
+    if (error) {
+      const apiErr = fromDbError(error);
+      if (zapisane.length > 0) {
+        const zapisaneSet = new Set(zapisane);
+        apiErr.details = {
+          czesciowy_zapis: true,
+          zapisane: [...zapisane].sort((a, b) => a - b),
+          niezapisane: rows.map((_, i) => i).filter(i => !zapisaneSet.has(i)),
+        };
+      }
+      throw apiErr;
+    }
+
+    // Odpowiedź w kolejności wejścia: mapowanie po kluczu, awaryjnie po pozycji
+    const zwrocone = new Map((data ?? []).map(r => [kluczZobowiazania(r), r]));
+    g.indeksy.forEach((idx, j) => {
+      items[idx] = zwrocone.get(kluczZobowiazania(rows[idx])) ?? data?.[j];
+    });
+    zapisane.push(...g.indeksy);
+  }
+
+  return res.status(200).json(isBatch ? { items, count: items.length } : items[0]);
 }
 
 async function updateRecord(ctx, resource, id, req, res) {

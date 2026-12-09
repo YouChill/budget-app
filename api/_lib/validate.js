@@ -55,7 +55,8 @@ function cleanInt(value, { min, max } = {}) {
 
 /**
  * Generyczny walidator na bazie deklaratywnego schematu pól.
- * schema: { pole: { required, clean(value) → wartość|null, message } }
+ * schema: { pole: { required, nullable, clean(value) → wartość|null, message } }
+ * nullable: false — pole opcjonalne, ale jawne null / '' to błąd (kolumna NOT NULL).
  */
 function validate(body, schema, { partial = false } = {}) {
   const errors = [];
@@ -71,6 +72,9 @@ function validate(body, schema, { partial = false } = {}) {
     if (!present) {
       if (def.required && !partial) {
         errors.push(`Pole "${field}" jest wymagane`);
+      } else if (!def.required && body[field] !== undefined && def.nullable === false) {
+        // kolumna NOT NULL z DEFAULT — pominąć można, wyzerować nie
+        errors.push(`Pole "${field}" nie może być puste — pomiń je, by zachować obecną wartość`);
       } else if (!def.required && body[field] !== undefined) {
         // jawnie przysłane null / '' dla pola opcjonalnego → zapis NULL
         values[field] = null;
@@ -237,6 +241,7 @@ const zobowiazanieSchema = {
   termin: optionalDate('termin'),
   sposob: {
     required: false,
+    nullable: false,
     clean: v => (SPOSOBY_PLATNOSCI.includes(v) ? v : null),
     message: `Pole "sposob" musi być jednym z: ${SPOSOBY_PLATNOSCI.join(', ')}`,
   },
@@ -253,6 +258,7 @@ const zobowiazanieSchema = {
   udzial: udzialField,
   status: {
     required: false,
+    nullable: false,
     clean: v => (STATUSY_ZOBOWIAZAN.includes(v) ? v : null),
     message: `Pole "status" musi być jednym z: ${STATUSY_ZOBOWIAZAN.join(', ')}`,
   },
