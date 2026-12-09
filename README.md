@@ -228,7 +228,7 @@ budget-app/
 │       └── calculations.js      # Obliczenia finansowe
 ├── api/                         # Funkcje serverless (Vercel)
 │   ├── _lib/                    # Wspólne moduły API (auth, walidacja, błędy)
-│   ├── v1/[...route].js         # REST API CRUD (docs/API.md)
+│   ├── v1/router.js             # REST API CRUD (docs/API.md); vercel.json przepisuje /api/v1/* na ten plik
 │   └── embeddings.js            # Proxy OpenAI Embeddings
 ├── migration/
 │   ├── 001_create_budzety.sql

@@ -61,14 +61,21 @@ const MAX_LIMIT = 500;
 const API_PREFIX = '/api/v1/';
 
 /**
- * Segmenty ścieżki po /api/v1/. Vercel nie zawsze wypełnia `req.query.route`
- * dla pliku `[...route].js` poza Next.js (na produkcji przychodzi puste) —
- * wtedy ścieżkę bierzemy z `req.url`.
+ * Segmenty ścieżki po /api/v1/. Poza Next.js Vercel nie obsługuje plików
+ * catch-all `[...x].js` dla wielu segmentów (np. /api/v1/zobowiazania/<id>
+ * dawało NOT_FOUND platformy), dlatego vercel.json przepisuje /api/v1/:path*
+ * na tę funkcję z `?__route=<ścieżka>`. Gdy `route` nie przyjdzie (np. wywołanie
+ * wprost), ścieżkę bierzemy z `req.url`.
  */
 function getSegments(req) {
-  const route = req.query?.route;
-  if (Array.isArray(route) && route.length > 0) return route;
+  // __route ustawia rewrite z vercel.json (nazwa nie koliduje z parametrami
+  // klienta); route — dawny parametr catch-all, zostaje dla zgodności testów.
+  // Tablica (parametr powtórzony w żądaniu) jest ignorowana — liczy się napis.
+  const route = req.query?.__route ?? req.query?.route;
   if (typeof route === 'string' && route !== '') return route.split('/').filter(Boolean);
+  if (Array.isArray(route) && route.length > 0 && route.every(r => typeof r === 'string') && req.query?.__route === undefined) {
+    return route;
+  }
 
   const url = typeof req.url === 'string' ? req.url : '';
   const pathname = url.split('?')[0].split('#')[0];
