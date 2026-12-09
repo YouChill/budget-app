@@ -58,3 +58,10 @@ allegro_*.csv
 # Klucze service_role bywają wklejane do plików roboczych
 *service_role*
 *.key
+# ── Moduł Prąd: dane wejściowe importu (#166/#167) — repo publiczne ─────
+scripts/energia/dane/
+scripts/energia/**/*.csv
+scripts/energia/**/*.jsonl
+!scripts/energia/tests/fixtures/*.csv
+!scripts/energia/tests/fixtures/*.jsonl
+scripts/energia/.venv/
