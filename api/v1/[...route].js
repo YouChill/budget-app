@@ -417,6 +417,8 @@ async function upsertZobowiazania(ctx, resource, req, res) {
   // Grupy o identycznym zestawie kluczy, w kolejności pierwszego wystąpienia
   const grupy = new Map();
   rows.forEach((row, i) => {
+    // Kolejność kluczy wynika ze schematu walidatora (stała); sort to tylko
+    // zabezpieczenie, gdyby walidator kiedyś budował obiekt inaczej.
     const sygnatura = Object.keys(row).sort().join(',');
     if (!grupy.has(sygnatura)) grupy.set(sygnatura, { rows: [], indeksy: [] });
     const g = grupy.get(sygnatura);
@@ -445,11 +447,14 @@ async function upsertZobowiazania(ctx, resource, req, res) {
       throw apiErr;
     }
 
-    // Odpowiedź w kolejności wejścia: mapowanie po kluczu, awaryjnie po pozycji
+    // Odpowiedź w kolejności wejścia: mapowanie wyłącznie po kluczu. Brak
+    // wiersza o tym kluczu → null (bez zgadywania po pozycji) + ostrzeżenie.
     const zwrocone = new Map((data ?? []).map(r => [kluczZobowiazania(r), r]));
-    g.indeksy.forEach((idx, j) => {
-      items[idx] = zwrocone.get(kluczZobowiazania(rows[idx])) ?? data?.[j];
-    });
+    for (const idx of g.indeksy) {
+      const wiersz = zwrocone.get(kluczZobowiazania(rows[idx]));
+      if (!wiersz) console.warn(`[api/v1] upsert zobowiązań: brak zwróconego wiersza dla rekordu ${idx}`);
+      items[idx] = wiersz ?? null;
+    }
     zapisane.push(...g.indeksy);
   }
 

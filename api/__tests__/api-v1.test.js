@@ -524,7 +524,7 @@ const ZOB_DEFAULTY = { sposob: 'przelew', status: 'otwarte' };
  * Zwraca wiersze w ODWROTNEJ kolejności, żeby test kolejności nie przechodził
  * przypadkiem.
  */
-function symulatorZobowiazan(baza, { awariaWywolania } = {}) {
+function symulatorZobowiazan(baza, { awariaWywolania, przeksztalcWiersz = r => r } = {}) {
   let wywolanie = 0;
   return chain => {
     const upsert = chain.calls.find(c => c[0] === 'upsert');
@@ -545,7 +545,7 @@ function symulatorZobowiazan(baza, { awariaWywolania } = {}) {
         baza.set(klucz, wiersz);
       }
       for (const c of columns) wiersz[c] = val(c);
-      return { ...wiersz };
+      return przeksztalcWiersz({ ...wiersz });
     });
     return { data: wynik.reverse(), error: null };
   };
@@ -648,6 +648,27 @@ describe('POST /zobowiazania — paczka o różnych zestawach pól (#179)', () =
     expect(upserty()).toHaveLength(1);
     expect(wierszeUpsertu(upserty()[0][1])).toHaveLength(50);
     expect(res.body.items.map(r => r.dokument)).toEqual(body.map(b => b.dokument));
+  });
+
+  it('zwrócony wiersz o niepasującym kluczu → null w items (bez zgadywania po pozycji) + ostrzeżenie', async () => {
+    state.tables.zobowiazania = symulatorZobowiazan(baza, {
+      przeksztalcWiersz: r => (r.dokument === '2' ? { ...r, dokument: '2-zmieniony' } : r),
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await call({
+        method: 'POST',
+        route: ['zobowiazania'],
+        body: [{ kontrahent: 'a', dokument: '1' }, { kontrahent: 'b', dokument: '2' }],
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.body.count).toBe(2);
+      expect(res.body.items[0]).toMatchObject({ kontrahent: 'a', dokument: '1' });
+      expect(res.body.items[1]).toBeNull();
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('pojedynczy rekord = jedno wywołanie, odpowiedź to obiekt', async () => {
