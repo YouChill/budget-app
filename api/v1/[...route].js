@@ -72,11 +72,10 @@ function getSegments(req) {
 
   const url = typeof req.url === 'string' ? req.url : '';
   const pathname = url.split('?')[0].split('#')[0];
-  const start = pathname.indexOf(API_PREFIX);
-  if (start === -1) return [];
+  if (!pathname.startsWith(API_PREFIX)) return [];
   try {
     return pathname
-      .slice(start + API_PREFIX.length)
+      .slice(API_PREFIX.length)
       .split('/')
       .filter(Boolean)
       .map(decodeURIComponent);
@@ -495,7 +494,8 @@ export default async function handler(req, res) {
       return handleRachunki(ctx, segments, req, res);
     }
 
-    const resource = RESOURCES[resourceName];
+    // hasOwn: bez kluczy z prototypu (/api/v1/constructor → 404, nie 500)
+    const resource = Object.hasOwn(RESOURCES, resourceName) ? RESOURCES[resourceName] : undefined;
     if (!resource) throw notFound('Nieznany zasób');
 
     return await handleResource(ctx, resource, segments, req, res);
