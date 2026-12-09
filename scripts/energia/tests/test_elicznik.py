@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -78,40 +78,90 @@ def test_format_daty_pl_i_cp1250(tmp_path):
     assert g.od == datetime(2023, 1, 29, 23, tzinfo=UTC) and g.pobor == Decimal("1.5")
 
 
-def test_szacunki_deduplikacja(fixtures, tmp_path):
-    a = tmp_path / "a.csv"
-    b = tmp_path / "b.csv"
-    a.write_bytes((fixtures / "elicznik_surowy_a.csv").read_bytes())
-    b.write_bytes((fixtures / "elicznik_surowy_b.csv").read_bytes())
-    ustaw_mtime(a, 1_000_000)
-    ustaw_mtime(b, 2_000_000)  # b nowszy
-    szac, bledne = elicznik.wczytaj_szacunki([b, a])
-    assert not bledne
-    # godz. 1: a=szacunek, b=prawidłowy → prawidłowy; godz. 2: a=prawidłowy, b=szacunek → prawidłowy
-    # (odczyt wygrywa z szacunkiem); godz. 3: tylko b=szacunek
-    assert szac == {datetime(2023, 1, 31, 1, tzinfo=UTC)}  # 02:00–03:00 CET
+NAGL = "Data; Strefa; Wartość ;Rodzaj;Status;\n"
 
 
-def test_szacunki_ten_sam_status_nowszy_plik(tmp_path):
-    a = tmp_path / "a.csv"
-    a.write_text("Data;Wartość kWh;Rodzaj;Status\n2023-01-31 1:00;1;pobór;szacunek CBP\n", encoding="utf-8")
-    szac, _ = elicznik.wczytaj_szacunki([a])
-    assert szac == {datetime(2023, 1, 30, 23, tzinfo=UTC)}
+def surowy(sciezka, wiersze: list[tuple[str, str, str, str]], mtime: int = 1_000_000):
+    """wiersze: (data godzina, wartość, rodzaj, status) w formacie eksportu eLicznika (F2)."""
+    sciezka.write_text(NAGL + "".join(f"{d}; T1;{w};{r}; {s}; \n" for d, w, r, s in wiersze), encoding="utf-8")
+    ustaw_mtime(sciezka, mtime)
+    return sciezka
 
 
-def test_szacunek_dowolnego_rodzaju_oznacza_godzine(tmp_path):
-    a = tmp_path / "a.csv"
-    a.write_text("Data;Wartość kWh;Rodzaj;Status\n"
-                 "2023-01-31 1:00;1;pobór;prawidłowy\n2023-01-31 1:00;1;oddanie;Szacunek\n", encoding="utf-8")
-    szac, _ = elicznik.wczytaj_szacunki([a])
-    assert szac == {datetime(2023, 1, 30, 23, tzinfo=UTC)}
+def godzina(w, od: datetime):
+    return next(g for g in w.godziny if g.od == od)
 
 
-def test_oznacz_szacunki_i_wiersze_do_bazy(tmp_path):
+def test_surowe_doby_zmiany_czasu(fixtures):
+    w = elicznik.wczytaj_surowe([fixtures / "elicznik_surowy_wiosna.csv", fixtures / "elicznik_surowy_jesien.csv"])
+    assert not w.bledne_doby and w.statusy == {"licznik": 142 + 196}
+    doby = {d: [g for g in w.godziny if lokalna_doba(g.od) == d]
+            for d in (date(2022, 3, 27), date(2022, 4, 1), date(2022, 10, 30), date(2022, 10, 31))}
+    assert [len(v) for v in doby.values()] == [23, 24, 25, 24]
+    # wiosna: 1:00 = 00:00–01:00 CET, ostatnia 24:00 = 23:00–24:00 CEST; brak wierszy po bilansowaniu → NULL
+    wiosna = doby[date(2022, 3, 27)]
+    assert wiosna[0].od == datetime(2022, 3, 26, 23, tzinfo=UTC) and wiosna[-1].od == datetime(2022, 3, 27, 21, tzinfo=UTC)
+    assert all(g.pobor == Decimal("0.500") and g.pobor_bil is None and g.oddanie_bil is None for g in wiosna)
+    # jesień: 3:00 dwa razy — najpierw 02:00–03:00 CEST (00:00Z), potem CET (01:00Z)
+    jesien = doby[date(2022, 10, 30)]
+    assert [g.od.hour for g in jesien[:4]] == [22, 23, 0, 1]
+    assert all(b.od - a.od == timedelta(hours=1) for a, b in zip(jesien, jesien[1:]))
+    assert all(g.pobor_bil == Decimal("0.400") and g.oddanie_bil == 0 and not g.szacunek for g in jesien)
+
+
+def test_surowe_status_inny_niz_licznik_to_szacunek(tmp_path):
+    a = surowy(tmp_path / "a.csv", [("2023-01-31 1:00", "1,000", "pobór [kWh]", "licznik"),
+                                    ("2023-01-31 1:00", "0,000", "oddanie [kWh]", "Szacowany"),
+                                    ("2023-01-31 2:00", "1,000", "pobór [kWh]", "LICZNIK")])
+    w = elicznik.wczytaj_surowe([a])
+    assert godzina(w, datetime(2023, 1, 30, 23, tzinfo=UTC)).szacunek  # którykolwiek rodzaj
+    assert not godzina(w, datetime(2023, 1, 31, 0, tzinfo=UTC)).szacunek
+    assert elicznik.nieznane_statusy(w) == {"szacowany": 1}
+
+
+def test_surowe_deduplikacja_miedzy_plikami(tmp_path):
+    k = "pobór [kWh]"
+    stary = surowy(tmp_path / "stary.csv", [("2023-01-31 1:00", "1,000", k, "szacunek"),
+                                            ("2023-01-31 2:00", "2,000", k, "licznik"),
+                                            ("2023-01-31 3:00", "3,000", k, "licznik")], mtime=1_000_000)
+    nowy = surowy(tmp_path / "nowy.csv", [("2023-01-31 1:00", "1,500", k, "licznik"),
+                                          ("2023-01-31 2:00", "2,500", k, "szacunek"),
+                                          ("2023-01-31 3:00", "3,500", k, "licznik")], mtime=2_000_000)
+    w = elicznik.wczytaj_surowe([nowy, stary])  # kolejność argumentów bez znaczenia — liczy się mtime
+    g1, g2, g3 = w.godziny
+    assert (g1.pobor, g1.szacunek) == (Decimal("1.500"), False)  # odczyt z nowszego wygrywa z szacunkiem
+    assert (g2.pobor, g2.szacunek) == (Decimal("2.000"), False)  # odczyt ze starszego wygrywa z szacunkiem
+    assert (g3.pobor, g3.szacunek) == (Decimal("3.500"), False)  # równy status — nowszy plik
+    assert w.konflikty_wartosci == 3 and len(w.godziny) == 3
+
+
+def test_surowe_bledy(tmp_path):
+    with pytest.raises(BladFormatu, match="nieznany Rodzaj"):
+        elicznik.wczytaj_surowe([surowy(tmp_path / "a.csv", [("2023-01-31 1:00", "1", "moc [kW]", "licznik")])])
+    with pytest.raises(BladFormatu, match="RRRR-MM-DD H:00"):
+        elicznik.wczytaj_surowe([surowy(tmp_path / "b.csv", [("2023-01-31", "1", "pobór [kWh]", "licznik")])])
+    # niekompletna doba jesienna z etykietą nieistniejącą wiosną → doba pominięta, raport
+    w = elicznik.wczytaj_surowe([surowy(tmp_path / "c.csv", [("2023-03-26 3:00", "1", "pobór [kWh]", "licznik"),
+                                                            ("2023-03-27 1:00", "1", "pobór [kWh]", "licznik")])])
+    assert date(2023, 3, 26) in w.bledne_doby and len(w.godziny) == 1
+
+
+def test_surowe_regula_doby_bez_odczytu(tmp_path):
+    wiersze = [(f"2023-02-01 {h}:00", "0,000", r, "licznik") for r in ("pobór [kWh]", "oddanie [kWh]") for h in range(1, 25)]
+    wiersze += [(f"2023-02-01 {h}:00", "0,300", "pobrana po zbilansowaniu [kWh]", "licznik") for h in range(1, 25)]
+    w = elicznik.wczytaj_surowe([surowy(tmp_path / "a.csv", wiersze)])
+    assert w.doby_bez_odczytu == [date(2023, 2, 1)]
+    assert all(g.pobor is None and g.oddanie is None and g.pobor_bil == Decimal("0.300") and g.oddanie_bil is None
+               for g in w.godziny)
+
+
+def test_plik_godzinowy_z_szacunkami_z_surowych(tmp_path):
     p = plik_godzinowy(tmp_path / "g.csv", {date(2023, 1, 31): pelna_doba()})
     w = elicznik.wczytaj_godzinowe(p, "koniec")
-    elicznik.oznacz_szacunki(w, {datetime(2023, 1, 31, 1, tzinfo=UTC), datetime(2030, 1, 1, tzinfo=UTC)})
-    assert sum(g.szacunek for g in w.godziny) == 1
+    s = elicznik.wczytaj_surowe([surowy(tmp_path / "s.csv", [("2023-01-31 3:00", "1", "pobór [kWh]", "szacunek"),
+                                                            ("2030-01-01 1:00", "1", "pobór [kWh]", "szacunek")])])
+    elicznik.oznacz_szacunki(w, s)
+    assert [g.od for g in w.godziny if g.szacunek] == [datetime(2023, 1, 31, 1, tzinfo=UTC)]
     assert w.szacunki_bez_godziny == 1
     wiersze = elicznik.wiersze_do_bazy(w, "hh")
     assert wiersze[0] == {"household_id": "hh", "od": "2023-01-30T23:00:00+00:00", "pobor_kwh": Decimal("1.000"),

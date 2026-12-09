@@ -1,30 +1,41 @@
-"""Parsery eLicznika (Tauron): plik godzinowy i surowe eksporty ze statusem.
+"""Parsery eLicznika (Tauron): surowe eksporty ze statusem i połączony plik godzinowy.
 
 Używane przez import historii (#166) i ścieżkę awaryjną `energia sync` (#167).
 
-FORMATY — założenia do potwierdzenia przez właściciela (F1, F2 w #166):
-  * plik godzinowy: `data;godzina_od;pobor_kwh;oddanie_kwh;
-    pobor_po_zbilansowaniu_kwh;oddanie_po_zbilansowaniu_kwh` (nagłówek z #166),
-    semantyka etykiety godziny — parametr (`koniec` / `poczatek`, patrz czas.py);
-  * surowy eksport: kolumny `Data` (data i godzina), `Wartość kWh`, `Rodzaj`,
-    `Status`; szacunek rozpoznawany wzorcem (domyślnie „szac” lub „CBP”).
+Surowy eksport (F2 — format potwierdzony na próbkach właściciela 2026-12-09):
+  * UTF-8, separator `;`, każdy wiersz kończy się `;`; nagłówek
+    `Data; Strefa; Wartość ;Rodzaj;Status;` (spacje wokół nazw);
+  * `Data` = `RRRR-MM-DD H:00`, etykieta 1:00…24:00 = KONIEC godziny lokalnej;
+    wiosną brak 3:00 (23 wiersze), jesienią 3:00 dwa razy (25 wierszy) —
+    kolejność w pliku zachowana, więc kompletna doba liczona pozycyjnie;
+  * `Rodzaj`: `pobór [kWh]`, `oddanie [kWh]`, `pobrana po zbilansowaniu [kWh]`,
+    `oddana po zbilansowaniu [kWh]`; plik „pionowy” (rodzaj po rodzaju);
+  * `Status`: w próbkach tylko `licznik`. ZAŁOŻENIE do potwierdzenia: każdy inny
+    status = szacunek; nieznane wartości są wypisywane w raporcie;
+  * wierszy „po zbilansowaniu” nie ma przed 1.04.2022 — brak wiersza = NULL.
+
+Plik godzinowy (F1 — format z #166, NIEPOTWIERDZONY): `data;godzina_od;pobor_kwh;
+oddanie_kwh;pobor_po_zbilansowaniu_kwh;oddanie_po_zbilansowaniu_kwh`; semantyka
+`godzina_od` (koniec / początek godziny) — parametr. Gdy podany razem z surowymi
+eksportami: wartości z pliku godzinowego, flaga szacunku z surowych.
 """
 from __future__ import annotations
 
 import os
 import re
-from collections import OrderedDict, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from .czas import lokalna_doba, przelicz_dobe, etykieta
+from .czas import etykieta, lokalna_doba, przelicz_dobe
 from .pliki import BladFormatu, data as parsuj_date, komorka, liczba, wczytaj_csv
 
 # Wartości po bilansowaniu godzinowym są dopiero od tej daty (#166).
 BILANSOWANIE_OD = date(2022, 4, 1)
-DOMYSLNY_WZORZEC_SZACUNKU = r"szac|cbp"
+STATUS_ODCZYTU = "licznik"
+RODZAJE = ("pobor", "oddanie", "pobor_bil", "oddanie_bil")
 
 
 @dataclass
@@ -44,6 +55,8 @@ class WynikElicznika:
     doby_bez_odczytu: list[date] = field(default_factory=list)       # pobór i oddanie → NULL
     bil_wyzerowane_przed: int = 0                                     # godzin z bil przed 1.04.2022 → NULL
     szacunki_bez_godziny: int = 0                                     # szacunek w surowym, brak w godzinowym
+    statusy: Counter = field(default_factory=Counter)                 # status → liczba wierszy (surowe)
+    konflikty_wartosci: int = 0                                       # (godzina, rodzaj) z różnymi wartościami w plikach
 
 
 def _po_dobach(wiersze):
@@ -55,6 +68,7 @@ def _po_dobach(wiersze):
 
 
 def wczytaj_godzinowe(sciezka: Path | str, semantyka: str) -> WynikElicznika:
+    """Połączony plik godzinowy (F1)."""
     t = wczytaj_csv(sciezka)
     i_data = t.indeks("data")
     i_godz = t.indeks("godzina_od", "godzina")
@@ -106,56 +120,86 @@ def _zastosuj_reguly(wynik: WynikElicznika) -> None:
             wynik.doby_bez_odczytu.append(dzien)
 
 
-def _rodzaj(tekst: str) -> str:
+def rodzaj(tekst: str) -> str:
+    """'pobór [kWh]' → pobor, 'oddana po zbilansowaniu [kWh]' → oddanie_bil."""
     t = tekst.strip().lower()
-    baza = "pobor" if "pob" in t else "oddanie" if "odd" in t else t
-    return baza + ("_bil" if "zbil" in t or "bilans" in t else "")
+    baza = "pobor" if t.startswith("pob") else "oddanie" if t.startswith("odd") else None
+    if baza is None:
+        raise BladFormatu(f"nieznany Rodzaj: {tekst!r} (oczekiwano pobór/oddanie[ po zbilansowaniu])")
+    return baza + ("_bil" if "zbil" in t else "")
 
 
-def wczytaj_szacunki(sciezki: list[Path | str], semantyka: str = "koniec",
-                     wzorzec: str = DOMYSLNY_WZORZEC_SZACUNKU) -> tuple[set[datetime], dict[date, str]]:
-    """Surowe eksporty → zbiór godzin (`od`) ze statusem szacunku.
+def wczytaj_surowe(sciezki: list[Path | str], semantyka: str = "koniec",
+                   status_odczytu: str = STATUS_ODCZYTU) -> WynikElicznika:
+    """Surowe eksporty eLicznika (F2) → godziny z wartościami i flagą szacunku.
 
     Ten sam wiersz może być w kilku plikach: deduplikacja po (godzina, rodzaj);
-    przy różnym statusie wygrywa odczyt nie-szacunkowy, przy równym — nowszy plik.
-    Godzina jest szacunkiem, jeśli którykolwiek rodzaj (pobór/oddanie) nim jest.
+    przy różnym statusie wygrywa odczyt (status = `licznik`), przy równym — nowszy
+    plik (mtime). Godzina jest szacunkiem, jeśli którykolwiek rodzaj nim jest.
+    Brak wiersza danego rodzaju = NULL.
     """
-    rx = re.compile(wzorzec, re.IGNORECASE)
     pliki = sorted((Path(s) for s in sciezki), key=lambda p: (os.path.getmtime(p), str(p)))
-    najlepszy: dict[tuple[datetime, str], tuple[bool, int]] = {}
-    bledne: dict[date, str] = {}
+    najlepszy: dict[tuple[datetime, str], tuple[bool, int, Decimal | None]] = {}
+    wynik = WynikElicznika(godziny=[])
+    konflikty: set[tuple[datetime, str]] = set()
+    oczekiwany = status_odczytu.strip().lower()
     for nr_pliku, sciezka in enumerate(pliki):
         t = wczytaj_csv(sciezka)
-        i_data = t.indeks("data")
-        i_rodz = t.indeks("rodzaj")
-        i_stat = t.indeks("status")
-        grupy: OrderedDict[tuple[date, str], list[tuple[int, bool]]] = OrderedDict()
+        i_data, i_wart = t.indeks("data"), t.indeks("wartość", "wartosc")
+        i_rodz, i_stat = t.indeks("rodzaj"), t.indeks("status")
+        grupy: OrderedDict[tuple[date, str], list[tuple[int, bool, Decimal | None]]] = OrderedDict()
         for nr, w in t.wiersze:
-            tekst = komorka(w, i_data).strip()
-            m = re.fullmatch(r"(\S+)\s+(\S+)", tekst)
-            if not m:
-                raise BladFormatu(f"{sciezka}:{nr}: oczekiwano „data godzina” w kolumnie Data, jest {tekst!r} (F2)")
-            klucz = (parsuj_date(m[1]), _rodzaj(komorka(w, i_rodz)))
-            grupy.setdefault(klucz, []).append((etykieta(m[2]), bool(rx.search(komorka(w, i_stat)))))
-        for (dzien, rodzaj), ws in grupy.items():
             try:
-                ody = przelicz_dobe(dzien, [e for e, _ in ws], semantyka)
+                tekst = komorka(w, i_data).strip()
+                m = re.fullmatch(r"(\S+)\s+(\S+)", tekst)
+                if not m:
+                    raise BladFormatu(f"oczekiwano „RRRR-MM-DD H:00” w kolumnie Data, jest {tekst!r}")
+                status = komorka(w, i_stat).strip().lower()
+                wynik.statusy[status] += 1
+                klucz = (parsuj_date(m[1]), rodzaj(komorka(w, i_rodz)))
+                grupy.setdefault(klucz, []).append((etykieta(m[2]), status != oczekiwany, liczba(komorka(w, i_wart))))
             except BladFormatu as e:
-                bledne[dzien] = f"{sciezka.name}: {e}"
+                raise BladFormatu(f"{sciezka}:{nr}: {e}") from e
+        for (dzien, rodz), ws in grupy.items():
+            try:
+                ody = przelicz_dobe(dzien, [e for e, _, _ in ws], semantyka)
+            except BladFormatu as e:
+                wynik.bledne_doby[dzien] = f"{sciezka.name} ({rodz}): {e}"
                 continue
-            for od, (_, szac) in zip(ody, ws):
-                stary = najlepszy.get((od, rodzaj))
-                # (nie-szacunek > szacunek, potem nowszy plik)
+            for od, (_, szac, wart) in zip(ody, ws):
+                stary = najlepszy.get((od, rodz))
+                if stary is not None and stary[2] != wart:
+                    konflikty.add((od, rodz))
+                # odczyt > szacunek, potem nowszy plik
                 if stary is None or (not szac, nr_pliku) >= (not stary[0], stary[1]):
-                    najlepszy[(od, rodzaj)] = (szac, nr_pliku)
-    return {od for (od, _), (szac, _) in najlepszy.items() if szac}, bledne
+                    najlepszy[(od, rodz)] = (szac, nr_pliku, wart)
+    wynik.konflikty_wartosci = len(konflikty)
+    # doba z błędem w którymkolwiek rodzaju — cała pominięta (nie mieszamy połówek)
+    godziny: dict[datetime, Godzina] = {}
+    for (od, rodz), (szac, _, wart) in najlepszy.items():
+        if lokalna_doba(od) in wynik.bledne_doby:
+            continue
+        g = godziny.setdefault(od, Godzina(od, None, None, None, None))
+        setattr(g, rodz, wart)
+        g.szacunek = g.szacunek or szac
+    wynik.godziny = sorted(godziny.values(), key=lambda g: g.od)
+    _zastosuj_reguly(wynik)
+    return wynik
 
 
-def oznacz_szacunki(wynik: WynikElicznika, szacunki: set[datetime]) -> None:
+def nieznane_statusy(wynik: WynikElicznika, status_odczytu: str = STATUS_ODCZYTU) -> dict[str, int]:
+    return {s: n for s, n in wynik.statusy.items() if s != status_odczytu.strip().lower()}
+
+
+def oznacz_szacunki(wynik: WynikElicznika, surowe: WynikElicznika) -> None:
+    """Plik godzinowy + surowe eksporty: flaga szacunku z surowych."""
+    szacunki = {g.od for g in surowe.godziny if g.szacunek}
     ody = {g.od for g in wynik.godziny}
     for g in wynik.godziny:
         g.szacunek = g.od in szacunki
     wynik.szacunki_bez_godziny = len(szacunki - ody)
+    wynik.statusy = surowe.statusy
+    wynik.konflikty_wartosci = surowe.konflikty_wartosci
 
 
 def wiersze_do_bazy(wynik: WynikElicznika, household_id: str, zrodlo: str = "elicznik_csv") -> list[dict]:

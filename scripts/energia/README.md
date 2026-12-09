@@ -30,9 +30,9 @@ python -m energia setup             # email i hasło użytkownika aplikacji → 
 
 | Parametr | Plik | Tabela |
 |---|---|---|
-| `--elicznik` + `--elicznik-godzina koniec\|poczatek` | `elicznik_godzinowe_2022-2026.csv` | `licznik_godzinowy` |
-| `--elicznik-surowe` (kilka plików) | surowe eksporty eLicznika z kolumną `Status` | flaga `szacunek` |
-| `--aquarea` | `aquarea_dzienne.csv` | `pompa_dzienna` |
+| `--elicznik-surowe` (kilka plików, mogą się nakładać) | surowe eksporty eLicznika `Dane_*.csv` (`Data; Strefa; Wartość ;Rodzaj;Status;`) | `licznik_godzinowy` — wartości i flaga `szacunek` |
+| `--elicznik` + `--elicznik-godzina koniec\|poczatek` | opcjonalnie połączony `elicznik_godzinowe_2022-2026.csv` (format niepotwierdzony, F1) | `licznik_godzinowy` — wartości z tego pliku, szacunek z surowych |
+| `--aquarea` (+ `--aquarea-do`, domyślnie wczoraj) | `aquarea_dzienne.csv` | `pompa_dzienna` |
 | `--arkusz-odczyty` | zakładka „Odczyty” → *Plik → Pobierz → CSV* | `odczyty_miesieczne` (do `--odczyty-do`, domyślnie 2022-03) |
 | `--parametry` | `dane/parametry.toml` (kopia `parametry.example.toml`) | `inwestycja`, `taryfy`, `faktury`, `ceny_wegla`, `instalacja`, `zmiany_ustawien` |
 | `--porownaj-elicznik-dziennie` | zakładka „eLicznik dziennie” (CSV) | tylko porównanie |
@@ -46,8 +46,7 @@ cp parametry.example.toml dane/parametry.toml   # i wypełnij liczbami z arkusza
 
 ```bash
 python import_historii.py --dry-run \
-  --elicznik dane/elicznik_godzinowe_2022-2026.csv --elicznik-godzina koniec \
-  --elicznik-surowe dane/surowe/*.csv \
+  --elicznik-surowe dane/surowe/Dane_*.csv \
   --aquarea dane/aquarea_dzienne.csv \
   --arkusz-odczyty dane/arkusz_odczyty.csv \
   --parametry dane/parametry.toml \
@@ -64,9 +63,9 @@ a na końcu **rozbieżności z arkuszem** (tolerancja 0,1 kWh/dzień; zakładka
 Aquarea — 1 kWh/miesiąc, bo ma liczby całkowite). Kod wyjścia 1 = są rozbieżności
 albo błędne doby.
 
-`--elicznik-godzina`: `koniec`, jeśli etykieta to koniec godziny (1–24, „1:00” = 00:00–01:00),
-`poczatek`, jeśli 0–23. Zła wartość zwykle daje błędne doby albo rozbieżności z arkuszem
-przesunięte o godzinę.
+Surowe eksporty: etykieta `1:00…24:00` to koniec godziny lokalnej (potwierdzone).
+Połączony plik `--elicznik` wymaga jawnego `--elicznik-godzina` (`koniec` dla 1–24, `poczatek`
+dla 0–23) — zła wartość daje błędne doby albo rozbieżności z arkuszem przesunięte o godzinę.
 
 ## Import
 
@@ -88,9 +87,13 @@ Błędy:
 - NULL ≠ 0: pusta komórka = NULL; wartości po bilansowaniu przed 1.04.2022 → NULL;
   doba z poborem i oddaniem = 0 przy bilansie > 0 → pobór i oddanie NULL.
 - Surowe eksporty: deduplikacja po (godzina, rodzaj); odczyt wygrywa z szacunkiem,
-  przy równym statusie nowszy plik. Szacunek = status pasujący do `--szacunek-wzorzec`
-  (domyślnie `szac|cbp`).
-- Aquarea: wiersze przed 25.01.2023 pomijane; zera w przerwie chmury 27.01–03.02.2024 → NULL.
+  przy równym statusie nowszy plik (mtime); różne wartości tej samej godziny w kilku plikach
+  są liczone w raporcie. Brak wiersza danego rodzaju (np. po bilansowaniu przed 1.04.2022) = NULL.
+- **Szacunek = status inny niż `licznik`** (`--status-odczytu`). Próbki zawierały tylko
+  `licznik` — założenie do potwierdzenia; raport wypisuje wszystkie statusy z liczbą wierszy.
+- Aquarea: wiersze przed 25.01.2023 pomijane; dni po ostatnim dniu z danymi i po `--aquarea-do`
+  (plik sięga w przyszłość) pomijane; ogrzewanie i CWU = 0 w sezonie grzewczym (X–IV) →
+  NULL (przerwa w chmurze — wykrywana z danych, nie z dat); zera poza sezonem tylko w raporcie.
 
 ## Testy
 
@@ -99,13 +102,10 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-## Otwarte pytania (formaty plików lokalnych — do potwierdzenia na próbkach)
+## Założenia do potwierdzenia
 
-Parsery F1–F3 są napisane na założeniach poniżej, z testami na obu semantykach godzin.
-
-- **F1** `elicznik_godzinowe_2022-2026.csv`: `godzina_od` — początek (0–23) czy koniec (1–24)?
-  Format godziny i daty, separator dziesiętny, zapis dób zmiany czasu.
-- **F2** surowe eksporty: nagłówek (zakładany `Data;Wartość kWh;Rodzaj;Status`, `Data` = „data godzina”),
-  wartości `Rodzaj` i dokładny tekst statusu szacunku, semantyka godziny.
-- **F3** `aquarea_dzienne.csv`: nagłówek (kolumny rozpoznawane po nazwach: data, ogrzewanie, CWU,
-  opcjonalnie chłodzenie i temperatura), czy potrzebny jest też `aquarea_surowe.jsonl`.
+- Format surowego eksportu (F2) i `aquarea_dzienne.csv` (F3) — potwierdzone na próbkach 2026-12-09.
+- Tekst statusu szacunku w surowych eksportach — w próbkach tylko `licznik`.
+- Połączony `elicznik_godzinowe_2022-2026.csv` (F1) — próbki brak; parser na nagłówku z #166,
+  semantyka `godzina_od` wybierana parametrem. Głównym źródłem są surowe eksporty.
+- `aquarea_surowe.jsonl` — nieużywany (wystarcza CSV).

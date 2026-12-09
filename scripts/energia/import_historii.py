@@ -2,8 +2,10 @@
 """Jednorazowy import historii modułu Prąd (#166).
 
 Źródła (każde opcjonalne — importowane jest to, co podano):
-  --elicznik          plik godzinowy eLicznika 2022–2026 (+ --elicznik-godzina)
-  --elicznik-surowe   surowe eksporty eLicznika ze Statusem (flaga szacunek)
+  --elicznik-surowe   surowe eksporty eLicznika (Data; Strefa; Wartość; Rodzaj; Status) —
+                      wartości godzinowe i flaga szacunek
+  --elicznik          połączony plik godzinowy 2022–2026 (+ --elicznik-godzina); z surowymi:
+                      wartości z pliku godzinowego, szacunek z surowych
   --aquarea           dzienne dane pompy ciepła
   --arkusz-odczyty    zakładka „Odczyty” arkusza (CSV) → energia.odczyty_miesieczne
   --parametry         wypełniony parametry.toml (taryfy, faktury, inwestycja…)
@@ -25,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from energia import aquarea, arkusz, elicznik, parametry, raport  # noqa: E402
 from energia.czas import SEMANTYKI  # noqa: E402
-from energia.pliki import BladFormatu, miesiac  # noqa: E402
+from energia.pliki import BladFormatu, data, miesiac  # noqa: E402
 
 TABELE_LICZONE = ["licznik_godzinowy", "pompa_dzienna", "odczyty_miesieczne", "taryfy", "faktury",
                   "inwestycja", "ceny_wegla", "instalacja", "zmiany_ustawien"]
@@ -38,11 +40,11 @@ def argumenty(argv=None) -> argparse.Namespace:
     p.add_argument("--elicznik-godzina", choices=SEMANTYKI,
                    help="czy etykieta godziny w pliku godzinowym to koniec (1–24) czy początek (0–23) godziny")
     p.add_argument("--elicznik-surowe", type=Path, nargs="+", default=[])
-    p.add_argument("--surowe-godzina", choices=SEMANTYKI, default="koniec",
-                   help="semantyka godziny w surowych eksportach (domyślnie koniec — tak podaje eLicznik)")
-    p.add_argument("--szacunek-wzorzec", default=elicznik.DOMYSLNY_WZORZEC_SZACUNKU,
-                   help="regex statusu szacunku w surowych eksportach (bez rozróżniania wielkości liter)")
+    p.add_argument("--status-odczytu", default=elicznik.STATUS_ODCZYTU,
+                   help="status rzeczywistego odczytu w surowych eksportach; każdy inny = szacunek (domyślnie: licznik)")
     p.add_argument("--aquarea", type=Path)
+    p.add_argument("--aquarea-do", type=data, default=None,
+                   help="ostatni dzień pompy do importu (RRRR-MM-DD, domyślnie wczoraj)")
     p.add_argument("--arkusz-odczyty", type=Path)
     p.add_argument("--odczyty-do", type=miesiac, default=arkusz.ODCZYTY_DO,
                    help="ostatni miesiąc odczytów miesięcznych (RRRR-MM, domyślnie 2022-03)")
@@ -55,27 +57,27 @@ def argumenty(argv=None) -> argparse.Namespace:
     a = p.parse_args(argv)
     if a.elicznik and not a.elicznik_godzina:
         p.error("--elicznik wymaga --elicznik-godzina koniec|poczatek (semantyka kolumny godziny, F1 w #166)")
-    if a.elicznik_surowe and not a.elicznik:
-        p.error("--elicznik-surowe wymaga --elicznik (flaga szacunek dotyczy godzin z pliku godzinowego)")
-    if a.porownaj_elicznik_dziennie and not a.elicznik:
-        p.error("--porownaj-elicznik-dziennie wymaga --elicznik")
+    if a.porownaj_elicznik_dziennie and not (a.elicznik or a.elicznik_surowe):
+        p.error("--porownaj-elicznik-dziennie wymaga --elicznik-surowe lub --elicznik")
     if a.porownaj_aquarea and not a.aquarea:
         p.error("--porownaj-aquarea wymaga --aquarea")
-    if not any([a.elicznik, a.aquarea, a.arkusz_odczyty, a.parametry]):
-        p.error("podaj co najmniej jedno źródło: --elicznik, --aquarea, --arkusz-odczyty, --parametry")
+    if not any([a.elicznik, a.elicznik_surowe, a.aquarea, a.arkusz_odczyty, a.parametry]):
+        p.error("podaj co najmniej jedno źródło: --elicznik-surowe, --elicznik, --aquarea, --arkusz-odczyty, --parametry")
     return a
 
 
 def wczytaj(a: argparse.Namespace) -> dict:
     d: dict = {}
+    surowe = elicznik.wczytaj_surowe(a.elicznik_surowe, status_odczytu=a.status_odczytu) if a.elicznik_surowe else None
     if a.elicznik:
         d["elicznik"] = elicznik.wczytaj_godzinowe(a.elicznik, a.elicznik_godzina)
-        if a.elicznik_surowe:
-            szac, bledne = elicznik.wczytaj_szacunki(a.elicznik_surowe, a.surowe_godzina, a.szacunek_wzorzec)
-            elicznik.oznacz_szacunki(d["elicznik"], szac)
-            d["surowe_bledne"] = bledne
+        if surowe:
+            elicznik.oznacz_szacunki(d["elicznik"], surowe)
+            d["surowe_bledne"] = surowe.bledne_doby
+    elif surowe:
+        d["elicznik"] = surowe
     if a.aquarea:
-        d["aquarea"] = aquarea.wczytaj_dzienne(a.aquarea)
+        d["aquarea"] = aquarea.wczytaj_dzienne(a.aquarea, a.aquarea_do)
     if a.arkusz_odczyty:
         d["odczyty"] = arkusz.wczytaj_odczyty(a.arkusz_odczyty, a.odczyty_do)
     if a.parametry:

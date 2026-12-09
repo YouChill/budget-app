@@ -12,15 +12,17 @@ SZABLON = import_historii.Path(import_historii.__file__).parent / "parametry.exa
 def pliki(tmp_path, fixtures):
     g = plik_godzinowy(tmp_path / "g.csv", {date(2023, 1, 30): pelna_doba(), date(2023, 1, 31): pelna_doba()})
     aq = tmp_path / "aq.csv"
-    aq.write_text("data;ogrzewanie_kwh;cwu_kwh\n2023-01-30;10,0;2,0\n2023-01-31;10,0;2,0\n", encoding="utf-8")
+    aq.write_text("data,ogrzewanie_kwh,cwu_kwh,chlodzenie_kwh,temp_zewn_c\r\n2023-01-30,10.0,2.0,0.0,-1.0\r\n"
+                  "2023-01-31,10.0,2.0,0.0,-1.0\r\n", encoding="utf-8")
     return g, aq
 
 
 def test_dry_run_zgodny_z_arkuszem(tmp_path, fixtures, capsys):
     g, aq = pliki(tmp_path, fixtures)
     surowy = tmp_path / "s.csv"
-    surowy.write_text("Data;Wartość kWh;Rodzaj;Status\n" +
-                      "".join(f"2023-01-31 {h}:00;1;pobór;szacunek CBP\n" for h in range(1, 25)), encoding="utf-8")
+    surowy.write_text("Data; Strefa; Wartość ;Rodzaj;Status;\n" +
+                      "".join(f"2023-01-31 {h}:00; T1;1,000;pobór [kWh]; szacunek; \n" for h in range(1, 25)),
+                      encoding="utf-8")
     kod = import_historii.main([
         "--elicznik", str(g), "--elicznik-godzina", "koniec", "--elicznik-surowe", str(surowy),
         "--aquarea", str(aq), "--arkusz-odczyty", str(fixtures / "arkusz_odczyty.csv"),
@@ -52,10 +54,21 @@ def test_porownanie_aquarea(tmp_path, fixtures, capsys):
     assert "2023-01: ogrzewanie import 20,0 ≠ arkusz 70,0" in out
 
 
+def test_dry_run_tylko_surowe(fixtures, capsys):
+    kod = import_historii.main(["--elicznik-surowe", str(fixtures / "elicznik_surowy_wiosna.csv"),
+                                str(fixtures / "elicznik_surowy_jesien.csv"), "--dry-run"])
+    out = capsys.readouterr().out
+    assert kod == 0
+    assert "Godzin do zapisu: 96; szacunek: 0" in out
+    assert "2022-03  | 11,5 | 2,3 | — | — | 23 | 0 | 0" in out   # doba 23 h, bez bilansowania
+    assert "2022-10  | 24,5 | 4,9 | 19,6 | 0,0 | 49 | 0 | 0" in out
+    assert "„licznik”: 338" in out
+
+
 @pytest.mark.parametrize("argv,blad", [
     (["--elicznik", "x.csv"], "--elicznik-godzina"),
     ([], "co najmniej jedno źródło"),
-    (["--aquarea", "a.csv", "--porownaj-elicznik-dziennie", "x.csv"], "wymaga --elicznik"),
+    (["--aquarea", "a.csv", "--porownaj-elicznik-dziennie", "x.csv"], "wymaga --elicznik-surowe"),
 ])
 def test_argumenty(argv, blad, capsys):
     with pytest.raises(SystemExit):

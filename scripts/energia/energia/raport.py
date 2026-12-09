@@ -10,7 +10,7 @@ from decimal import Decimal
 from .aquarea import WynikAquarea
 from .arkusz import DzienArkusza, MiesiacAquarea, WynikOdczytow
 from .czas import GODZINA, lokalna_doba
-from .elicznik import WynikElicznika
+from .elicznik import STATUS_ODCZYTU, WynikElicznika
 
 TOLERANCJA_DZIEN = Decimal("0.1")       # kWh/dzień (kryteria akceptacji #166)
 TOLERANCJA_MIESIAC_AQUAREA = Decimal("1")  # zakładka Aquarea ma liczby całkowite
@@ -113,6 +113,14 @@ def raport_elicznik(wynik: WynikElicznika) -> list[str]:
     linie.append(f"Doby bez odczytu (pobór i oddanie = 0 przy bil. > 0 → NULL): {len(wynik.doby_bez_odczytu)}"
                  + (": " + _lista(_zakresy_dat(wynik.doby_bez_odczytu)) if wynik.doby_bez_odczytu else ""))
     linie.append(f"Godzin z wartościami po bil. przed {date(2022, 4, 1)} → NULL: {wynik.bil_wyzerowane_przed}")
+    if wynik.statusy:
+        linie.append("Statusy w surowych eksportach (wiersze): " +
+                     ", ".join(f"„{k}”: {v}" for k, v in sorted(wynik.statusy.items())))
+        nieznane = [k for k in wynik.statusy if k != STATUS_ODCZYTU]
+        if nieznane:
+            linie.append(f"UWAGA: statusy inne niż „{STATUS_ODCZYTU}” (liczone jako szacunek): {nieznane}")
+    if wynik.konflikty_wartosci:
+        linie.append(f"Godzin×rodzaj z różnymi wartościami w kilku plikach (wygrał odczyt / nowszy plik): {wynik.konflikty_wartosci}")
     if wynik.szacunki_bez_godziny:
         linie.append(f"Szacunki z surowych eksportów bez godziny w pliku godzinowym: {wynik.szacunki_bez_godziny}")
     szac_dni = sorted({lokalna_doba(x.od) for x in g if x.szacunek})
@@ -125,7 +133,8 @@ def raport_elicznik(wynik: WynikElicznika) -> list[str]:
 
 def raport_aquarea(wynik: WynikAquarea) -> list[str]:
     linie = ["", "══ Aquarea (energia.pompa_dzienna) ══",
-             f"Dni do zapisu: {len(wynik.dni)}; pominięte przed 2023-01-25: {wynik.pominiete_przed}",
+             f"Dni do zapisu: {len(wynik.dni)}; pominięte przed 2023-01-25: {wynik.pominiete_przed}; "
+             f"pominięte przyszłe / bez danych na końcu pliku: {wynik.pominiete_przyszle}",
              "Miesiąc  | ogrzewanie | CWU | dni | dni NULL"]
     mies: dict[date, list] = defaultdict(list)
     for d in wynik.dni:
@@ -134,9 +143,9 @@ def raport_aquarea(wynik: WynikAquarea) -> list[str]:
         xs = mies[m]
         linie.append(f"{m:%Y-%m}  | {_s(_suma(x.ogrzewanie for x in xs))} | {_s(_suma(x.cwu for x in xs))} | "
                      f"{len(xs)} | {sum(x.ogrzewanie is None and x.cwu is None for x in xs)}")
-    linie.append(f"Przerwy chmury (zera → NULL): {len(wynik.wyzerowane_przerwy)}"
+    linie.append(f"Przerwy chmury (ogrzewanie i CWU = 0 w sezonie → NULL): {len(wynik.wyzerowane_przerwy)}"
                  + (": " + _lista(_zakresy_dat(wynik.wyzerowane_przerwy)) if wynik.wyzerowane_przerwy else ""))
-    linie.append(f"Podejrzane zera w sezonie grzewczym (bez zmian, do sprawdzenia): {len(wynik.podejrzane_zera)}"
+    linie.append(f"Zera poza sezonem grzewczym (bez zmian, do sprawdzenia): {len(wynik.podejrzane_zera)}"
                  + (": " + _lista(_zakresy_dat(wynik.podejrzane_zera)) if wynik.podejrzane_zera else ""))
     obecne = {d.data for d in wynik.dni}
     if obecne:
