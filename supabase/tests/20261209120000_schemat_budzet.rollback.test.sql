@@ -34,7 +34,12 @@ BEGIN
            WHERE pronamespace = 'public'::regnamespace AND proname = ANY (v_funkcje)) = v_funkcje, 'wszystkie funkcje w public';
   FOR r IN SELECT p.oid, p.proname, p.proconfig, p.pronargs FROM pg_proc p
             WHERE p.pronamespace = 'public'::regnamespace AND p.proname = ANY (v_funkcje) LOOP
-    IF r.proname = 'match_category_rules' AND r.pronargs = 4 THEN
+    IF r.proname = 'match_category_rules' AND r.pronargs <> 4 THEN
+      -- Atrapa z 016_revoke.test.sql (tylko CI): przed migracją bez search_path,
+      -- rollback nadaje 'public' (założenie opisane w rollbacku) — nie liczymy jej
+      -- jako dowodu odtworzenia 1:1, sprawdzamy tylko brak budzet.
+      ASSERT array_to_string(r.proconfig, ',') !~ 'budzet', r.oid::regprocedure || ': search_path bez budzet';
+    ELSIF r.proname = 'match_category_rules' THEN
       ASSERT r.proconfig = ARRAY['search_path=public, extensions'], r.oid::regprocedure || ': search_path = public, extensions';
     ELSE
       ASSERT r.proconfig = ARRAY['search_path=public'], r.oid::regprocedure || ': search_path = public';

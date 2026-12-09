@@ -55,6 +55,10 @@ BEGIN
 
     SELECT substr(c, length('search_path=') + 1) INTO v_sciezka
       FROM unnest(f.proconfig) c WHERE c LIKE 'search\_path=%';
+    -- Założenie: każda przenoszona funkcja miała przed migracją search_path
+    -- (na produkcji 2026-12-09 — wszystkie 9). Funkcja bez search_path dostała
+    -- w migracji 'budzet, public' i wraca tu z 'public' — nie 1:1. Dotyczy tylko
+    -- atrapy match_category_rules(uuid) z migration/tests/016_revoke.test.sql w CI.
     v_sciezka := regexp_replace(COALESCE(v_sciezka, 'public'), '^budzet,\s*', '');
     EXECUTE format('ALTER FUNCTION %s SET search_path = %s', f.oid::regprocedure, v_sciezka);
   END LOOP;
