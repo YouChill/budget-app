@@ -965,18 +965,30 @@ describe('routing przez rewrite z vercel.json', () => {
     const root = path.resolve(__dirname, '../..');
     const cfg = JSON.parse(fs.readFileSync(path.join(root, 'vercel.json'), 'utf8'));
     const rw = (cfg.rewrites || []).find(r => r.source === '/api/v1/:path*');
-    expect(rw?.destination).toBe('/api/v1/router?route=:path*');
+    expect(rw?.destination).toBe('/api/v1/router?__route=:path*');
     expect(fs.existsSync(path.join(root, 'api/v1/router.js'))).toBe(true);
   });
 
   it('query.route jako napis z dwoma segmentami (DELETE /zobowiazania/:id)', async () => {
     state.tables.zobowiazania = { data: [{ id: ROW_ID }], error: null };
     const req = mockReq({ method: 'DELETE' });
-    req.query.route = `zobowiazania/${ROW_ID}`;
-    req.url = `/api/v1/router?route=zobowiazania/${ROW_ID}`;
+    delete req.query.route;
+    req.query.__route = `zobowiazania/${ROW_ID}`;
+    req.url = `/api/v1/router?__route=zobowiazania/${ROW_ID}`;
     const res = mockRes();
     await handler(req, res);
     expect(res.statusCode).toBe(204);
     expect(state.chains.zobowiazania.schema).toBe('budzet');
+  });
+
+  it('__route ma pierwszeństwo; dopisany przez klienta ?route=x nie psuje routingu', async () => {
+    state.tables.osoby = { data: [], error: null };
+    const req = mockReq({});
+    req.query = { __route: 'osoby', route: ['x', 'y'] };
+    req.url = '/api/v1/router?__route=osoby&route=x&route=y';
+    const res = mockRes();
+    await handler(req, res);
+    expect(res.statusCode).toBe(200);
+    expect(state.chains.osoby.schema).toBe('budzet');
   });
 });

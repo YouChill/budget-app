@@ -1,6 +1,6 @@
 # REST API — `/api/v1`
 
-Pełne API CRUD dla danych gospodarstwa domowego (transakcje, kategorie, osoby, budżety), zrealizowane jako funkcja serverless (Vercel) w `api/v1/router.js` (vercel.json przepisuje `/api/v1/*` na tę funkcję z `?route=<ścieżka>`).
+Pełne API CRUD dla danych gospodarstwa domowego (transakcje, kategorie, osoby, budżety), zrealizowane jako funkcja serverless (Vercel) w `api/v1/router.js` (vercel.json przepisuje `/api/v1/*` na tę funkcję z `?__route=<ścieżka>`).
 
 ## Model bezpieczeństwa
 

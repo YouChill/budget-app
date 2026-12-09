@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["dub1"],
   "rewrites": [
-    { "source": "/api/v1/:path*", "destination": "/api/v1/router?route=:path*" }
+    { "source": "/api/v1/:path*", "destination": "/api/v1/router?__route=:path*" }
   ],
   "headers": [
     {
