@@ -92,12 +92,52 @@ def test_porownanie_null_przy_zerze_w_arkuszu_to_oczekiwane(tmp_path, capsys):
     linie, n = raport.porownaj_elicznik(w, None, arkusz_dni)
     tekst = "\n".join(linie)
     assert n == 0, tekst                                   # NULL vs 0 i szacunek bez surowych — nie rozbieżności
-    assert "Oczekiwane (NULL w imporcie, 0 w arkuszu — nie liczone do rozbieżności): 2" in tekst
+    assert "Oczekiwane (NULL z reguł #166 w imporcie, 0 w arkuszu — nie liczone do rozbieżności): 2" in tekst
     assert "Dni bez surowego eksportu (godzin szacunku nie porównano): 1" in tekst
     # z surowym eksportem pokrywającym dzień — szacunek porównywany
     w.doby_z_surowych = {date(2023, 7, 10)}
     _, n = raport.porownaj_elicznik(w, None, arkusz_dni)
     assert n == 1
+
+
+def _dzien(pob, odd, pbil=Decimal("12.0"), obil=Decimal(0), ogrz=None, cwu=None):
+    from energia import arkusz as ark
+    return ark.DzienArkusza(pob, odd, pbil, obil, Decimal(24), ogrz, cwu, None)
+
+
+def test_porownanie_null_bez_reguly_to_rozbieznosc(tmp_path):
+    from energia import raport
+    # zimowa doba bez reguły, kolumna oddanie pusta w imporcie, 0 w arkuszu
+    g = plik_godzinowy(tmp_path / "g.csv", {date(2023, 1, 10): pelna_doba(oddanie="", pbil="0,5")})
+    w = import_historii.elicznik.wczytaj_godzinowe(g, "koniec")
+    linie, n = raport.porownaj_elicznik(w, None, {date(2023, 1, 10): _dzien(Decimal(24), Decimal(0))})
+    assert n == 1 and "oddanie import — ≠ arkusz 0,0" in "\n".join(linie)
+
+
+def test_porownanie_odwrotna_para_to_rozbieznosc(tmp_path):
+    from energia import raport
+    g = plik_godzinowy(tmp_path / "g.csv", {date(2023, 1, 10): pelna_doba(oddanie="0", pbil="0,5")})
+    w = import_historii.elicznik.wczytaj_godzinowe(g, "koniec")
+    _, n = raport.porownaj_elicznik(w, None, {date(2023, 1, 10): _dzien(Decimal(24), None)})
+    assert n == 1  # import 0, arkusz puste
+
+
+def test_porownanie_pompa_przerwa_vs_poza_przerwa(tmp_path):
+    from energia import aquarea, raport
+    dni = [date(2024, 1, 28), date(2024, 7, 1)]
+    g = plik_godzinowy(tmp_path / "g.csv", {d: pelna_doba(pbil="0,5") for d in dni})
+    w = import_historii.elicznik.wczytaj_godzinowe(g, "koniec")
+    aq = tmp_path / "aq.csv"
+    aq.write_text("data,ogrzewanie_kwh,cwu_kwh,chlodzenie_kwh,temp_zewn_c\n2024-01-27,5,1,0,\n2024-01-28,0,0,0,\n"
+                  "2024-07-01,,,0,\n2024-07-02,0,1,0,\n", encoding="utf-8")
+    a = aquarea.wczytaj_dzienne(aq, do_dnia=date(2024, 7, 2))
+    assert a.wyzerowane_przerwy == [date(2024, 1, 28)]
+    ark = {d: _dzien(Decimal(24), Decimal("2.4"), ogrz=Decimal(0), cwu=Decimal(0)) for d in dni}
+    linie, n = raport.porownaj_elicznik(w, a, ark)
+    tekst = "\n".join(linie)
+    assert n == 2, tekst  # 2024-07-01: pompa ogrzewanie i cwu NULL poza przerwą
+    assert "2024-07-01: pompa ogrzewanie import — ≠ arkusz 0,0" in tekst
+    assert "nie liczone do rozbieżności): 2" in tekst  # 2024-01-28 ogrzewanie i cwu
 
 
 @pytest.mark.parametrize("argv,blad", [

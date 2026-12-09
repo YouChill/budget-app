@@ -10,7 +10,7 @@ from decimal import Decimal
 from .aquarea import WynikAquarea
 from .arkusz import DzienArkusza, MiesiacAquarea, WynikOdczytow
 from .czas import GODZINA, godzin_w_dobie, lokalna_doba
-from .elicznik import STATUS_ODCZYTU, WynikElicznika
+from .elicznik import BILANSOWANIE_OD, STATUS_ODCZYTU, WynikElicznika
 
 TOLERANCJA_DZIEN = Decimal("0.1")       # kWh/dzień (kryteria akceptacji #166)
 TOLERANCJA_MIESIAC_AQUAREA = Decimal("1")  # zakładka Aquarea ma liczby całkowite
@@ -186,11 +186,22 @@ def porownaj_elicznik(wynik: WynikElicznika, aquarea: WynikAquarea | None,
     nasze = dzienne_sumy(wynik)
     pompa = {d.data: d for d in aquarea.dni} if aquarea else {}
     roznice: list[str] = []
-    oczekiwane: list[str] = []  # NULL w imporcie (brak odczytu / przerwa chmury) przy 0 w arkuszu — NULL ≠ 0
+    # NULL w imporcie przy 0 w arkuszu jest oczekiwane tylko tam, gdzie NULL nadała reguła:
+    # pobór/oddanie — doby bez odczytu; po bilansowaniu — przed 1.04.2022; pompa — przerwy chmury.
+    oczekiwane: list[str] = []
+    bez_odczytu = set(wynik.doby_bez_odczytu)
+    przerwy = set(aquarea.wyzerowane_przerwy) if aquarea else set()
     pola = [("pobor", "pobor"), ("oddanie", "oddanie"), ("pobor_bil", "pobor_bil"), ("oddanie_bil", "oddanie_bil")]
 
+    def z_reguly(d, nazwa) -> bool:
+        if nazwa in ("pobor", "oddanie"):
+            return d in bez_odczytu
+        if nazwa in ("pobor_bil", "oddanie_bil"):
+            return d < BILANSOWANIE_OD
+        return d in przerwy  # pompa
+
     def sprawdz(d, nazwa, x, y):
-        if x is None and y == 0:
+        if x is None and y == 0 and z_reguly(d, nazwa):
             oczekiwane.append(f"{d}: {nazwa} import — (NULL) / arkusz 0")
         elif (x is None) != (y is None) or (x is not None and abs(x - y) > TOLERANCJA_DZIEN):
             roznice.append(f"{d}: {nazwa} import {_s(x)} ≠ arkusz {_s(y)}")
@@ -214,7 +225,7 @@ def porownaj_elicznik(wynik: WynikElicznika, aquarea: WynikAquarea | None,
     linie += ["  " + r for r in roznice[:MAX_LISTA * 3]]
     if len(roznice) > MAX_LISTA * 3:
         linie.append(f"  … (+{len(roznice) - MAX_LISTA * 3})")
-    linie.append(f"Oczekiwane (NULL w imporcie, 0 w arkuszu — nie liczone do rozbieżności): {len(oczekiwane)}")
+    linie.append(f"Oczekiwane (NULL z reguł #166 w imporcie, 0 w arkuszu — nie liczone do rozbieżności): {len(oczekiwane)}")
     linie += ["  " + r for r in oczekiwane[:MAX_LISTA]]
     if len(oczekiwane) > MAX_LISTA:
         linie.append(f"  … (+{len(oczekiwane) - MAX_LISTA})")
