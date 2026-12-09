@@ -617,6 +617,36 @@ describe('schemat budzet', () => {
     expect(state.chains.zobowiazania.calls.some(c => c[0] === 'upsert')).toBe(true);
   });
 
+  it('GET /:id czyta z budzet', async () => {
+    state.tables.osoby = { data: { id: ROW_ID, nazwa: 'Ania' }, error: null };
+    const res = await call({ route: ['osoby', ROW_ID] });
+    expect(res.statusCode).toBe(200);
+    expect(state.chains.osoby.schema).toBe('budzet');
+  });
+
+  it.each(['PUT', 'PATCH'])('%s /:id zapisuje do budzet', async method => {
+    state.tables.osoby = { data: { id: ROW_ID, nazwa: 'Ania' }, error: null };
+    const res = await call({ method, route: ['osoby', ROW_ID], body: { nazwa: 'Ania' } });
+    expect(res.statusCode).toBe(200);
+    expect(state.chains.osoby.schema).toBe('budzet');
+    expect(state.chains.osoby.calls.some(c => c[0] === 'update')).toBe(true);
+  });
+
+  it('DELETE /:id usuwa z budzet', async () => {
+    state.tables.osoby = { data: [{ id: ROW_ID }], error: null };
+    const res = await call({ method: 'DELETE', route: ['osoby', ROW_ID] });
+    expect(res.statusCode).toBe(204);
+    expect(state.chains.osoby.schema).toBe('budzet');
+  });
+
+  it('POST bez odcisku (zwykły insert) zapisuje do budzet', async () => {
+    state.tables.osoby = { data: [{ id: ROW_ID, nazwa: 'Ania' }], error: null };
+    const res = await call({ method: 'POST', route: ['osoby'], body: { nazwa: 'Ania' } });
+    expect(res.statusCode).toBe(201);
+    expect(state.chains.osoby.schema).toBe('budzet');
+    expect(state.chains.osoby.calls.some(c => c[0] === 'insert')).toBe(true);
+  });
+
   it('GET /me czyta households z public', async () => {
     state.tables.households = { data: { id: HOUSEHOLD_ID, name: 'Dom' }, error: null };
     const res = await call({ route: ['me'] });

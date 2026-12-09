@@ -24,7 +24,10 @@ export function getBearerToken(req) {
 
 /**
  * Weryfikuje token sesji i zwraca kontekst żądania:
- *   { supabase, user, householdId }
+ *   { supabase, budzet, user, profile, householdId }
+ *   supabase — klient z JWT użytkownika (schemat public: profiles, households),
+ *   budzet   — ten sam klient na schemacie budzet (tabele i RPC modułu wydatków),
+ *   profile  — { household_id, display_name, email } z public.profiles.
  *
  * Rzuca ApiError 401 (brak/nieważny token), 403 (profil bez gospodarstwa)
  * lub 503 (brak konfiguracji środowiska).
