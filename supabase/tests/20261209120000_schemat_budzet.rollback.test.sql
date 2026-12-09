@@ -14,7 +14,12 @@ DECLARE
   t text;
 BEGIN
   -- schemat i warstwa zgodności zniknęły
-  ASSERT to_regnamespace('budzet') IS NULL, 'schemat budzet usunięty';
+  -- schemat zostaje, ale pusty (Exposed schemas na produkcji), z USAGE dla API bez anon
+  ASSERT to_regnamespace('budzet') IS NOT NULL, 'schemat budzet zostaje';
+  ASSERT NOT EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'budzet'::regnamespace), 'budzet bez relacji';
+  ASSERT NOT EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'budzet'::regnamespace), 'budzet bez funkcji';
+  ASSERT has_schema_privilege('authenticated', 'budzet', 'USAGE'), 'authenticated ma USAGE na budzet';
+  ASSERT NOT has_schema_privilege('anon', 'budzet', 'USAGE'), 'anon bez USAGE na budzet';
   ASSERT NOT EXISTS (SELECT 1 FROM pg_views WHERE schemaname = 'public'), 'brak widoków zgodności w public';
   ASSERT NOT EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND prosrc ~ '\mbudzet\.'),
     'brak wrapperów i odwołań do budzet w funkcjach public';
