@@ -255,6 +255,19 @@ BEGIN
     ASSERT false, 'typ faktury spoza listy';
   EXCEPTION WHEN check_violation THEN NULL;
   END;
+  -- numer opcjonalny: wiele dokumentów bez numeru, ale numer unikalny w gospodarstwie
+  INSERT INTO energia.faktury (household_id, data_wystawienia, typ) VALUES (ha, '2030-04-01', 'prognoza'), (ha, '2030-05-01', 'prognoza');
+  ASSERT (SELECT count(*) FROM energia.faktury WHERE household_id = ha AND numer IS NULL) = 2, 'dwie faktury bez numeru';
+  BEGIN
+    INSERT INTO energia.faktury (household_id, numer, data_wystawienia, typ) VALUES (ha, 'TEST/0001', '2030-06-01', 'nota');
+    ASSERT false, 'duplikat numeru w gospodarstwie';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO energia.faktury (household_id, numer, data_wystawienia, typ) VALUES (ha, '   ', '2030-06-01', 'nota');
+    ASSERT false, 'pusty numer (zamiast NULL)';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
   -- korekta może być ujemna
   INSERT INTO energia.faktury (household_id, numer, data_wystawienia, kwota_brutto, zuzycie_kwh, typ)
   VALUES (ha, 'TEST/K/0001', '2030-03-01', -1.00, -1.0, 'korekta');

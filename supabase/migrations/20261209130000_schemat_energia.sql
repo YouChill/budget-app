@@ -113,7 +113,7 @@ COMMENT ON COLUMN energia.taryfy.limit_kwh IS 'Limit mrożenia dla okresu';
 CREATE TABLE IF NOT EXISTS energia.faktury (
   id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   household_id      uuid NOT NULL REFERENCES public.households(id) ON DELETE CASCADE,
-  numer             text NOT NULL CHECK (length(btrim(numer)) BETWEEN 1 AND 100),
+  numer             text CHECK (length(btrim(numer)) BETWEEN 1 AND 100),  -- opcjonalny (decyzja 2026-12-09)
   data_wystawienia  date NOT NULL,
   okres_od          date,
   okres_do          date,
@@ -122,6 +122,7 @@ CREATE TABLE IF NOT EXISTS energia.faktury (
   typ               text NOT NULL CHECK (typ IN ('rozliczeniowa', 'prognoza', 'korekta', 'nota')),
   uwagi             text,
   CONSTRAINT faktury_okres CHECK (okres_do >= okres_od),
+  -- obowiązuje tylko dokumenty z numerem (NULL-e są różne)
   CONSTRAINT faktury_numer_uniq UNIQUE (household_id, numer)
 );
 
