@@ -116,3 +116,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'extensions' A
   order by cr.embedding <=> query_embedding
   limit match_count;
 $function$;
+
+-- Jak na produkcji (domyślne uprawnienia Supabase): anon ma pełne granty na
+-- tabelach w public — RLS odcina wiersze. #162 odbiera je w schemacie budzet.
+-- Tylko tabele atrapy: nowe tabele z migracji sprawdzamy bez tego (jak dla
+-- authenticated w run_sql_tests.sh).
+GRANT ALL ON ALL TABLES IN SCHEMA public TO anon;

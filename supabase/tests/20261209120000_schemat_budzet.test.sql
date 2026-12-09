@@ -115,6 +115,30 @@ BEGIN
   ASSERT NOT has_function_privilege('authenticated', 'budzet.dowody_straznik()', 'EXECUTE'), 'funkcja triggera bez EXECUTE';
 END $$;
 
+-- anon: żadnych uprawnień w budzet (decyzja właściciela 2026-12-09). Atrapa,
+-- jak produkcja, daje anon pełne granty na tabelach — migracja musi je odebrać.
+DO $$
+DECLARE r record;
+BEGIN
+  ASSERT NOT has_schema_privilege('anon', 'budzet', 'USAGE') AND NOT has_schema_privilege('anon', 'budzet', 'CREATE'),
+    'anon bez uprawnień do schematu';
+  FOR r IN SELECT c.oid, c.relkind FROM pg_class c
+            WHERE c.relnamespace = 'budzet'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f') LOOP
+    ASSERT NOT EXISTS (SELECT 1 FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = r.oid AND a.grantee IN (0, 'anon'::regrole)),
+      r.oid::regclass || ': ACL bez anon i PUBLIC';
+    IF r.relkind = 'S' THEN
+      ASSERT NOT has_sequence_privilege('anon', r.oid, 'USAGE, SELECT, UPDATE'), r.oid::regclass || ': anon bez sekwencji';
+    ELSE
+      ASSERT NOT has_table_privilege('anon', r.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'),
+        r.oid::regclass || ': anon bez uprawnień tabeli';
+      ASSERT NOT has_any_column_privilege('anon', r.oid, 'SELECT, INSERT, UPDATE, REFERENCES'), r.oid::regclass || ': anon bez kolumn';
+    END IF;
+  END LOOP;
+  FOR r IN SELECT p.oid FROM pg_proc p WHERE p.pronamespace = 'budzet'::regnamespace LOOP
+    ASSERT NOT has_function_privilege('anon', r.oid, 'EXECUTE'), r.oid::regprocedure || ': anon bez EXECUTE (także przez PUBLIC)';
+  END LOOP;
+END $$;
+
 -- ── 5. Izolacja gospodarstw: budzet.<tabela> i widok w public ───────────────
 BEGIN;
 INSERT INTO budzet.transakcje_dowody (household_id, zrodlo, zrodlo_id, data, kwota_pelna) VALUES

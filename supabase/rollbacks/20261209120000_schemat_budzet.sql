@@ -58,6 +58,20 @@ BEGIN
     v_sciezka := regexp_replace(COALESCE(v_sciezka, 'public'), '^budzet,\s*', '');
     EXECUTE format('ALTER FUNCTION %s SET search_path = %s', f.oid::regprocedure, v_sciezka);
   END LOOP;
+
+  -- ── 4. Uprawnienia anon odebrane przez migrację ───────────────────────────
+  -- Stan produkcji z 2026-12-09 (aclexplode przed migracją): anon miał pełne
+  -- uprawnienia tabeli (domyślne Supabase) na wszystkich przenoszonych tabelach
+  -- poza transakcje_backup_20261011, a zobowiazania_touch() — EXECUTE dla
+  -- PUBLIC i anon. Sekwencji w schemacie nie było.
+  FOREACH t IN ARRAY COALESCE(v_tabele, '{}') LOOP
+    CONTINUE WHEN t = 'transakcje_backup_20261011';
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER%s ON public.%I TO anon',
+                   CASE WHEN current_setting('server_version_num')::int >= 170000 THEN ', MAINTAIN' ELSE '' END, t);
+  END LOOP;
+  IF to_regprocedure('public.zobowiazania_touch()') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION public.zobowiazania_touch() TO PUBLIC, anon;
+  END IF;
 END $$;
 
 DROP SCHEMA budzet;

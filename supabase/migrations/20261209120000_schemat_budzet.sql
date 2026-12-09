@@ -129,6 +129,15 @@ BEGIN
     RAISE EXCEPTION 'Funkcje w budzet nadal odwołują się do public.<tabela>: %', v_brak;
   END IF;
 
+  -- ── 2a. anon bez żadnych uprawnień w budzet (decyzja właściciela 2026-12-09) ─
+  -- Tabele odziedziczyły z public pełne granty anon (domyślne uprawnienia
+  -- Supabase), a zobowiazania_touch — EXECUTE dla PUBLIC i anon. Funkcje
+  -- triggerów nie potrzebują EXECUTE (sprawdzane tylko przy CREATE TRIGGER).
+  -- Rollback przywraca stan sprzed migracji.
+  REVOKE ALL ON ALL TABLES IN SCHEMA budzet FROM anon;
+  REVOKE ALL ON ALL SEQUENCES IN SCHEMA budzet FROM anon;
+  REVOKE ALL ON ALL FUNCTIONS IN SCHEMA budzet FROM PUBLIC, anon;
+
   -- ── 3. Warstwa zgodności w public (usuwa ją #164) ─────────────────────────
   FOREACH t IN ARRAY v_tabele_frontu LOOP
     EXECUTE format('CREATE VIEW public.%I WITH (security_invoker = true) AS SELECT * FROM budzet.%I', t, t);
