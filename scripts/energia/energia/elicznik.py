@@ -62,6 +62,7 @@ class WynikElicznika:
     konflikty_wartosci: int = 0                                       # (godzina, rodzaj) z różnymi wartościami w plikach
     z_surowych_nadpisane: int = 0                                     # godziny F1 zmienione przez F2
     z_surowych_dodane: int = 0                                        # godziny tylko w F2 (np. zgubione CEST)
+    doby_z_surowych: set[date] = field(default_factory=set)           # doby pokryte surowym eksportem (znany status)
 
 
 def _po_dobach(wiersze):
@@ -190,6 +191,7 @@ def wczytaj_surowe(sciezki: list[Path | str], semantyka: str = "koniec",
         g.rodzaje.add(rodz)
         g.szacunek = g.szacunek or szac
     wynik.godziny = sorted(godziny.values(), key=lambda g: g.od)
+    wynik.doby_z_surowych = {lokalna_doba(g.od) for g in wynik.godziny}
     _zastosuj_reguly(wynik)
     return wynik
 
@@ -220,8 +222,16 @@ def scal(wynik: WynikElicznika, surowe: WynikElicznika) -> None:
         wynik.bledne_doby.setdefault(dzien, przyczyna)
     wynik.statusy = surowe.statusy
     wynik.konflikty_wartosci = surowe.konflikty_wartosci
+    # doby wyzerowane regułą w F1 zostają, chyba że F2 przywrócił pobór lub oddanie
+    po_dobach: dict[date, list[Godzina]] = defaultdict(list)
+    for g in wynik.godziny:
+        po_dobach[lokalna_doba(g.od)].append(g)
+    z_f1 = {d for d in wynik.doby_bez_odczytu
+            if all(g.pobor is None and g.oddanie is None for g in po_dobach.get(d, []))}
     wynik.doby_bez_odczytu = []
     _zastosuj_reguly(wynik)
+    wynik.doby_bez_odczytu = sorted(z_f1 | set(wynik.doby_bez_odczytu))
+    wynik.doby_z_surowych = set(surowe.doby_z_surowych)
 
 
 def wiersze_do_bazy(wynik: WynikElicznika, household_id: str, zrodlo: str = "elicznik_csv") -> list[dict]:

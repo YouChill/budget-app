@@ -23,6 +23,9 @@ import argparse
 import sys
 from pathlib import Path
 
+if sys.version_info < (3, 11):
+    sys.exit(f"Wymagany Python ≥ 3.11 (jest {sys.version.split()[0]}) — README: brew install python@3.12")
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from energia import aquarea, arkusz, elicznik, parametry, raport  # noqa: E402
@@ -88,9 +91,6 @@ def raport_wczytanych(a, d: dict) -> tuple[list[str], int]:
     rozbieznosci = 0
     if "elicznik" in d:
         linie += raport.raport_elicznik(d["elicznik"])
-        if d.get("surowe_bledne"):
-            linie.append(f"Surowe eksporty — doby nieprzeliczone: {len(d['surowe_bledne'])}")
-            linie += [f"  {k}: {v}" for k, v in list(sorted(d["surowe_bledne"].items()))[:raport.MAX_LISTA]]
     if "aquarea" in d:
         linie += raport.raport_aquarea(d["aquarea"])
     if "odczyty" in d:

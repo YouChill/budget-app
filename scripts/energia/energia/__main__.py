@@ -1,7 +1,10 @@
 """python -m energia setup — zapis danych logowania do pęku kluczy."""
 import sys
 
-from .konfiguracja import setup
+if sys.version_info < (3, 11):
+    sys.exit(f"Wymagany Python ≥ 3.11 (jest {sys.version.split()[0]}) — README: brew install python@3.12")
+
+from .konfiguracja import setup  # noqa: E402
 
 
 def main() -> None:

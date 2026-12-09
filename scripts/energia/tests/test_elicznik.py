@@ -201,3 +201,19 @@ def test_scalenie_tylko_rodzaje_obecne_w_surowym(tmp_path):
     assert wiersze[0] == {"household_id": "hh", "od": "2023-01-30T23:00:00+00:00", "pobor_kwh": Decimal("1.000"),
                           "oddanie_kwh": Decimal("0.100"), "pobor_bil_kwh": Decimal("0.900"),
                           "oddanie_bil_kwh": Decimal("0.000"), "szacunek": False, "zrodlo": "elicznik_csv"}
+
+
+def test_scal_zachowuje_doby_bez_odczytu_z_f1(tmp_path):
+    p = plik_godzinowy(tmp_path / "g.csv", {
+        date(2023, 7, 10): pelna_doba(pobor="0", oddanie="0", pbil="0,5", obil="0"),   # reguła → NULL
+        date(2023, 7, 11): pelna_doba(pobor="0", oddanie="0", pbil="0,5", obil="0"),   # F2 przywraca wartości
+        date(2023, 7, 12): pelna_doba()})
+    w = elicznik.wczytaj_godzinowe(p, "koniec")
+    assert w.doby_bez_odczytu == [date(2023, 7, 10), date(2023, 7, 11)]
+    s = elicznik.wczytaj_surowe([surowy(tmp_path / "s.csv",
+                                        [(f"2023-07-11 {h}:00", "0,700", r, "licznik")
+                                         for r in ("pobór [kWh]", "oddanie [kWh]") for h in range(1, 25)]
+                                        + [("2023-07-12 1:00", "1", "pobór [kWh]", "licznik")])])
+    elicznik.scal(w, s)
+    assert w.doby_bez_odczytu == [date(2023, 7, 10)]
+    assert w.doby_z_surowych == {date(2023, 7, 11), date(2023, 7, 12)}

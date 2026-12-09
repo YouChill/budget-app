@@ -14,7 +14,9 @@ awaryjnej CSV.
 
 ```bash
 cd scripts/energia
-python3 -m venv .venv               # Python ≥ 3.11
+python3 --version                   # wymagany ≥ 3.11; systemowy Python macOS bywa starszy:
+# brew install python@3.12 && python3.12 -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 python -m energia setup             # email i hasło użytkownika aplikacji → pęk kluczy macOS
@@ -39,6 +41,7 @@ python -m energia setup             # email i hasło użytkownika aplikacji → 
 | `--porownaj-aquarea` | zakładka „Aquarea” (CSV) | tylko porównanie |
 
 ```bash
+mkdir -p dane/surowe                              # tu surowe eksporty Dane_*.csv
 cp parametry.example.toml dane/parametry.toml   # i wypełnij liczbami z arkusza
 ```
 
@@ -80,7 +83,7 @@ albo dodanie). Doby nieprzeliczalne blokują zapis (`--dopusc-bledne-doby` pomij
 Błędy:
 - `logowanie do Supabase nieudane` → `python -m energia setup`;
 - `BŁĄD FORMATU …:wiersz` → plik ma inny nagłówek/format niż oczekiwany (patrz niżej);
-- `HTTP 404 … schema` → schemat `energia` niewystawiony w Data API (README główne → „Schematy budzet i energia”).
+- `HTTP 406 … PGRST106` → schemat `energia` niewystawiony w Data API (README główne → „Schematy budzet i energia”).
 
 ## Reguły danych (#166)
 

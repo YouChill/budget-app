@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 
 import pytest
 
@@ -79,6 +80,24 @@ def test_dry_run_f1_jesien_dziura(fixtures, capsys):
     out = capsys.readouterr().out
     assert "Doby niepełne" in out and "2022-10-30" in out
     assert "2022-10-30 00:00Z+1h" in out  # dziura po zgubionej godzinie CEST
+
+
+def test_porownanie_null_przy_zerze_w_arkuszu_to_oczekiwane(tmp_path, capsys):
+    from energia import arkusz as ark
+    from energia import raport
+    g = plik_godzinowy(tmp_path / "g.csv", {date(2023, 7, 10): pelna_doba(pobor="0", oddanie="0", pbil="0,5", obil="0")})
+    w = import_historii.elicznik.wczytaj_godzinowe(g, "koniec")
+    arkusz_dni = {date(2023, 7, 10): ark.DzienArkusza(Decimal(0), Decimal(0), Decimal("12.0"), Decimal(0),
+                                                      Decimal(24), None, None, Decimal(24))}
+    linie, n = raport.porownaj_elicznik(w, None, arkusz_dni)
+    tekst = "\n".join(linie)
+    assert n == 0, tekst                                   # NULL vs 0 i szacunek bez surowych — nie rozbieżności
+    assert "Oczekiwane (NULL w imporcie, 0 w arkuszu — nie liczone do rozbieżności): 2" in tekst
+    assert "Dni bez surowego eksportu (godzin szacunku nie porównano): 1" in tekst
+    # z surowym eksportem pokrywającym dzień — szacunek porównywany
+    w.doby_z_surowych = {date(2023, 7, 10)}
+    _, n = raport.porownaj_elicznik(w, None, arkusz_dni)
+    assert n == 1
 
 
 @pytest.mark.parametrize("argv,blad", [

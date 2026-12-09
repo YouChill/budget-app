@@ -186,28 +186,40 @@ def porownaj_elicznik(wynik: WynikElicznika, aquarea: WynikAquarea | None,
     nasze = dzienne_sumy(wynik)
     pompa = {d.data: d for d in aquarea.dni} if aquarea else {}
     roznice: list[str] = []
+    oczekiwane: list[str] = []  # NULL w imporcie (brak odczytu / przerwa chmury) przy 0 w arkuszu — NULL ≠ 0
     pola = [("pobor", "pobor"), ("oddanie", "oddanie"), ("pobor_bil", "pobor_bil"), ("oddanie_bil", "oddanie_bil")]
+
+    def sprawdz(d, nazwa, x, y):
+        if x is None and y == 0:
+            oczekiwane.append(f"{d}: {nazwa} import — (NULL) / arkusz 0")
+        elif (x is None) != (y is None) or (x is not None and abs(x - y) > TOLERANCJA_DZIEN):
+            roznice.append(f"{d}: {nazwa} import {_s(x)} ≠ arkusz {_s(y)}")
+
     for d in sorted(set(nasze) | set(arkusz)):
         a, n = arkusz.get(d), nasze.get(d)
         if a is None or n is None:
             roznice.append(f"{d}: dzień tylko w {'imporcie' if a is None else 'arkuszu'}")
             continue
         for p_n, p_a in pola:
-            x, y = n[p_n], getattr(a, p_a)
-            if (x is None) != (y is None) or (x is not None and abs(x - y) > TOLERANCJA_DZIEN):
-                roznice.append(f"{d}: {p_n} import {_s(x)} ≠ arkusz {_s(y)}")
-        if a.godzin_szacowanych is not None and a.godzin_szacowanych != n["szacunek"]:
+            sprawdz(d, p_n, n[p_n], getattr(a, p_a))
+        # status szacunku znany tylko dla dób pokrytych surowym eksportem
+        if d in wynik.doby_z_surowych and a.godzin_szacowanych is not None and a.godzin_szacowanych != n["szacunek"]:
             roznice.append(f"{d}: godzin szacunku import {n['szacunek']} ≠ arkusz {a.godzin_szacowanych}")
         if pompa and d in pompa:
             for p, y in (("ogrzewanie", a.ogrzewanie), ("cwu", a.cwu)):
-                x = getattr(pompa[d], p)
-                if (x is None) != (y is None) or (x is not None and abs(x - y) > TOLERANCJA_DZIEN):
-                    roznice.append(f"{d}: pompa {p} import {_s(x)} ≠ arkusz {_s(y)}")
+                sprawdz(d, f"pompa {p}", getattr(pompa[d], p), y)
+    bez_statusu = sum(1 for d in nasze if d in arkusz and d not in wynik.doby_z_surowych)
     linie = ["", "══ Porównanie z zakładką „eLicznik dziennie” (tolerancja 0,1 kWh/dzień) ══",
              f"Dni w arkuszu: {len(arkusz)}, w imporcie: {len(nasze)}; rozbieżności: {len(roznice)}"]
     linie += ["  " + r for r in roznice[:MAX_LISTA * 3]]
     if len(roznice) > MAX_LISTA * 3:
         linie.append(f"  … (+{len(roznice) - MAX_LISTA * 3})")
+    linie.append(f"Oczekiwane (NULL w imporcie, 0 w arkuszu — nie liczone do rozbieżności): {len(oczekiwane)}")
+    linie += ["  " + r for r in oczekiwane[:MAX_LISTA]]
+    if len(oczekiwane) > MAX_LISTA:
+        linie.append(f"  … (+{len(oczekiwane) - MAX_LISTA})")
+    if bez_statusu:
+        linie.append(f"Dni bez surowego eksportu (godzin szacunku nie porównano): {bez_statusu}")
     return linie, len(roznice)
 
 

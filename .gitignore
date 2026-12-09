@@ -62,6 +62,11 @@ allegro_*.csv
 scripts/energia/dane/
 scripts/energia/**/*.csv
 scripts/energia/**/*.jsonl
+scripts/energia/**/*.toml
+!scripts/energia/parametry.example.toml
+scripts/energia/**/*.txt
+!scripts/energia/requirements*.txt
+scripts/energia/**/*.xlsx
 !scripts/energia/tests/fixtures/*.csv
 !scripts/energia/tests/fixtures/*.jsonl
 scripts/energia/.venv/
