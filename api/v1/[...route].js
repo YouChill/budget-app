@@ -58,11 +58,31 @@ const MAX_LIMIT = 500;
 
 // ── Pomocnicze ──────────────────────────────────────────────────────────────
 
+const API_PREFIX = '/api/v1/';
+
+/**
+ * Segmenty ścieżki po /api/v1/. Vercel nie zawsze wypełnia `req.query.route`
+ * dla pliku `[...route].js` poza Next.js (na produkcji przychodzi puste) —
+ * wtedy ścieżkę bierzemy z `req.url`.
+ */
 function getSegments(req) {
   const route = req.query?.route;
-  if (Array.isArray(route)) return route;
-  if (typeof route === 'string') return route.split('/').filter(Boolean);
-  return [];
+  if (Array.isArray(route) && route.length > 0) return route;
+  if (typeof route === 'string' && route !== '') return route.split('/').filter(Boolean);
+
+  const url = typeof req.url === 'string' ? req.url : '';
+  const pathname = url.split('?')[0].split('#')[0];
+  const start = pathname.indexOf(API_PREFIX);
+  if (start === -1) return [];
+  try {
+    return pathname
+      .slice(start + API_PREFIX.length)
+      .split('/')
+      .filter(Boolean)
+      .map(decodeURIComponent);
+  } catch {
+    return []; // niepoprawne kodowanie procentowe → „Nieznana ścieżka”
+  }
 }
 
 function parsePagination(query) {

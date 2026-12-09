@@ -91,10 +91,11 @@ beforeEach(() => {
   state.rpcSchemas = [];
 });
 
-function mockReq({ method = 'GET', route = [], query = {}, body, token = 'valid-token' } = {}) {
+function mockReq({ method = 'GET', route = [], query = {}, body, token = 'valid-token', url } = {}) {
   return {
     method,
-    query: { ...query, route },
+    url,
+    query: url !== undefined ? { ...query } : { ...query, route },
     body,
     headers: token ? { authorization: `Bearer ${token}` } : {},
   };
@@ -652,5 +653,49 @@ describe('schemat budzet', () => {
     const res = await call({ route: ['me'] });
     expect(res.statusCode).toBe(200);
     expect(state.chains.households.schema).toBe('public');
+  });
+});
+
+// ── ROUTING Z req.url (Vercel bez req.query.route) ───────────────────────────
+
+describe('routing z req.url, gdy Vercel nie przekazuje query.route', () => {
+  it('GET /api/v1/transakcje → lista z budzet', async () => {
+    state.tables.transakcje = { data: [{ id: ROW_ID }], error: null };
+    const res = await call({ url: '/api/v1/transakcje?limit=5' });
+    expect(res.statusCode).toBe(200);
+    expect(state.chains.transakcje.schema).toBe('budzet');
+  });
+
+  it('GET /api/v1/transakcje/:id → pojedynczy rekord', async () => {
+    state.tables.transakcje = { data: { id: ROW_ID }, error: null };
+    const res = await call({ url: `/api/v1/transakcje/${ROW_ID}` });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('GET /api/v1/me → profil', async () => {
+    const res = await call({ url: '/api/v1/me' });
+    expect(res.statusCode).not.toBe(404);
+  });
+
+  it('pusty /api/v1/ → 404 Nieznana ścieżka', async () => {
+    const res = await call({ url: '/api/v1/' });
+    expect(res.statusCode).toBe(404);
+    expect(res.body.error).toBe('Nieznana ścieżka');
+  });
+
+  it('za dużo segmentów → 404', async () => {
+    const res = await call({ url: `/api/v1/transakcje/${ROW_ID}/extra` });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('niepoprawne kodowanie → 404, bez wyjątku', async () => {
+    const res = await call({ url: '/api/v1/%E0%A4%A' });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('query.route ma pierwszeństwo przed url', async () => {
+    state.tables.osoby = { data: [], error: null };
+    const res = await call({ route: ['osoby'], url: undefined });
+    expect(res.statusCode).toBe(200);
   });
 });
