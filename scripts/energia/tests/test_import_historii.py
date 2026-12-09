@@ -140,6 +140,21 @@ def test_porownanie_pompa_przerwa_vs_poza_przerwa(tmp_path):
     assert "nie liczone do rozbieżności): 2" in tekst  # 2024-01-28 ogrzewanie i cwu
 
 
+def test_porownanie_bil_null_od_kwietnia_2022_to_rozbieznosc(tmp_path):
+    """bil NULL przy 0 w arkuszu: oczekiwane tylko przed 1.04.2022 — 31.03 tak, 1.04 już nie."""
+    from energia import raport
+    dni = [date(2022, 3, 31), date(2022, 4, 1)]
+    g = plik_godzinowy(tmp_path / "g.csv", {d: pelna_doba(pbil="", obil="") for d in dni})
+    w = import_historii.elicznik.wczytaj_godzinowe(g, "koniec")
+    ark = {d: _dzien(Decimal(24), Decimal("2.4"), pbil=Decimal(0), obil=Decimal(0)) for d in dni}
+    linie, n = raport.porownaj_elicznik(w, None, ark)
+    tekst = "\n".join(linie)
+    assert n == 2, tekst
+    assert "2022-04-01: pobor_bil import — ≠ arkusz 0,0" in tekst
+    assert "2022-04-01: oddanie_bil import — ≠ arkusz 0,0" in tekst
+    assert "nie liczone do rozbieżności): 2" in tekst  # 2022-03-31: oba pola bil
+
+
 @pytest.mark.parametrize("argv,blad", [
     (["--elicznik", "x.csv", "--elicznik-godzina", "srodek"], "invalid choice"),
     ([], "co najmniej jedno źródło"),
