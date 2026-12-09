@@ -18,8 +18,8 @@
 -- początku. Migracja sama sprawdza wynik i przerywa się (cała transakcja), gdy
 -- coś się nie zgadza.
 --
--- Krok ręczny na produkcji: Project Settings → API → Exposed schemas → dodać
--- budzet i energia (README → „Schematy budzet i energia”).
+-- Krok ręczny na produkcji: Project Settings → Data API → Exposed schemas —
+-- budzet wystawiony 2026-12-09, energia po #165 (README → „Schematy budzet i energia”).
 -- Rollback: supabase/rollbacks/20261209120000_schemat_budzet.sql.
 
 -- IF NOT EXISTS: na produkcji pusty schemat budzet (z USAGE dla authenticated,

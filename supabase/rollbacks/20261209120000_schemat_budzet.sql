@@ -82,7 +82,8 @@ END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'budzet'::regnamespace)
-     OR EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'budzet'::regnamespace) THEN
+     OR EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'budzet'::regnamespace)
+     OR EXISTS (SELECT 1 FROM pg_type WHERE typnamespace = 'budzet'::regnamespace) THEN
     RAISE EXCEPTION 'Rollback: w schemacie budzet zostały obiekty — sprawdź przed kontynuacją';
   END IF;
 END $$;

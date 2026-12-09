@@ -17,11 +17,14 @@ CREATE TABLE budzet.__obcy (id int);
 \set ON_ERROR_STOP off
 BEGIN;
 \ir ../migrations/20261209120000_schemat_budzet.sql
-SELECT 1;  -- w przerwanej transakcji zwraca 25P02
+-- Blok DO z bezpiecznikiem jest ostatnią instrukcją migracji, więc LAST_ERROR to
+-- jego RAISE. Gdyby po nim doszły kolejne instrukcje, zobaczymy 25P02 i test
+-- zrobi się czerwony (bezpieczna strona).
 \set guard_sqlstate :LAST_ERROR_SQLSTATE
+\set guard_msg :LAST_ERROR_MESSAGE
 ROLLBACK;
 \set ON_ERROR_STOP on
-SELECT :'guard_sqlstate' = '25P02' AS guard_ok \gset
+SELECT :'guard_sqlstate' = 'P0001' AND :'guard_msg' LIKE 'Schemat budzet istnieje i nie jest pusty%' AS guard_ok \gset
 \if :guard_ok
 \else
   DO $$ BEGIN RAISE EXCEPTION 'migracja na niepustym schemacie budzet powinna się przerwać'; END $$;
