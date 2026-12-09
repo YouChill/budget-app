@@ -12,3 +12,6 @@
 *.woff2 binary
 *.ttf binary
 *.eot binary
+
+# Fixture w formacie eksportu Aquarea (CRLF) — bez normalizacji końców linii
+scripts/energia/tests/fixtures/aquarea_dzienne.csv -text
