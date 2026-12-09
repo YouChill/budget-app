@@ -429,7 +429,9 @@ Przenosiny idą w trybie expand → contract:
    `public.<tabela>` (`security_invoker = true`, automatycznie aktualizowalne,
    RLS liczy się na tabeli bazowej) i wrappery `public.<rpc>(…)` wołające
    `budzet.<rpc>(…)`. Front, `/api/v1` i skrypty działają bez zmian.
-2. **#163:** front i `api/` na `supabase.schema('budzet')`.
+2. **`api/` (Refs #162):** `/api/v1` czyta i zapisuje przez `supabase.schema('budzet')`
+   (`ctx.budzet` w `api/_lib/auth.js`); `profiles` i `households` zostają w `public`.
+   **#163:** front (`src/`) na `supabase.schema('budzet')`.
 3. **#164 (contract):** usunięcie widoków i wrapperów z `public`.
 
 **Krok ręczny na produkcji (CLI go nie robi):** Supabase → Project Settings →

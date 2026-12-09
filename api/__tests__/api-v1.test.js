@@ -19,6 +19,7 @@ const state = {
   chains: {},
   rpc: null,
   rpcCalls: [],
+  rpcSchemas: [],
 };
 
 function makeChain(table) {
@@ -38,6 +39,22 @@ function makeChain(table) {
   return chain;
 }
 
+function makeDb(schema) {
+  return {
+    rpc: vi.fn((name, args) => {
+      state.rpcCalls.push([name, args]);
+      state.rpcSchemas.push([name, schema]);
+      return Promise.resolve(state.rpc ?? { data: null, error: null });
+    }),
+    from: vi.fn(table => {
+      const chain = makeChain(table);
+      chain.schema = schema;
+      state.chains[table] = chain;
+      return chain;
+    }),
+  };
+}
+
 vi.mock('@supabase/supabase-js', () => ({
   createClient: vi.fn(() => ({
     auth: {
@@ -49,15 +66,8 @@ vi.mock('@supabase/supabase-js', () => ({
         )
       ),
     },
-    rpc: vi.fn((name, args) => {
-      state.rpcCalls.push([name, args]);
-      return Promise.resolve(state.rpc ?? { data: null, error: null });
-    }),
-    from: vi.fn(table => {
-      const chain = makeChain(table);
-      state.chains[table] = chain;
-      return chain;
-    }),
+    ...makeDb('public'),
+    schema: vi.fn(name => makeDb(name)),
   })),
 }));
 
@@ -78,6 +88,7 @@ beforeEach(() => {
   state.chains = {};
   state.rpc = null;
   state.rpcCalls = [];
+  state.rpcSchemas = [];
 });
 
 function mockReq({ method = 'GET', route = [], query = {}, body, token = 'valid-token' } = {}) {
@@ -561,5 +572,85 @@ describe('POST /rachunki/hmac', () => {
     expect(wszystko).not.toContain('1219812874');
     log.mockRestore();
     info.mockRestore();
+  });
+});
+
+// ── SCHEMAT budzet (#162) ───────────────────────────────────────────────────
+
+describe('schemat budzet', () => {
+  it.each(['transakcje', 'kategorie', 'osoby', 'zobowiazania', 'budzety'])(
+    'GET /%s czyta z budzet.<tabela>, profil z public',
+    async table => {
+      state.tables[table] = { data: [], error: null, count: 0 };
+      const res = await call({ route: [table] });
+      expect(res.statusCode).toBe(200);
+      expect(state.chains[table].schema).toBe('budzet');
+      expect(state.chains.profiles.schema).toBe('public');
+    }
+  );
+
+  it('importuj_transakcje i odczyt utworzonych wierszy idą przez budzet', async () => {
+    const TX_ID = '12345678-1234-1234-1234-123456789012';
+    state.rpc = { data: { dodane: 1, pominiete: 0, polaczone: 0, wyniki: [{ status: 'dodana', transakcja_id: TX_ID }] }, error: null };
+    state.tables.transakcje = { data: [{ id: TX_ID }], error: null };
+    const res = await call({
+      method: 'POST',
+      route: ['transakcje'],
+      body: {
+        data: '2026-10-04', typ: 'Wydatek', kwota: 1, kategoria: 'Inne', osoba: 'Test',
+        zrodlo: 'millennium', zrodlo_id: 'x1',
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(state.rpcSchemas).toEqual([['importuj_transakcje', 'budzet']]);
+    expect(state.chains.transakcje.schema).toBe('budzet');
+  });
+
+  it('upsert zobowiązań idzie do budzet.zobowiazania (nie przez widok zgodności)', async () => {
+    state.tables.zobowiazania = { data: [{ id: ROW_ID }], error: null };
+    await call({
+      method: 'POST',
+      route: ['zobowiazania'],
+      body: { kontrahent: 'play', dokument: 'F/1/11/26', kwota_pelna: 10, termin: '2026-11-21' },
+    });
+    expect(state.chains.zobowiazania.schema).toBe('budzet');
+    expect(state.chains.zobowiazania.calls.some(c => c[0] === 'upsert')).toBe(true);
+  });
+
+  it('GET /:id czyta z budzet', async () => {
+    state.tables.osoby = { data: { id: ROW_ID, nazwa: 'Ania' }, error: null };
+    const res = await call({ route: ['osoby', ROW_ID] });
+    expect(res.statusCode).toBe(200);
+    expect(state.chains.osoby.schema).toBe('budzet');
+  });
+
+  it.each(['PUT', 'PATCH'])('%s /:id zapisuje do budzet', async method => {
+    state.tables.osoby = { data: { id: ROW_ID, nazwa: 'Ania' }, error: null };
+    const res = await call({ method, route: ['osoby', ROW_ID], body: { nazwa: 'Ania' } });
+    expect(res.statusCode).toBe(200);
+    expect(state.chains.osoby.schema).toBe('budzet');
+    expect(state.chains.osoby.calls.some(c => c[0] === 'update')).toBe(true);
+  });
+
+  it('DELETE /:id usuwa z budzet', async () => {
+    state.tables.osoby = { data: [{ id: ROW_ID }], error: null };
+    const res = await call({ method: 'DELETE', route: ['osoby', ROW_ID] });
+    expect(res.statusCode).toBe(204);
+    expect(state.chains.osoby.schema).toBe('budzet');
+  });
+
+  it('POST bez odcisku (zwykły insert) zapisuje do budzet', async () => {
+    state.tables.osoby = { data: [{ id: ROW_ID, nazwa: 'Ania' }], error: null };
+    const res = await call({ method: 'POST', route: ['osoby'], body: { nazwa: 'Ania' } });
+    expect(res.statusCode).toBe(201);
+    expect(state.chains.osoby.schema).toBe('budzet');
+    expect(state.chains.osoby.calls.some(c => c[0] === 'insert')).toBe(true);
+  });
+
+  it('GET /me czyta households z public', async () => {
+    state.tables.households = { data: { id: HOUSEHOLD_ID, name: 'Dom' }, error: null };
+    const res = await call({ route: ['me'] });
+    expect(res.statusCode).toBe(200);
+    expect(state.chains.households.schema).toBe('public');
   });
 });

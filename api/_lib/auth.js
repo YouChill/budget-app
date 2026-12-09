@@ -24,7 +24,10 @@ export function getBearerToken(req) {
 
 /**
  * Weryfikuje token sesji i zwraca kontekst żądania:
- *   { supabase, user, householdId }
+ *   { supabase, budzet, user, profile, householdId }
+ *   supabase — klient z JWT użytkownika (schemat public: profiles, households),
+ *   budzet   — ten sam klient na schemacie budzet (tabele i RPC modułu wydatków),
+ *   profile  — { household_id, display_name, email } z public.profiles.
  *
  * Rzuca ApiError 401 (brak/nieważny token), 403 (profil bez gospodarstwa)
  * lub 503 (brak konfiguracji środowiska).
@@ -65,5 +68,9 @@ export async function createAuthContext(req) {
     throw forbidden('Profil użytkownika nie ma przypisanego gospodarstwa (household)');
   }
 
-  return { supabase, user, profile, householdId: profile.household_id };
+  // Tabele i RPC modułu wydatków są w schemacie budzet (#162); profiles i
+  // households zostają w public (`supabase`).
+  const budzet = supabase.schema('budzet');
+
+  return { supabase, budzet, user, profile, householdId: profile.household_id };
 }
