@@ -83,7 +83,7 @@ let handler;
 beforeAll(async () => {
   process.env.SUPABASE_URL = 'https://test.supabase.co';
   process.env.SUPABASE_ANON_KEY = 'test-anon-key';
-  handler = (await import('../v1/[...route].js')).default;
+  handler = (await import('../v1/router.js')).default;
 });
 
 beforeEach(() => {
@@ -953,5 +953,30 @@ describe('routing z req.url, gdy Vercel nie przekazuje query.route', () => {
       const res = await call({ url: `/api/v1/${name}` });
       expect(res.statusCode).toBe(404);
     }
+  });
+});
+
+// ── vercel.json: przepisanie /api/v1/* na router (catch-all nie działa poza Next.js) ──
+
+describe('routing przez rewrite z vercel.json', () => {
+  it('rewrite /api/v1/:path* → /api/v1/router?route=:path* i plik istnieje', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const root = path.resolve(__dirname, '../..');
+    const cfg = JSON.parse(fs.readFileSync(path.join(root, 'vercel.json'), 'utf8'));
+    const rw = (cfg.rewrites || []).find(r => r.source === '/api/v1/:path*');
+    expect(rw?.destination).toBe('/api/v1/router?route=:path*');
+    expect(fs.existsSync(path.join(root, 'api/v1/router.js'))).toBe(true);
+  });
+
+  it('query.route jako napis z dwoma segmentami (DELETE /zobowiazania/:id)', async () => {
+    state.tables.zobowiazania = { data: [{ id: ROW_ID }], error: null };
+    const req = mockReq({ method: 'DELETE' });
+    req.query.route = `zobowiazania/${ROW_ID}`;
+    req.url = `/api/v1/router?route=zobowiazania/${ROW_ID}`;
+    const res = mockRes();
+    await handler(req, res);
+    expect(res.statusCode).toBe(204);
+    expect(state.chains.zobowiazania.schema).toBe('budzet');
   });
 });

@@ -10,7 +10,7 @@ Analiza z 2026-10-11 i stan jej wdrożenia. Źródłem prawdy dla schematu jest
 |---|---|---|
 | 1. Migracja 014 + RPC + testy SQL | ✅ | `migration/014_…sql`, `rollback_014.sql`, `migration/tests/` |
 | 2. `CSVImport.jsx` na RPC + podgląd „już zaksięgowane” | ✅ | `src/components/CSVImport.jsx`, `src/services/api.js` |
-| 3. Tabela `zobowiazania` + endpoint API | ✅ | `api/v1/[...route].js`, `docs/API.md` |
+| 3. Tabela `zobowiazania` + endpoint API | ✅ | `api/v1/router.js`, `docs/API.md` |
 | 4. Radar Gmail: zapis i odczyt zobowiązań | ⏳ poza repo | korzysta z `POST/PATCH /api/v1/zobowiazania` |
 | 5. Backfill `kwota_pelna`/`udzial` + data graniczna | ✅ | backfill w 014; data graniczna — patrz §7 |
 | 6. Kolejka importu (#128) | ✅ | §9, `supabase/migrations/20261025100000_kolejka_importu.sql` |
