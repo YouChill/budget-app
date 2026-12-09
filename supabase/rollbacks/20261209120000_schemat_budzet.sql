@@ -1,12 +1,13 @@
 -- Cofa 20261209120000_schemat_budzet.sql (#162): usuwa warstwę zgodności
 -- (widoki i wrappery w public), przenosi tabele i funkcje z powrotem do public,
 -- przywraca ciała funkcji (budzet.<obiekt> → public.<obiekt>) i search_path,
--- kasuje schemat budzet. Danych nie kasuje.
+-- zostawia PUSTY schemat budzet (z USAGE). Danych nie kasuje.
+-- Schematu nie usuwamy: budzet jest w Exposed schemas na produkcji, a usunięcie
+-- wystawionego schematu psuje przeładowanie schema cache PostgREST (całe API).
 --
 -- Działa tylko przed krokiem CONTRACT (#164) i przed przełączeniem frontu (#163)
 -- — po #163 front czyta z schema('budzet') i po rollbacku przestanie działać.
--- Exposed schemas na produkcji można zostawić (pusty schemat w API nic nie psuje)
--- albo usunąć ręcznie z listy.
+-- Exposed schemas na produkcji zostaw — pusty schemat w API nic nie psuje.
 
 DO $$
 DECLARE
@@ -78,4 +79,12 @@ BEGIN
   END IF;
 END $$;
 
-DROP SCHEMA budzet;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'budzet'::regnamespace)
+     OR EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'budzet'::regnamespace)
+     OR EXISTS (SELECT 1 FROM pg_type WHERE typnamespace = 'budzet'::regnamespace) THEN
+    RAISE EXCEPTION 'Rollback: w schemacie budzet zostały obiekty — sprawdź przed kontynuacją';
+  END IF;
+END $$;
+COMMENT ON SCHEMA budzet IS NULL;

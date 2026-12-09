@@ -433,9 +433,13 @@ Przenosiny idą w trybie expand → contract:
 3. **#164 (contract):** usunięcie widoków i wrapperów z `public`.
 
 **Krok ręczny na produkcji (CLI go nie robi):** Supabase → Project Settings →
-API → **Exposed schemas** → dodać `budzet` (przed wdrożeniem #163 — warstwa
-zgodności z #162 działa bez tego) oraz `energia` — dopiero **po wdrożeniu #165 (PR #174)**
-(schemat musi już istnieć w bazie). Lokalnie oba wystawia `supabase/config.toml`. Sprawdzenie: zapytanie REST z nagłówkiem
+Data API → **Exposed schemas**.
+- `budzet` — **zrobione 2026-12-09**: pusty schemat utworzony ręcznie
+  (`create schema if not exists budzet; grant usage on schema budzet to authenticated, service_role;`)
+  i wystawiony przed wdrożeniem #162, żeby API nie miało przerwy. Migracja ma
+  `CREATE SCHEMA IF NOT EXISTS` i bezpiecznik (istniejący schemat musi być pusty);
+  rollback zostawia pusty schemat, bo usunięcie wystawionego schematu psuje PostgREST.
+- `energia` — dopiero **po wdrożeniu #165 (PR #174)** (schemat musi już istnieć w bazie). Lokalnie oba wystawia `supabase/config.toml`. Sprawdzenie: zapytanie REST z nagłówkiem
 `Accept-Profile: budzet` nie zwraca błędu `PGRST106`.
 
 Nowe tabele w `budzet` / `energia` potrzebują jawnych `GRANT` (jak w `public`)

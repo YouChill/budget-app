@@ -18,11 +18,14 @@
 -- początku. Migracja sama sprawdza wynik i przerywa się (cała transakcja), gdy
 -- coś się nie zgadza.
 --
--- Krok ręczny na produkcji: Project Settings → API → Exposed schemas → dodać
--- budzet i energia (README → „Schematy budzet i energia”).
+-- Krok ręczny na produkcji: Project Settings → Data API → Exposed schemas —
+-- budzet wystawiony 2026-12-09, energia po #165 (README → „Schematy budzet i energia”).
 -- Rollback: supabase/rollbacks/20261209120000_schemat_budzet.sql.
 
-CREATE SCHEMA budzet;
+-- IF NOT EXISTS: na produkcji pusty schemat budzet (z USAGE dla authenticated,
+-- service_role) utworzono ręcznie i wystawiono w Exposed schemas przed wdrożeniem
+-- (2026-12-09), żeby API nie miało przerwy. Bezpiecznik niżej wymaga, żeby był pusty.
+CREATE SCHEMA IF NOT EXISTS budzet;
 COMMENT ON SCHEMA budzet IS 'Moduł wydatków (budżet domowy). Część wspólna (profiles, households) zostaje w public.';
 GRANT USAGE ON SCHEMA budzet TO authenticated, service_role;
 
@@ -52,6 +55,13 @@ BEGIN
   -- Pełna kwalifikacja w tekstach generowanych z katalogu (regprocedure,
   -- pg_get_functiondef). Ustawienie lokalne dla transakcji migracji.
   PERFORM set_config('search_path', 'pg_catalog', true);
+
+  -- Bezpiecznik: schemat utworzony wcześniej (ręcznie) musi być pusty.
+  IF EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'budzet'::regnamespace)
+     OR EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'budzet'::regnamespace)
+     OR EXISTS (SELECT 1 FROM pg_type WHERE typnamespace = 'budzet'::regnamespace) THEN
+    RAISE EXCEPTION 'Schemat budzet istnieje i nie jest pusty — migracja przerwana';
+  END IF;
 
   SELECT array_agg(tablename ORDER BY tablename) INTO v_tabele_inne
     FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'transakcje\_backup\_%';
