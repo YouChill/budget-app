@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -155,14 +156,47 @@ def test_surowe_regula_doby_bez_odczytu(tmp_path):
                for g in w.godziny)
 
 
-def test_plik_godzinowy_z_szacunkami_z_surowych(tmp_path):
+def test_f1_plik_z_fixture(fixtures):
+    w = elicznik.wczytaj_godzinowe(fixtures / "elicznik_godzinowe.csv")  # domyślnie: początek godziny
+    assert not w.bledne_doby
+    po_dobach = Counter(lokalna_doba(g.od) for g in w.godziny)
+    assert po_dobach == {date(2022, 3, 27): 23, date(2022, 10, 30): 24, date(2022, 10, 31): 24}
+    jesien = [g.od for g in w.godziny if lokalna_doba(g.od) == date(2022, 10, 30)]
+    assert datetime(2022, 10, 30, 0, tzinfo=UTC) not in jesien      # zgubiona godzina CEST 02–03
+    assert datetime(2022, 10, 30, 1, tzinfo=UTC) in jesien          # pojedyncze `2` = CET
+    assert all(g.pobor_bil is None for g in w.godziny if lokalna_doba(g.od) == date(2022, 3, 27))
+    puste = [g for g in w.godziny if g.pobor is None]
+    assert len(puste) == 2 and all(g.pobor_bil == Decimal("0.200") for g in puste)
+
+
+def test_f1_scalenie_z_surowymi_jesien(fixtures, tmp_path):
+    w = elicznik.wczytaj_godzinowe(fixtures / "elicznik_godzinowe.csv")
+    s = elicznik.wczytaj_surowe([fixtures / "elicznik_surowy_jesien.csv"])
+    elicznik.scal(w, s)
+    jesien = [g for g in w.godziny if lokalna_doba(g.od) == date(2022, 10, 30)]
+    assert len(jesien) == 25                                          # godzina CEST uzupełniona z F2
+    assert w.z_surowych_dodane == 1
+    cest = next(g for g in jesien if g.od == datetime(2022, 10, 30, 0, tzinfo=UTC))
+    assert cest.pobor == Decimal("0.500") and cest.pobor_bil == Decimal("0.400")
+    # F2 ma pierwszeństwo dla godzin, które obejmuje (0,300 z F1 → 0,500 z F2) — także 31.10 z pustymi polami F1
+    assert all(g.pobor == Decimal("0.500") for g in jesien)
+    assert all(g.pobor == Decimal("0.500") for g in w.godziny if lokalna_doba(g.od) == date(2022, 10, 31))
+    assert w.z_surowych_nadpisane == 24 + 24
+    # wiosna tylko w F1 — bez zmian, szacunek false
+    assert all(g.pobor == Decimal("0.250") and not g.szacunek for g in w.godziny if lokalna_doba(g.od) == date(2022, 3, 27))
+
+
+def test_scalenie_tylko_rodzaje_obecne_w_surowym(tmp_path):
     p = plik_godzinowy(tmp_path / "g.csv", {date(2023, 1, 31): pelna_doba()})
     w = elicznik.wczytaj_godzinowe(p, "koniec")
-    s = elicznik.wczytaj_surowe([surowy(tmp_path / "s.csv", [("2023-01-31 3:00", "1", "pobór [kWh]", "szacunek"),
-                                                            ("2030-01-01 1:00", "1", "pobór [kWh]", "szacunek")])])
-    elicznik.oznacz_szacunki(w, s)
-    assert [g.od for g in w.godziny if g.szacunek] == [datetime(2023, 1, 31, 1, tzinfo=UTC)]
-    assert w.szacunki_bez_godziny == 1
+    s = elicznik.wczytaj_surowe([surowy(tmp_path / "s.csv", [("2023-01-31 3:00", "7,000", "pobór [kWh]", "szacunek"),
+                                                            ("2030-01-01 1:00", "1", "pobór [kWh]", "licznik")])])
+    elicznik.scal(w, s)
+    g = godzina(w, datetime(2023, 1, 31, 1, tzinfo=UTC))
+    assert g.szacunek and g.pobor == Decimal("7.000")
+    assert g.oddanie == Decimal("0.100") and g.pobor_bil == Decimal("0.900")  # rodzajów spoza F2 nie rusza
+    assert sum(x.szacunek for x in w.godziny) == 1
+    assert w.z_surowych_dodane == 1  # godzina tylko w F2
     wiersze = elicznik.wiersze_do_bazy(w, "hh")
     assert wiersze[0] == {"household_id": "hh", "od": "2023-01-30T23:00:00+00:00", "pobor_kwh": Decimal("1.000"),
                           "oddanie_kwh": Decimal("0.100"), "pobor_bil_kwh": Decimal("0.900"),

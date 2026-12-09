@@ -105,3 +105,17 @@ def test_etykieta_poza_zakresem():
         przelicz_dobe(date(2023, 1, 10), [0], "koniec")
     with pytest.raises(BladFormatu, match="poza zakresem"):
         przelicz_dobe(date(2023, 1, 10), [24], "poczatek")
+
+
+def test_f1_jesien_24_wiersze_pojedyncze_2_to_cet():
+    """Połączony plik (F1): jesienią 24 wiersze, `2` raz = CET; godzina CEST 02–03 zgubiona."""
+    od = przelicz_dobe(JESIEN, list(range(24)), "poczatek", pojedyncza="zima")
+    assert od[:4] == [z("2023-10-28T22:00"), z("2023-10-28T23:00"), z("2023-10-29T01:00"), z("2023-10-29T02:00")]
+    assert z("2023-10-29T00:00") not in od  # dziura
+    # domyślnie (lato) pojedyncza godzina byłaby CEST
+    assert przelicz_dobe(JESIEN, [2], "poczatek")[0] == z("2023-10-29T00:00")
+
+
+def test_f1_wiosna_23_wiersze_bez_2():
+    od = przelicz_dobe(WIOSNA, [0, 1] + list(range(3, 24)), "poczatek", pojedyncza="zima")
+    assert len(od) == 23 and all(b - a == H for a, b in zip(od, od[1:]))

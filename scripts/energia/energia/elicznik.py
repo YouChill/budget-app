@@ -14,10 +14,12 @@ Surowy eksport (F2 — format potwierdzony na próbkach właściciela 2026-12-09
     status = szacunek; nieznane wartości są wypisywane w raporcie;
   * wierszy „po zbilansowaniu” nie ma przed 1.04.2022 — brak wiersza = NULL.
 
-Plik godzinowy (F1 — format z #166, NIEPOTWIERDZONY): `data;godzina_od;pobor_kwh;
-oddanie_kwh;pobor_po_zbilansowaniu_kwh;oddanie_po_zbilansowaniu_kwh`; semantyka
-`godzina_od` (koniec / początek godziny) — parametr. Gdy podany razem z surowymi
-eksportami: wartości z pliku godzinowego, flaga szacunku z surowych.
+Połączony plik godzinowy (F1 — potwierdzony na pliku właściciela 2026-12-09):
+`data;godzina_od;pobor_kwh;oddanie_kwh;pobor_po_zbilansowaniu_kwh;
+oddanie_po_zbilansowaniu_kwh`, przecinek dziesiętny, `godzina_od` = 0–23 =
+POCZĄTEK godziny lokalnej; wiosną 23 wiersze (brak 2), jesienią tylko 24 —
+pojedyncze `2` to CET, godzina CEST 02–03 jest zgubiona. Puste pole = NULL.
+Razem z surowymi eksportami: F2 ma pierwszeństwo dla godzin, które obejmuje.
 """
 from __future__ import annotations
 
@@ -46,6 +48,7 @@ class Godzina:
     pobor_bil: Decimal | None
     oddanie_bil: Decimal | None
     szacunek: bool = False
+    rodzaje: set[str] = field(default_factory=set, compare=False, repr=False)  # obecne w surowym eksporcie
 
 
 @dataclass
@@ -57,6 +60,8 @@ class WynikElicznika:
     szacunki_bez_godziny: int = 0                                     # szacunek w surowym, brak w godzinowym
     statusy: Counter = field(default_factory=Counter)                 # status → liczba wierszy (surowe)
     konflikty_wartosci: int = 0                                       # (godzina, rodzaj) z różnymi wartościami w plikach
+    z_surowych_nadpisane: int = 0                                     # godziny F1 zmienione przez F2
+    z_surowych_dodane: int = 0                                        # godziny tylko w F2 (np. zgubione CEST)
 
 
 def _po_dobach(wiersze):
@@ -67,8 +72,9 @@ def _po_dobach(wiersze):
     return doby
 
 
-def wczytaj_godzinowe(sciezka: Path | str, semantyka: str) -> WynikElicznika:
-    """Połączony plik godzinowy (F1)."""
+def wczytaj_godzinowe(sciezka: Path | str, semantyka: str = "poczatek") -> WynikElicznika:
+    """Połączony plik godzinowy (F1). Jesienią 24 wiersze z pojedynczym `2` = CET
+    (godzina CEST 02–03 zgubiona → dziura w raporcie, uzupełniana z F2)."""
     t = wczytaj_csv(sciezka)
     i_data = t.indeks("data")
     i_godz = t.indeks("godzina_od", "godzina")
@@ -88,7 +94,7 @@ def wczytaj_godzinowe(sciezka: Path | str, semantyka: str) -> WynikElicznika:
     wynik = WynikElicznika(godziny=[])
     for dzien, ws in _po_dobach(wiersze).items():
         try:
-            ody = przelicz_dobe(dzien, [w[1] for w in ws], semantyka)
+            ody = przelicz_dobe(dzien, [w[1] for w in ws], semantyka, pojedyncza="zima")
         except BladFormatu as e:
             wynik.bledne_doby[dzien] = str(e)
             continue
@@ -181,6 +187,7 @@ def wczytaj_surowe(sciezki: list[Path | str], semantyka: str = "koniec",
             continue
         g = godziny.setdefault(od, Godzina(od, None, None, None, None))
         setattr(g, rodz, wart)
+        g.rodzaje.add(rodz)
         g.szacunek = g.szacunek or szac
     wynik.godziny = sorted(godziny.values(), key=lambda g: g.od)
     _zastosuj_reguly(wynik)
@@ -191,15 +198,30 @@ def nieznane_statusy(wynik: WynikElicznika, status_odczytu: str = STATUS_ODCZYTU
     return {s: n for s, n in wynik.statusy.items() if s != status_odczytu.strip().lower()}
 
 
-def oznacz_szacunki(wynik: WynikElicznika, surowe: WynikElicznika) -> None:
-    """Plik godzinowy + surowe eksporty: flaga szacunku z surowych."""
-    szacunki = {g.od for g in surowe.godziny if g.szacunek}
-    ody = {g.od for g in wynik.godziny}
-    for g in wynik.godziny:
-        g.szacunek = g.od in szacunki
-    wynik.szacunki_bez_godziny = len(szacunki - ody)
+def scal(wynik: WynikElicznika, surowe: WynikElicznika) -> None:
+    """Plik godzinowy (F1) + surowe eksporty (F2): F2 ma pierwszeństwo dla godzin,
+    które obejmuje — nadpisuje wartości rodzajów obecnych w F2 i flagę szacunku,
+    dodaje godziny, których F1 nie ma (np. godzinę CEST 02–03 zgubioną jesienią).
+    Godziny tylko z F1: szacunek = false (F1 nie ma statusu)."""
+    f1 = {g.od: g for g in wynik.godziny}
+    for g2 in surowe.godziny:
+        g = f1.get(g2.od)
+        if g is None:
+            f1[g2.od] = g2
+            wynik.z_surowych_dodane += 1
+            continue
+        if any(getattr(g, r) != getattr(g2, r) for r in g2.rodzaje):
+            wynik.z_surowych_nadpisane += 1
+        for r in g2.rodzaje:
+            setattr(g, r, getattr(g2, r))
+        g.szacunek = g2.szacunek
+    wynik.godziny = sorted(f1.values(), key=lambda g: g.od)
+    for dzien, przyczyna in surowe.bledne_doby.items():
+        wynik.bledne_doby.setdefault(dzien, przyczyna)
     wynik.statusy = surowe.statusy
     wynik.konflikty_wartosci = surowe.konflikty_wartosci
+    wynik.doby_bez_odczytu = []
+    _zastosuj_reguly(wynik)
 
 
 def wiersze_do_bazy(wynik: WynikElicznika, household_id: str, zrodlo: str = "elicznik_csv") -> list[dict]:

@@ -31,7 +31,7 @@ python -m energia setup             # email i hasło użytkownika aplikacji → 
 | Parametr | Plik | Tabela |
 |---|---|---|
 | `--elicznik-surowe` (kilka plików, mogą się nakładać) | surowe eksporty eLicznika `Dane_*.csv` (`Data; Strefa; Wartość ;Rodzaj;Status;`) | `licznik_godzinowy` — wartości i flaga `szacunek` |
-| `--elicznik` + `--elicznik-godzina koniec\|poczatek` | opcjonalnie połączony `elicznik_godzinowe_2022-2026.csv` (format niepotwierdzony, F1) | `licznik_godzinowy` — wartości z tego pliku, szacunek z surowych |
+| `--elicznik` | połączony `elicznik_godzinowe_2022-2026.csv` (cała historia od 19.03.2022) | `licznik_godzinowy` — razem z `--elicznik-surowe`: surowe mają pierwszeństwo dla godzin, które obejmują |
 | `--aquarea` (+ `--aquarea-do`, domyślnie wczoraj) | `aquarea_dzienne.csv` | `pompa_dzienna` |
 | `--arkusz-odczyty` | zakładka „Odczyty” → *Plik → Pobierz → CSV* | `odczyty_miesieczne` (do `--odczyty-do`, domyślnie 2022-03) |
 | `--parametry` | `dane/parametry.toml` (kopia `parametry.example.toml`) | `inwestycja`, `taryfy`, `faktury`, `ceny_wegla`, `instalacja`, `zmiany_ustawien` |
@@ -46,6 +46,7 @@ cp parametry.example.toml dane/parametry.toml   # i wypełnij liczbami z arkusza
 
 ```bash
 python import_historii.py --dry-run \
+  --elicznik dane/elicznik_godzinowe_2022-2026.csv \
   --elicznik-surowe dane/surowe/Dane_*.csv \
   --aquarea dane/aquarea_dzienne.csv \
   --arkusz-odczyty dane/arkusz_odczyty.csv \
@@ -63,9 +64,11 @@ a na końcu **rozbieżności z arkuszem** (tolerancja 0,1 kWh/dzień; zakładka
 Aquarea — 1 kWh/miesiąc, bo ma liczby całkowite). Kod wyjścia 1 = są rozbieżności
 albo błędne doby.
 
-Surowe eksporty: etykieta `1:00…24:00` to koniec godziny lokalnej (potwierdzone).
-Połączony plik `--elicznik` wymaga jawnego `--elicznik-godzina` (`koniec` dla 1–24, `poczatek`
-dla 0–23) — zła wartość daje błędne doby albo rozbieżności z arkuszem przesunięte o godzinę.
+Godziny (potwierdzone na plikach 2026-12-09): surowe eksporty — etykieta `1:00…24:00` = koniec
+godziny lokalnej; połączony plik — `godzina_od` 0–23 = początek godziny (`--elicznik-godzina`,
+domyślnie `poczatek`). Połączony plik jesienią ma tylko 24 wiersze: pojedyncze `2` to czas
+zimowy, godzina 02:00–03:00 czasu letniego jest zgubiona — raport pokazuje ją jako dziurę
+i „dobę niepełną”; surowy eksport z tego dnia ją uzupełnia.
 
 ## Import
 
@@ -102,10 +105,11 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-## Założenia do potwierdzenia
+## Ustalenia i założenia
 
 - Format surowego eksportu (F2) i `aquarea_dzienne.csv` (F3) — potwierdzone na próbkach 2026-12-09.
 - Tekst statusu szacunku w surowych eksportach — w próbkach tylko `licznik`.
-- Połączony `elicznik_godzinowe_2022-2026.csv` (F1) — próbki brak; parser na nagłówku z #166,
-  semantyka `godzina_od` wybierana parametrem. Głównym źródłem są surowe eksporty.
+- Format połączonego `elicznik_godzinowe_2022-2026.csv` (F1) — potwierdzony 2026-12-09.
+- Odczyty miesięczne do 2022-03 włącznie, licznik godzinowy w modelu zwrotu (#169) od 2022-04 —
+  ustalone przez właściciela 2026-12-09.
 - `aquarea_surowe.jsonl` — nieużywany (wystarcza CSV).

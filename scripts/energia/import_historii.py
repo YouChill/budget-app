@@ -4,8 +4,8 @@
 Źródła (każde opcjonalne — importowane jest to, co podano):
   --elicznik-surowe   surowe eksporty eLicznika (Data; Strefa; Wartość; Rodzaj; Status) —
                       wartości godzinowe i flaga szacunek
-  --elicznik          połączony plik godzinowy 2022–2026 (+ --elicznik-godzina); z surowymi:
-                      wartości z pliku godzinowego, szacunek z surowych
+  --elicznik          połączony plik godzinowy 2022–2026 (godzina_od = początek godziny);
+                      z surowymi: surowe mają pierwszeństwo dla godzin, które obejmują
   --aquarea           dzienne dane pompy ciepła
   --arkusz-odczyty    zakładka „Odczyty” arkusza (CSV) → energia.odczyty_miesieczne
   --parametry         wypełniony parametry.toml (taryfy, faktury, inwestycja…)
@@ -37,8 +37,9 @@ def argumenty(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Import historii modułu Prąd (#166)",
                                 formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     p.add_argument("--elicznik", type=Path)
-    p.add_argument("--elicznik-godzina", choices=SEMANTYKI,
-                   help="czy etykieta godziny w pliku godzinowym to koniec (1–24) czy początek (0–23) godziny")
+    p.add_argument("--elicznik-godzina", choices=SEMANTYKI, default="poczatek",
+                   help="semantyka godzina_od w pliku godzinowym: poczatek (0–23, potwierdzone — domyślnie) "
+                        "albo koniec (1–24, tylko dla innych eksportów)")
     p.add_argument("--elicznik-surowe", type=Path, nargs="+", default=[])
     p.add_argument("--status-odczytu", default=elicznik.STATUS_ODCZYTU,
                    help="status rzeczywistego odczytu w surowych eksportach; każdy inny = szacunek (domyślnie: licznik)")
@@ -55,8 +56,6 @@ def argumenty(argv=None) -> argparse.Namespace:
     p.add_argument("--dopusc-bledne-doby", action="store_true",
                    help="zapisz mimo dób, których godzin nie dało się przeliczyć (zostaną pominięte)")
     a = p.parse_args(argv)
-    if a.elicznik and not a.elicznik_godzina:
-        p.error("--elicznik wymaga --elicznik-godzina koniec|poczatek (semantyka kolumny godziny, F1 w #166)")
     if a.porownaj_elicznik_dziennie and not (a.elicznik or a.elicznik_surowe):
         p.error("--porownaj-elicznik-dziennie wymaga --elicznik-surowe lub --elicznik")
     if a.porownaj_aquarea and not a.aquarea:
@@ -72,8 +71,7 @@ def wczytaj(a: argparse.Namespace) -> dict:
     if a.elicznik:
         d["elicznik"] = elicznik.wczytaj_godzinowe(a.elicznik, a.elicznik_godzina)
         if surowe:
-            elicznik.oznacz_szacunki(d["elicznik"], surowe)
-            d["surowe_bledne"] = surowe.bledne_doby
+            elicznik.scal(d["elicznik"], surowe)
     elif surowe:
         d["elicznik"] = surowe
     if a.aquarea:
@@ -155,7 +153,7 @@ def main(argv=None) -> int:
         print("\nDRY-RUN: nic nie zapisano.")
         return 1 if (bledne or rozbieznosci) else 0
     if bledne and not a.dopusc_bledne_doby:
-        print(f"\nPRZERWANO: {len(bledne)} dób nie dało się przeliczyć — popraw --elicznik-godzina "
+        print(f"\nPRZERWANO: {len(bledne)} dób nie dało się przeliczyć — sprawdź format pliku "
               "albo uruchom z --dopusc-bledne-doby.", file=sys.stderr)
         return 2
 

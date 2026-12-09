@@ -3,13 +3,13 @@ porównanie z zakładkami arkusza. Tylko liczby — wynik trafia do terminala,
 nie do repo."""
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from .aquarea import WynikAquarea
 from .arkusz import DzienArkusza, MiesiacAquarea, WynikOdczytow
-from .czas import GODZINA, lokalna_doba
+from .czas import GODZINA, godzin_w_dobie, lokalna_doba
 from .elicznik import STATUS_ODCZYTU, WynikElicznika
 
 TOLERANCJA_DZIEN = Decimal("0.1")       # kWh/dzień (kryteria akceptacji #166)
@@ -119,6 +119,13 @@ def raport_elicznik(wynik: WynikElicznika) -> list[str]:
         nieznane = [k for k in wynik.statusy if k != STATUS_ODCZYTU]
         if nieznane:
             linie.append(f"UWAGA: statusy inne niż „{STATUS_ODCZYTU}” (liczone jako szacunek): {nieznane}")
+    if wynik.z_surowych_nadpisane or wynik.z_surowych_dodane:
+        linie.append(f"Scalanie z surowymi eksportami: godzin zmienionych {wynik.z_surowych_nadpisane}, "
+                     f"dodanych (np. zgubiona godzina CEST jesienią) {wynik.z_surowych_dodane}")
+    niepelne = sorted(d for d, n in Counter(lokalna_doba(x.od) for x in g).items() if n < godzin_w_dobie(d))
+    if niepelne:
+        linie.append(f"Doby niepełne (mniej godzin niż długość doby; jesienią w pliku godzinowym brak godziny CEST): "
+                     f"{len(niepelne)}: " + _lista(_zakresy_dat(niepelne)))
     if wynik.konflikty_wartosci:
         linie.append(f"Godzin×rodzaj z różnymi wartościami w kilku plikach (wygrał odczyt / nowszy plik): {wynik.konflikty_wartosci}")
     if wynik.szacunki_bez_godziny:

@@ -65,8 +65,24 @@ def test_dry_run_tylko_surowe(fixtures, capsys):
     assert "„licznik”: 338" in out
 
 
+def test_dry_run_f1_i_f2(fixtures, capsys):
+    kod = import_historii.main(["--elicznik", str(fixtures / "elicznik_godzinowe.csv"),
+                                "--elicznik-surowe", str(fixtures / "elicznik_surowy_jesien.csv"), "--dry-run"])
+    out = capsys.readouterr().out
+    assert kod == 0
+    assert "godzin zmienionych 48, dodanych (np. zgubiona godzina CEST jesienią) 1" in out
+    assert "Godzin do zapisu: 72;" in out
+
+
+def test_dry_run_f1_jesien_dziura(fixtures, capsys):
+    import_historii.main(["--elicznik", str(fixtures / "elicznik_godzinowe.csv"), "--dry-run"])
+    out = capsys.readouterr().out
+    assert "Doby niepełne" in out and "2022-10-30" in out
+    assert "2022-10-30 00:00Z+1h" in out  # dziura po zgubionej godzinie CEST
+
+
 @pytest.mark.parametrize("argv,blad", [
-    (["--elicznik", "x.csv"], "--elicznik-godzina"),
+    (["--elicznik", "x.csv", "--elicznik-godzina", "srodek"], "invalid choice"),
     ([], "co najmniej jedno źródło"),
     (["--aquarea", "a.csv", "--porownaj-elicznik-dziennie", "x.csv"], "wymaga --elicznik-surowe"),
 ])
