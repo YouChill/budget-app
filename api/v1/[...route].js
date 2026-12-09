@@ -220,7 +220,7 @@ const RESOURCES = {
 async function listRecords(ctx, resource, req, res) {
   const { limit, offset } = parsePagination(req.query);
 
-  let builder = ctx.supabase
+  let builder = ctx.budzet
     .from(resource.table)
     .select(resource.columns, { count: 'exact' })
     .eq('household_id', ctx.householdId);
@@ -237,7 +237,7 @@ async function listRecords(ctx, resource, req, res) {
 }
 
 async function getRecord(ctx, resource, id, res) {
-  const { data, error } = await ctx.supabase
+  const { data, error } = await ctx.budzet
     .from(resource.table)
     .select(resource.columns)
     .eq('household_id', ctx.householdId)
@@ -276,7 +276,7 @@ async function createRecords(ctx, resource, req, res) {
     return { ...values, household_id: ctx.householdId };
   });
 
-  const { data, error } = await ctx.supabase
+  const { data, error } = await ctx.budzet
     .from(resource.table)
     .insert(rows)
     .select(resource.columns);
@@ -308,13 +308,13 @@ async function createTransakcje(ctx, resource, req, res) {
   if (!parsed.some(p => p.dowod)) return createRecords(ctx, resource, req, res);
 
   const pozycje = parsed.map(({ values, dowod }) => pozycjaZRekordu({ ...values, ...(dowod ?? {}) }));
-  const { data: raport, error } = await ctx.supabase.rpc('importuj_transakcje', { p: { pozycje } });
+  const { data: raport, error } = await ctx.budzet.rpc('importuj_transakcje', { p: { pozycje } });
   if (error) throw fromDbError(error);
 
   const ids = raport.wyniki.filter(w => w.status === 'dodana').map(w => w.transakcja_id);
   let created = [];
   if (ids.length > 0) {
-    const { data, error: selError } = await ctx.supabase
+    const { data, error: selError } = await ctx.budzet
       .from(resource.table)
       .select(resource.columns)
       .eq('household_id', ctx.householdId)
@@ -360,7 +360,7 @@ async function upsertZobowiazania(ctx, resource, req, res) {
     return { ...values, household_id: ctx.householdId };
   });
 
-  const { data, error } = await ctx.supabase
+  const { data, error } = await ctx.budzet
     .from(resource.table)
     .upsert(rows, { onConflict: 'household_id,kontrahent,dokument', defaultToNull: false })
     .select(resource.columns);
@@ -373,7 +373,7 @@ async function updateRecord(ctx, resource, id, req, res) {
   const partial = req.method === 'PATCH';
   const values = assertValid(resource.validate(req.body, { partial }));
 
-  const { data, error } = await ctx.supabase
+  const { data, error } = await ctx.budzet
     .from(resource.table)
     .update(values)
     .eq('household_id', ctx.householdId)
@@ -387,7 +387,7 @@ async function updateRecord(ctx, resource, id, req, res) {
 }
 
 async function deleteRecord(ctx, resource, id, res) {
-  const { data, error } = await ctx.supabase
+  const { data, error } = await ctx.budzet
     .from(resource.table)
     .delete()
     .eq('household_id', ctx.householdId)

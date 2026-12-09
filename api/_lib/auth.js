@@ -65,5 +65,9 @@ export async function createAuthContext(req) {
     throw forbidden('Profil użytkownika nie ma przypisanego gospodarstwa (household)');
   }
 
-  return { supabase, user, profile, householdId: profile.household_id };
+  // Tabele i RPC modułu wydatków są w schemacie budzet (#162); profiles i
+  // households zostają w public (`supabase`).
+  const budzet = supabase.schema('budzet');
+
+  return { supabase, budzet, user, profile, householdId: profile.household_id };
 }
