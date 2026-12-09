@@ -107,7 +107,14 @@ Duplikat kombinacji `(kategoria, osoba, zakres, rok, miesiac)` zwraca `409` (uni
 
 Faktury i odnowienia znalezione przez radar Gmail, które czekają na wyjście pieniędzy z konta. Import wyciągu paruje z nimi wiersze i zamyka je jako `oplacone`.
 
-Metody jak wyżej, z jedną różnicą: **POST to upsert** po `(kontrahent, dokument)` — ponowne wysłanie tej samej faktury aktualizuje rekord i zwraca `200`. Pola nieprzysłane nie są nadpisywane, więc radar nie cofnie statusu `oplacone` na `otwarte`.
+Metody jak wyżej, z jedną różnicą: **POST to upsert** po `(kontrahent, dokument)` — ponowne wysłanie tej samej faktury aktualizuje rekord i zwraca `200` (obiekt albo, dla tablicy, `{"items": [...], "count": n}` w kolejności żądania).
+
+**Pola nieprzysłane nie są nadpisywane** — ani wartością domyślną kolumny, ani `NULL`. Dotyczy każdego rekordu z osobna, także w paczce, w której rekordy mają różne zestawy pól (#179): radar nie cofnie statusu `oplacone` na `otwarte` i nie wyzeruje `kategoria`/`termin`/`kwota_pelna`, nawet gdy inny rekord tej samej paczki je przysyła.
+
+- Pole przysłane z wartością → nadpisuje. Pole opcjonalne przysłane jako `null` lub `""` → zapisuje `NULL` (wyjątek: `status` i `sposob` są NOT NULL — jawny `null` daje `400`; pomiń pole, by zachować obecną wartość).
+- Nowy rekord bez `status`/`sposob` dostaje domyślne `otwarte`/`przelew`.
+- Ten sam `(kontrahent, dokument)` dwa razy w jednej paczce (po normalizacji: `kontrahent` — małe litery i bez spacji na brzegach; `dokument` — tylko bez spacji na brzegach, wielkość liter ma znaczenie) → `400` z indeksami rekordów, nic nie jest zapisywane (do #179 baza odrzucała taką paczkę błędem `500`).
+- Jak to działa: API dzieli paczkę na grupy rekordów o identycznym zestawie pól i wykonuje osobny upsert na grupę. Paczka jednorodna (i pojedynczy rekord) to jedno wywołanie i jedna transakcja bazy. Paczka mieszana to kilka transakcji: cała walidacja odbywa się przed pierwszym zapisem, ale gdyby zapis kolejnej grupy się nie powiódł (awaria bazy, wygasły token), odpowiedź błędu zawiera `details: {"czesciowy_zapis": true, "zapisane": [indeksy], "niezapisane": [indeksy]}`. Upsert jest idempotentny, więc można bezpiecznie ponowić całą paczkę. Grupy zapisują się kolejno, więc najszybsze są paczki, w których wszystkie rekordy mają ten sam zestaw pól.
 
 Parametry listy: `status` (`otwarte`/`oplacone`/`anulowane`), `kontrahent`, `od`/`do` (po `termin`).
 

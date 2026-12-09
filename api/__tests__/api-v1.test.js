@@ -17,14 +17,20 @@ const state = {
   profile: null,
   tables: {},
   chains: {},
+  chainLog: [],
   rpc: null,
   rpcCalls: [],
   rpcSchemas: [],
 };
 
 function makeChain(table) {
-  const response = () => state.tables[table] ?? { data: [], error: null, count: 0 };
   const chain = { calls: [] };
+  // state.tables[table] może być funkcją (chain) → odpowiedź — np. symulator upsertu
+  const response = () => {
+    const t = state.tables[table];
+    if (typeof t === 'function') return t(chain);
+    return t ?? { data: [], error: null, count: 0 };
+  };
   const methods = ['select', 'insert', 'update', 'delete', 'upsert', 'eq', 'gte', 'lt', 'lte', 'is', 'in', 'order'];
   for (const m of methods) {
     chain[m] = vi.fn((...args) => {
@@ -50,6 +56,7 @@ function makeDb(schema) {
       const chain = makeChain(table);
       chain.schema = schema;
       state.chains[table] = chain;
+      state.chainLog.push([table, chain]);
       return chain;
     }),
   };
@@ -86,6 +93,7 @@ beforeEach(() => {
     profiles: { data: state.profile, error: null },
   };
   state.chains = {};
+  state.chainLog = [];
   state.rpc = null;
   state.rpcCalls = [];
   state.rpcSchemas = [];
@@ -500,6 +508,237 @@ describe('/zobowiazania', () => {
     expect(res.statusCode).toBe(200);
     const update = state.chains.zobowiazania.calls.find(c => c[0] === 'update');
     expect(update[1]).toEqual({ status: 'oplacone' });
+  });
+});
+
+// ── UPSERT ZOBOWIĄZAŃ W GRUPACH (#179) ──────────────────────────────────────
+
+const ZOB_KOLUMNY = ['kontrahent', 'dokument', 'kwota_pelna', 'data_wystawienia', 'termin', 'sposob', 'kategoria', 'podkategoria', 'udzial', 'status', 'transakcja_id', 'gmail_thread'];
+const ZOB_DEFAULTY = { sposob: 'przelew', status: 'otwarte' };
+
+/**
+ * Symulator upsertu PostgREST na budzet.zobowiazania — odtwarza błąd z #179:
+ * postgrest-js wysyła jako `columns` sumę kluczy rekordów żądania, a przy
+ * missing=default + merge-duplicates ON CONFLICT DO UPDATE ustawia każdą
+ * kolumnę z `columns`; brakująca w rekordzie dostaje DEFAULT albo NULL.
+ * Zwraca wiersze w ODWROTNEJ kolejności, żeby test kolejności nie przechodził
+ * przypadkiem.
+ */
+function symulatorZobowiazan(baza, { awariaWywolania, przeksztalcWiersz = r => r } = {}) {
+  let wywolanie = 0;
+  return chain => {
+    const upsert = chain.calls.find(c => c[0] === 'upsert');
+    if (!upsert) return { data: [], error: null };
+    wywolanie += 1;
+    if (wywolanie === awariaWywolania) {
+      return { data: null, error: { code: '08006', message: 'connection failure' } };
+    }
+    const rows = upsert[1];
+    const columns = [...new Set(rows.flatMap(r => Object.keys(r)))];
+    const wynik = rows.map(r => {
+      const val = c => (c in r ? r[c] : (ZOB_DEFAULTY[c] ?? null));
+      const klucz = `${r.household_id}|${r.kontrahent}|${r.dokument}`;
+      let wiersz = baza.get(klucz);
+      if (!wiersz) {
+        wiersz = { id: `zob-${baza.size + 1}` };
+        for (const c of ZOB_KOLUMNY) wiersz[c] = ZOB_DEFAULTY[c] ?? null;
+        baza.set(klucz, wiersz);
+      }
+      for (const c of columns) wiersz[c] = val(c);
+      return przeksztalcWiersz({ ...wiersz });
+    });
+    return { data: wynik.reverse(), error: null };
+  };
+}
+
+const upserty = () => state.chainLog.filter(([t, ch]) => t === 'zobowiazania' && ch.calls.some(c => c[0] === 'upsert'));
+const wierszeUpsertu = ch => ch.calls.find(c => c[0] === 'upsert')[1];
+
+describe('POST /zobowiazania — paczka o różnych zestawach pól (#179)', () => {
+  const OPLACONE = {
+    kontrahent: 'play', dokument: 'T/1', kwota_pelna: 119.98, kategoria: 'Rachunki',
+    termin: '2026-10-05', status: 'oplacone',
+  };
+  let baza;
+
+  beforeEach(async () => {
+    baza = new Map();
+    state.tables.zobowiazania = symulatorZobowiazan(baza);
+    // stan wyjściowy: istniejące, opłacone zobowiązanie T/1 (jak w smoke teście)
+    const res = await call({ method: 'POST', route: ['zobowiazania'], body: OPLACONE });
+    expect(res.statusCode).toBe(200);
+    state.chainLog = [];
+  });
+
+  const wBazie = dokument => [...baza.values()].find(r => r.dokument === dokument);
+
+  it('nie zmienia pól, których rekord nie przysłał (status, kategoria, termin, kwota_pelna)', async () => {
+    const res = await call({
+      method: 'POST',
+      route: ['zobowiazania'],
+      body: [
+        { kontrahent: 'play', dokument: 'T/2', status: 'otwarte', kategoria: 'Rachunki', termin: '2026-11-05', kwota_pelna: 50 },
+        { kontrahent: 'play', dokument: 'T/1', gmail_thread: 'thr-1' },
+      ],
+    });
+    expect(res.statusCode).toBe(200);
+    expect(wBazie('T/1')).toMatchObject({
+      status: 'oplacone', kategoria: 'Rachunki', termin: '2026-10-05', kwota_pelna: 119.98, gmail_thread: 'thr-1',
+    });
+    expect(wBazie('T/2')).toMatchObject({ status: 'otwarte', kwota_pelna: 50 });
+  });
+
+  it('scenariusz z produkcji: [T/2 ze status, T/1 z kwota_pelna] nie cofa statusu T/1', async () => {
+    const res = await call({
+      method: 'POST',
+      route: ['zobowiazania'],
+      body: [
+        { kontrahent: 'play', dokument: 'T/2', status: 'otwarte' },
+        { kontrahent: 'play', dokument: 'T/1', kwota_pelna: 120.5 },
+      ],
+    });
+    expect(res.statusCode).toBe(200);
+    expect(wBazie('T/1')).toMatchObject({ status: 'oplacone', kwota_pelna: 120.5, kategoria: 'Rachunki', termin: '2026-10-05' });
+  });
+
+  it('każde wywołanie upsertu ma jednolity zestaw kluczy (columns = klucze każdego rekordu)', async () => {
+    await call({
+      method: 'POST',
+      route: ['zobowiazania'],
+      body: [
+        { kontrahent: 'a', dokument: '1', status: 'otwarte' },
+        { kontrahent: 'b', dokument: '2', kwota_pelna: 10 },
+        { kontrahent: 'c', dokument: '3', status: 'anulowane' },
+        { kontrahent: 'd', dokument: '4' },
+      ],
+    });
+    const wywolania = upserty();
+    expect(wywolania).toHaveLength(3);
+    for (const [, ch] of wywolania) {
+      const sygnatury = new Set(wierszeUpsertu(ch).map(r => Object.keys(r).sort().join(',')));
+      expect(sygnatury.size).toBe(1);
+      expect(ch.calls.find(c => c[0] === 'upsert')[2]).toEqual({ onConflict: 'household_id,kontrahent,dokument', defaultToNull: false });
+    }
+    // grupy w kolejności pierwszego wystąpienia; a i c w jednej grupie
+    expect(wywolania.map(([, ch]) => wierszeUpsertu(ch).map(r => r.kontrahent))).toEqual([['a', 'c'], ['b'], ['d']]);
+  });
+
+  it('odpowiedź: items w kolejności żądania i count, także przy przeplecionych grupach', async () => {
+    const res = await call({
+      method: 'POST',
+      route: ['zobowiazania'],
+      body: [
+        { kontrahent: 'a', dokument: '1', status: 'otwarte' },
+        { kontrahent: 'play', dokument: 'T/1', kwota_pelna: 1 },
+        { kontrahent: 'c', dokument: '3', status: 'otwarte' },
+        { kontrahent: 'd', dokument: '4', kwota_pelna: 2 },
+        { kontrahent: 'e', dokument: '5' },
+      ],
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.count).toBe(5);
+    expect(res.body.items.map(r => `${r.kontrahent}/${r.dokument}`)).toEqual(['a/1', 'play/T/1', 'c/3', 'd/4', 'e/5']);
+    expect(Object.keys(res.body)).toEqual(['items', 'count']);
+  });
+
+  it('jednorodna paczka = jedno wywołanie upsertu (bez regresji wydajności)', async () => {
+    const body = Array.from({ length: 50 }, (_, i) => ({ kontrahent: 'play', dokument: `F/${i}`, kwota_pelna: i + 1, termin: '2026-10-05' }));
+    const res = await call({ method: 'POST', route: ['zobowiazania'], body });
+    expect(res.statusCode).toBe(200);
+    expect(upserty()).toHaveLength(1);
+    expect(wierszeUpsertu(upserty()[0][1])).toHaveLength(50);
+    expect(res.body.items.map(r => r.dokument)).toEqual(body.map(b => b.dokument));
+  });
+
+  it('zwrócony wiersz o niepasującym kluczu → null w items (bez zgadywania po pozycji) + ostrzeżenie', async () => {
+    state.tables.zobowiazania = symulatorZobowiazan(baza, {
+      przeksztalcWiersz: r => (r.dokument === '2' ? { ...r, dokument: '2-zmieniony' } : r),
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await call({
+        method: 'POST',
+        route: ['zobowiazania'],
+        body: [{ kontrahent: 'a', dokument: '1' }, { kontrahent: 'b', dokument: '2' }],
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.body.count).toBe(2);
+      expect(res.body.items[0]).toMatchObject({ kontrahent: 'a', dokument: '1' });
+      expect(res.body.items[1]).toBeNull();
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('pojedynczy rekord = jedno wywołanie, odpowiedź to obiekt', async () => {
+    const res = await call({ method: 'POST', route: ['zobowiazania'], body: { kontrahent: 'play', dokument: 'T/1', kwota_pelna: 5 } });
+    expect(res.statusCode).toBe(200);
+    expect(upserty()).toHaveLength(1);
+    expect(res.body).toMatchObject({ kontrahent: 'play', dokument: 'T/1', status: 'oplacone', kwota_pelna: 5 });
+  });
+
+  it('każda grupa idzie do budzet.zobowiazania', async () => {
+    await call({
+      method: 'POST',
+      route: ['zobowiazania'],
+      body: [{ kontrahent: 'a', dokument: '1', status: 'otwarte' }, { kontrahent: 'b', dokument: '2' }],
+    });
+    expect(upserty()).toHaveLength(2);
+    for (const [, ch] of upserty()) expect(ch.schema).toBe('budzet');
+  });
+
+  it('powtórzony klucz (po normalizacji) → 400 przed jakimkolwiek zapisem', async () => {
+    const res = await call({
+      method: 'POST',
+      route: ['zobowiazania'],
+      body: [
+        { kontrahent: 'Play', dokument: 'T/9', status: 'otwarte' },
+        { kontrahent: 'x', dokument: '1' },
+        { kontrahent: ' play ', dokument: ' T/9 ' },
+      ],
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.details).toEqual(['Rekord 2 powtarza (kontrahent, dokument) rekordu 0: play / T/9']);
+    expect(upserty()).toHaveLength(0);
+  });
+
+  it.each(['status', 'sposob'])('jawny null w %s (NOT NULL) → 400 przed zapisem', async pole => {
+    const res = await call({
+      method: 'POST',
+      route: ['zobowiazania'],
+      body: [{ kontrahent: 'a', dokument: '1' }, { kontrahent: 'play', dokument: 'T/1', [pole]: null }],
+    });
+    expect(res.statusCode).toBe(400);
+    expect(upserty()).toHaveLength(0);
+    expect(wBazie('T/1').status).toBe('oplacone');
+  });
+
+  it('błąd zapisu drugiej grupy → błąd z raportem zapisanych i niezapisanych rekordów', async () => {
+    state.tables.zobowiazania = symulatorZobowiazan(baza, { awariaWywolania: 2 });
+    const res = await call({
+      method: 'POST',
+      route: ['zobowiazania'],
+      body: [
+        { kontrahent: 'a', dokument: '1', status: 'otwarte' },
+        { kontrahent: 'b', dokument: '2' },
+        { kontrahent: 'c', dokument: '3', status: 'otwarte' },
+      ],
+    });
+    expect(res.statusCode).toBe(500);
+    expect(res.body.details).toEqual({ czesciowy_zapis: true, zapisane: [0, 2], niezapisane: [1] });
+  });
+
+  it('błąd pierwszej grupy → błąd bez raportu (nic nie zapisano)', async () => {
+    state.tables.zobowiazania = symulatorZobowiazan(baza, { awariaWywolania: 1 });
+    const res = await call({
+      method: 'POST',
+      route: ['zobowiazania'],
+      body: [{ kontrahent: 'a', dokument: '1', status: 'otwarte' }, { kontrahent: 'b', dokument: '2' }],
+    });
+    expect(res.statusCode).toBe(500);
+    expect(res.body.details).toBeUndefined();
+    expect(upserty()).toHaveLength(1);
   });
 });
 
