@@ -266,6 +266,21 @@ BEGIN
   END;
   ASSERT (SELECT wspolczynnik_netmetering = 0.8 AND lata_sredniej = 3 AND temp_bazowa_hdd = 18
           FROM energia.inwestycja WHERE household_id = ha), 'domyślne parametry inwestycji';
+  -- wzrosty cen w procentach (5 = 5%), nie ułamek
+  UPDATE energia.inwestycja SET wzrost_cen_pradu = 5, wzrost_cen_wegla = 12.5 WHERE household_id = ha;
+  UPDATE energia.inwestycja SET wzrost_cen_pradu = -3.25 WHERE household_id = ha;
+  ASSERT (SELECT wzrost_cen_pradu = -3.25 AND wzrost_cen_wegla = 12.5
+          FROM energia.inwestycja WHERE household_id = ha), 'wzrost cen w procentach';
+  BEGIN
+    UPDATE energia.inwestycja SET wzrost_cen_pradu = -100 WHERE household_id = ha;
+    ASSERT false, 'spadek o 100% lub więcej';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE energia.inwestycja SET wzrost_cen_wegla = 1000 WHERE household_id = ha;
+    ASSERT false, 'wzrost poza numeric(5,2)';
+  EXCEPTION WHEN numeric_value_out_of_range THEN NULL;
+  END;
 END $$;
 
 -- ── zmiana czasu: doba 25-godzinna, agregat w Europe/Warsaw ──────────────────

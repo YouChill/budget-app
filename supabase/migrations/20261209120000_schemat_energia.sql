@@ -127,8 +127,9 @@ CREATE TABLE IF NOT EXISTS energia.faktury (
 -- 6. Inwestycja — parametry modelu zwrotu (1 wiersz na gospodarstwo)
 -- ═══════════════════════════════════════════
 -- koszt_netto wpisywany ręcznie (po dotacji i uldze) — baza nic nie odlicza;
--- dotacja_info / ulga_info tylko informacyjnie. Wzrosty cen jako ułamek rok do
--- roku (0.05 = 5%).
+-- dotacja_info / ulga_info tylko informacyjnie. Wzrosty cen w PROCENTACH rok do
+-- roku (5 = 5%, decyzja właściciela 2026-12-09 — wygodniej w UI).
+-- wspolczynnik_netmetering to współczynnik (0.8 = 1:0,8), nie procent.
 CREATE TABLE IF NOT EXISTS energia.inwestycja (
   household_id              uuid PRIMARY KEY REFERENCES public.households(id) ON DELETE CASCADE,
   koszt_netto               numeric(12,2) CHECK (koszt_netto >= 0),
@@ -138,8 +139,8 @@ CREATE TABLE IF NOT EXISTS energia.inwestycja (
   wegiel_t_rok              numeric(5,2) CHECK (wegiel_t_rok >= 0),
   wspolczynnik_netmetering  numeric(3,2) NOT NULL DEFAULT 0.8 CHECK (wspolczynnik_netmetering BETWEEN 0 AND 1),
   lata_sredniej             smallint NOT NULL DEFAULT 3 CHECK (lata_sredniej BETWEEN 1 AND 20),
-  wzrost_cen_pradu          numeric(5,4) CHECK (wzrost_cen_pradu > -1),
-  wzrost_cen_wegla          numeric(5,4) CHECK (wzrost_cen_wegla > -1),
+  wzrost_cen_pradu          numeric(5,2) CHECK (wzrost_cen_pradu > -100),
+  wzrost_cen_wegla          numeric(5,2) CHECK (wzrost_cen_wegla > -100),
   szer_geo                  numeric(8,5) CHECK (szer_geo BETWEEN -90 AND 90),
   dl_geo                    numeric(8,5) CHECK (dl_geo BETWEEN -180 AND 180),
   temp_bazowa_hdd           numeric(4,1) NOT NULL DEFAULT 18,
@@ -148,9 +149,10 @@ CREATE TABLE IF NOT EXISTS energia.inwestycja (
   uwagi                     text
 );
 COMMENT ON COLUMN energia.inwestycja.koszt_netto IS 'Po dotacji i uldze — wpisywany ręcznie, baza nic nie odlicza';
+COMMENT ON COLUMN energia.inwestycja.wspolczynnik_netmetering IS 'Współczynnik net-meteringu (0.8 = 1:0,8), nie procent';
 COMMENT ON COLUMN energia.inwestycja.zuzycie_bazowe_kwh IS 'Roczne zużycie domu bez pompy';
-COMMENT ON COLUMN energia.inwestycja.wzrost_cen_pradu IS 'Ułamek rok do roku, 0.05 = 5%';
-COMMENT ON COLUMN energia.inwestycja.wzrost_cen_wegla IS 'Ułamek rok do roku, 0.05 = 5%';
+COMMENT ON COLUMN energia.inwestycja.wzrost_cen_pradu IS 'Procent rok do roku, 5 = 5%';
+COMMENT ON COLUMN energia.inwestycja.wzrost_cen_wegla IS 'Procent rok do roku, 5 = 5%';
 
 -- ═══════════════════════════════════════════
 -- 7. Ceny węgla (GUS / prognoza)
