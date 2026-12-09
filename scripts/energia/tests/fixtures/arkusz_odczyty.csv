@@ -1,0 +1,7 @@
+Miesiąc;Rok;Mies.;Pobór z sieci (kWh);Produkcja (kWh);Oddana do sieci (kWh);Autokonsumpcja (kWh);Uwagi
+2019-01;2019;Sty;100,0;0,0;0,0;0,0;
+2019-02;2019;Lut;90,5;0,0;0,0;0,0;syntetyczne
+2019-06;2019;Cze;40,0;300,0;200,0;100,0;
+2019-07;2019;Lip;;310,0;210,0;100,0;brak odczytu poboru
+2022-03;2022;Mar;80,0;120,0;70,0;55,0;
+2022-04;2022;Kwi;60,0;200,0;150,0;50,0;

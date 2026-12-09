@@ -6,6 +6,8 @@ DO $$ BEGIN
   ASSERT to_regclass('energia.licznik_godzinowy') IS NOT NULL, 'pozostałe tabele energia nietknięte';
   ASSERT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'ustaw_zaktualizowano'
                  AND pronamespace = 'energia'::regnamespace), 'funkcja triggera zostaje (należy do #165)';
+  ASSERT to_regclass('energia.faktury_bez_numeru_uniq') IS NULL, 'rollback usuwa indeks faktur bez numeru';
+  ASSERT to_regclass('energia.faktury') IS NOT NULL, 'faktury zostają';
   ASSERT (SELECT count(*) FROM public.households) >= 2, 'households nietknięte';
 END $$;
 \echo 'OK: rollback odczytów miesięcznych'

@@ -1,0 +1,6 @@
+eLicznik dziennie (syntetyczne)
+Opis zakładki;;
+;;
+Data;Pobór (kWh);Oddanie (kWh);Pobór po zbilansowaniu (kWh);Oddanie po zbilansowaniu (kWh);Godzin z odczytem;Pompa: ogrzewanie (kWh);Pompa: CWU (kWh);Godzin szacowanych przez Tauron (CBP);Śr. temperatura ERA5 (°C);Sezon grzewczy
+2023-01-30;24,0;2,4;21,6;0,0;24;10,0;2,0;0;-1,5;tak
+2023-01-31;24,0;2,4;21,6;0,0;24;10,0;2,0;24;-2,0;tak

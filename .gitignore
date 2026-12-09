@@ -65,3 +65,5 @@ scripts/energia/**/*.jsonl
 !scripts/energia/tests/fixtures/*.csv
 !scripts/energia/tests/fixtures/*.jsonl
 scripts/energia/.venv/
+__pycache__/
+.pytest_cache/

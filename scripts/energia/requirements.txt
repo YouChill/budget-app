@@ -1,0 +1,4 @@
+# Moduł Prąd — skrypty lokalne (#166, #167). Python ≥ 3.11 (tomllib).
+httpx==0.29.0
+keyring==25.7.0
+tzdata==2026.6

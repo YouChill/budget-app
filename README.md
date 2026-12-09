@@ -421,7 +421,7 @@ część wspólna: `profiles`, `households`.
 |---|---|
 | `public` | `profiles`, `households`, `handle_new_user`, `profiles_lock_household` + **warstwa zgodności** (patrz niżej) |
 | `budzet` | tabele i funkcje modułu wydatków: `transakcje`, `transakcje_dowody`, `budzety`, `kategorie`, `osoby`, `category_rules`, `reguly_rozpoznawania`, `kontrahenci_aliasy`, `zobowiazania`, kopie `transakcje_backup_*`; RPC `importuj_transakcje`, `kolejka_*`, `istniejace_odciski`, `match_category_rules`, … |
-| `energia` | moduł Prąd (#165) |
+| `energia` | moduł Prąd (#165); `odczyty_miesieczne` (#166). Import historii: [`scripts/energia/README.md`](scripts/energia/README.md) |
 
 Przenosiny idą w trybie expand → contract:
 

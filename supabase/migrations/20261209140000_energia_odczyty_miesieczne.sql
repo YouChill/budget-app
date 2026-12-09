@@ -47,3 +47,17 @@ CREATE POLICY odczyty_miesieczne_delete_household ON energia.odczyty_miesieczne 
 
 REVOKE ALL ON energia.odczyty_miesieczne FROM PUBLIC, anon;
 GRANT SELECT, INSERT, UPDATE, DELETE ON energia.odczyty_miesieczne TO authenticated, service_role;
+
+-- ═══════════════════════════════════════════
+-- Faktury bez numeru — klucz naturalny (decyzja właściciela 2026-12-09)
+-- ═══════════════════════════════════════════
+-- Dokumenty z numerem: UNIQUE (household_id, numer) z #165. Bez numeru:
+-- (typ, data wystawienia, okres); okres_od/okres_do bywają NULL → NULLS NOT DISTINCT.
+-- Zabezpieczenie przed duplikatem: import (scripts/energia) szuka dokumentu po
+-- tym kluczu i robi PATCH albo POST — upsert PostgREST nie poda predykatu
+-- WHERE, a bez niego ON CONFLICT nie trafia w indeks częściowy.
+-- W SQL: ON CONFLICT (household_id, typ, data_wystawienia, okres_od, okres_do)
+--        WHERE numer IS NULL DO UPDATE …
+CREATE UNIQUE INDEX IF NOT EXISTS faktury_bez_numeru_uniq
+  ON energia.faktury (household_id, typ, data_wystawienia, okres_od, okres_do) NULLS NOT DISTINCT
+  WHERE numer IS NULL;

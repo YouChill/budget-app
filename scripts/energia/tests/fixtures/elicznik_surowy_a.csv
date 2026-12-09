@@ -1,0 +1,4 @@
+Data;Wartość kWh;Rodzaj;Status
+2023-01-31 1:00;1,000;pobór;szacunek CBP
+2023-01-31 2:00;1,000;pobór;prawidłowy
+2023-01-31 1:00;0,100;oddanie;prawidłowy

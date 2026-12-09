@@ -1,0 +1,216 @@
+"""Raport importu (dry-run i po zapisie): sumy miesięczne, dziury, szacunki,
+porównanie z zakładkami arkusza. Tylko liczby — wynik trafia do terminala,
+nie do repo."""
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+
+from .aquarea import WynikAquarea
+from .arkusz import DzienArkusza, MiesiacAquarea, WynikOdczytow
+from .czas import GODZINA, lokalna_doba
+from .elicznik import WynikElicznika
+
+TOLERANCJA_DZIEN = Decimal("0.1")       # kWh/dzień (kryteria akceptacji #166)
+TOLERANCJA_MIESIAC_AQUAREA = Decimal("1")  # zakładka Aquarea ma liczby całkowite
+MAX_LISTA = 15
+
+
+def _s(x: Decimal | None) -> str:
+    return "—" if x is None else f"{x:.1f}".replace(".", ",")
+
+
+def _suma(xs) -> Decimal | None:
+    xs = [x for x in xs if x is not None]
+    return sum(xs, Decimal(0)) if xs else None
+
+
+def _lista(xs, fmt=str) -> str:
+    xs = list(xs)
+    tekst = ", ".join(fmt(x) for x in xs[:MAX_LISTA])
+    return tekst + (f" … (+{len(xs) - MAX_LISTA})" if len(xs) > MAX_LISTA else "")
+
+
+def _zakresy_dat(dni: list[date]) -> list[str]:
+    wynik, start, prev = [], None, None
+    for d in sorted(dni):
+        if start is None:
+            start = prev = d
+        elif d == prev + timedelta(days=1):
+            prev = d
+        else:
+            wynik.append(f"{start}" if start == prev else f"{start}…{prev}")
+            start = prev = d
+    if start is not None:
+        wynik.append(f"{start}" if start == prev else f"{start}…{prev}")
+    return wynik
+
+
+def dziury(ody: list[datetime]) -> list[tuple[datetime, datetime, int]]:
+    """Brakujące godziny między kolejnymi odczytami: (od, do, liczba godzin)."""
+    wynik = []
+    for a, b in zip(ody, ody[1:]):
+        if b - a > GODZINA:
+            wynik.append((a + GODZINA, b - GODZINA, int((b - a) / GODZINA) - 1))
+    return wynik
+
+
+def powtorzone_doby(wynik: WynikElicznika) -> list[tuple[date, date]]:
+    """Doby o identycznym profilu godzinowym poboru jak wcześniejsza doba
+    (charakterystyczne dla szacunków Taurona — bloki powtarzających się dni)."""
+    profile: dict[date, list] = defaultdict(list)
+    for g in wynik.godziny:
+        profile[lokalna_doba(g.od)].append(g.pobor)
+    pierwsze: dict[tuple, date] = {}
+    pary = []
+    for d in sorted(profile):
+        p = tuple(profile[d])
+        if None in p or not any(p):
+            continue
+        if p in pierwsze:
+            pary.append((d, pierwsze[p]))
+        else:
+            pierwsze[p] = d
+    return pary
+
+
+def dzienne_sumy(wynik: WynikElicznika) -> dict[date, dict]:
+    doby: dict[date, dict] = defaultdict(lambda: defaultdict(list))
+    for g in wynik.godziny:
+        d = doby[lokalna_doba(g.od)]
+        for k in ("pobor", "oddanie", "pobor_bil", "oddanie_bil"):
+            d[k].append(getattr(g, k))
+        d["szacunek"].append(g.szacunek)
+    return {dz: {**{k: _suma(v[k]) for k in ("pobor", "oddanie", "pobor_bil", "oddanie_bil")},
+                 "godzin": len(v["pobor"]), "szacunek": sum(v["szacunek"])}
+            for dz, v in doby.items()}
+
+
+def raport_elicznik(wynik: WynikElicznika) -> list[str]:
+    g = wynik.godziny
+    linie = ["", "══ eLicznik (energia.licznik_godzinowy) ══",
+             f"Godzin do zapisu: {len(g)}; szacunek: {sum(x.szacunek for x in g)}; "
+             f"pobór NULL: {sum(x.pobor is None for x in g)}; pobór po bil. NULL: {sum(x.pobor_bil is None for x in g)}"]
+    if g:
+        linie.append(f"Zakres: {g[0].od.isoformat()} … {g[-1].od.isoformat()} (UTC, początek godziny)")
+    mies: dict[date, list] = defaultdict(list)
+    for x in g:
+        d = lokalna_doba(x.od)
+        mies[d.replace(day=1)].append(x)
+    linie.append("Miesiąc  | pobór | oddanie | pobór bil. | oddanie bil. | godzin | NULL pob. | szacunek")
+    for m in sorted(mies):
+        xs = mies[m]
+        linie.append(f"{m:%Y-%m}  | {_s(_suma(x.pobor for x in xs))} | {_s(_suma(x.oddanie for x in xs))} | "
+                     f"{_s(_suma(x.pobor_bil for x in xs))} | {_s(_suma(x.oddanie_bil for x in xs))} | {len(xs)} | "
+                     f"{sum(x.pobor is None for x in xs)} | {sum(x.szacunek for x in xs)}")
+    dz = dziury([x.od for x in g])
+    linie.append(f"Dziury (brak wierszy): {len(dz)}, razem {sum(n for *_, n in dz)} h"
+                 + (": " + _lista(dz, lambda t: f"{t[0]:%Y-%m-%d %H:%M}Z+{t[2]}h") if dz else ""))
+    if wynik.bledne_doby:
+        linie.append(f"BŁĘDNE DOBY (pominięte, sprawdź semantykę godzin F1): {len(wynik.bledne_doby)}")
+        linie += [f"  {d}: {p}" for d, p in list(sorted(wynik.bledne_doby.items()))[:MAX_LISTA]]
+    linie.append(f"Doby bez odczytu (pobór i oddanie = 0 przy bil. > 0 → NULL): {len(wynik.doby_bez_odczytu)}"
+                 + (": " + _lista(_zakresy_dat(wynik.doby_bez_odczytu)) if wynik.doby_bez_odczytu else ""))
+    linie.append(f"Godzin z wartościami po bil. przed {date(2022, 4, 1)} → NULL: {wynik.bil_wyzerowane_przed}")
+    if wynik.szacunki_bez_godziny:
+        linie.append(f"Szacunki z surowych eksportów bez godziny w pliku godzinowym: {wynik.szacunki_bez_godziny}")
+    szac_dni = sorted({lokalna_doba(x.od) for x in g if x.szacunek})
+    linie.append(f"Dni z szacunkiem: {len(szac_dni)}" + (": " + _lista(_zakresy_dat(szac_dni)) if szac_dni else ""))
+    pow_ = powtorzone_doby(wynik)
+    linie.append(f"Doby z profilem identycznym jak wcześniejsza (podejrzenie szacunku): {len(pow_)}"
+                 + (": " + _lista(pow_, lambda p: f"{p[0]}={p[1]}") if pow_ else ""))
+    return linie
+
+
+def raport_aquarea(wynik: WynikAquarea) -> list[str]:
+    linie = ["", "══ Aquarea (energia.pompa_dzienna) ══",
+             f"Dni do zapisu: {len(wynik.dni)}; pominięte przed 2023-01-25: {wynik.pominiete_przed}",
+             "Miesiąc  | ogrzewanie | CWU | dni | dni NULL"]
+    mies: dict[date, list] = defaultdict(list)
+    for d in wynik.dni:
+        mies[d.data.replace(day=1)].append(d)
+    for m in sorted(mies):
+        xs = mies[m]
+        linie.append(f"{m:%Y-%m}  | {_s(_suma(x.ogrzewanie for x in xs))} | {_s(_suma(x.cwu for x in xs))} | "
+                     f"{len(xs)} | {sum(x.ogrzewanie is None and x.cwu is None for x in xs)}")
+    linie.append(f"Przerwy chmury (zera → NULL): {len(wynik.wyzerowane_przerwy)}"
+                 + (": " + _lista(_zakresy_dat(wynik.wyzerowane_przerwy)) if wynik.wyzerowane_przerwy else ""))
+    linie.append(f"Podejrzane zera w sezonie grzewczym (bez zmian, do sprawdzenia): {len(wynik.podejrzane_zera)}"
+                 + (": " + _lista(_zakresy_dat(wynik.podejrzane_zera)) if wynik.podejrzane_zera else ""))
+    obecne = {d.data for d in wynik.dni}
+    if obecne:
+        brak = [wynik.dni[0].data + timedelta(days=i)
+                for i in range((wynik.dni[-1].data - wynik.dni[0].data).days + 1)]
+        brak = [d for d in brak if d not in obecne]
+        linie.append(f"Brakujące dni: {len(brak)}" + (": " + _lista(_zakresy_dat(brak)) if brak else ""))
+    return linie
+
+
+def raport_odczyty(wynik: WynikOdczytow) -> list[str]:
+    linie = ["", "══ Odczyty miesięczne (energia.odczyty_miesieczne) ══",
+             f"Miesięcy do zapisu: {len(wynik.odczyty)}; pominięte (po okresie sprzed eLicznika): {wynik.pominiete_po}",
+             "Rok  | pobór | produkcja | oddanie | miesięcy"]
+    lata: dict[int, list] = defaultdict(list)
+    for o in wynik.odczyty:
+        lata[o.miesiac.year].append(o)
+    for r in sorted(lata):
+        xs = lata[r]
+        linie.append(f"{r} | {_s(_suma(x.pobor for x in xs))} | {_s(_suma(x.produkcja for x in xs))} | "
+                     f"{_s(_suma(x.oddanie for x in xs))} | {len(xs)}")
+    if wynik.niezgodna_autokonsumpcja:
+        linie.append(f"Autokonsumpcja ≠ produkcja − oddanie: {len(wynik.niezgodna_autokonsumpcja)}: "
+                     + _lista(wynik.niezgodna_autokonsumpcja, lambda t: f"{t[0]:%Y-%m} ({_s(t[1])} vs {_s(t[2])})"))
+    return linie
+
+
+def porownaj_elicznik(wynik: WynikElicznika, aquarea: WynikAquarea | None,
+                      arkusz: dict[date, DzienArkusza]) -> tuple[list[str], int]:
+    """Dzienne sumy z importu vs zakładka „eLicznik dziennie” (tolerancja 0,1 kWh/dzień)."""
+    nasze = dzienne_sumy(wynik)
+    pompa = {d.data: d for d in aquarea.dni} if aquarea else {}
+    roznice: list[str] = []
+    pola = [("pobor", "pobor"), ("oddanie", "oddanie"), ("pobor_bil", "pobor_bil"), ("oddanie_bil", "oddanie_bil")]
+    for d in sorted(set(nasze) | set(arkusz)):
+        a, n = arkusz.get(d), nasze.get(d)
+        if a is None or n is None:
+            roznice.append(f"{d}: dzień tylko w {'imporcie' if a is None else 'arkuszu'}")
+            continue
+        for p_n, p_a in pola:
+            x, y = n[p_n], getattr(a, p_a)
+            if (x is None) != (y is None) or (x is not None and abs(x - y) > TOLERANCJA_DZIEN):
+                roznice.append(f"{d}: {p_n} import {_s(x)} ≠ arkusz {_s(y)}")
+        if a.godzin_szacowanych is not None and a.godzin_szacowanych != n["szacunek"]:
+            roznice.append(f"{d}: godzin szacunku import {n['szacunek']} ≠ arkusz {a.godzin_szacowanych}")
+        if pompa and d in pompa:
+            for p, y in (("ogrzewanie", a.ogrzewanie), ("cwu", a.cwu)):
+                x = getattr(pompa[d], p)
+                if (x is None) != (y is None) or (x is not None and abs(x - y) > TOLERANCJA_DZIEN):
+                    roznice.append(f"{d}: pompa {p} import {_s(x)} ≠ arkusz {_s(y)}")
+    linie = ["", "══ Porównanie z zakładką „eLicznik dziennie” (tolerancja 0,1 kWh/dzień) ══",
+             f"Dni w arkuszu: {len(arkusz)}, w imporcie: {len(nasze)}; rozbieżności: {len(roznice)}"]
+    linie += ["  " + r for r in roznice[:MAX_LISTA * 3]]
+    if len(roznice) > MAX_LISTA * 3:
+        linie.append(f"  … (+{len(roznice) - MAX_LISTA * 3})")
+    return linie, len(roznice)
+
+
+def porownaj_aquarea(wynik: WynikAquarea, arkusz: dict[date, MiesiacAquarea]) -> tuple[list[str], int]:
+    """Miesięczne sumy pompy vs zakładka „Aquarea” (liczby całkowite → tolerancja 1 kWh)."""
+    mies: dict[date, list] = defaultdict(list)
+    for d in wynik.dni:
+        mies[d.data.replace(day=1)].append(d)
+    roznice = []
+    for m in sorted(set(mies) | set(arkusz)):
+        a = arkusz.get(m)
+        if a is None or m not in mies:
+            roznice.append(f"{m:%Y-%m}: miesiąc tylko w {'imporcie' if a is None else 'arkuszu'}")
+            continue
+        for p in ("ogrzewanie", "cwu"):
+            x, y = _suma(getattr(d, p) for d in mies[m]), getattr(a, p)
+            if (x is None) != (y is None) or (x is not None and abs(x - y) > TOLERANCJA_MIESIAC_AQUAREA):
+                roznice.append(f"{m:%Y-%m}: {p} import {_s(x)} ≠ arkusz {_s(y)}")
+    linie = ["", "══ Porównanie z zakładką „Aquarea” (tolerancja 1 kWh/miesiąc) ══",
+             f"Miesięcy w arkuszu: {len(arkusz)}, w imporcie: {len(mies)}; rozbieżności: {len(roznice)}"]
+    linie += ["  " + r for r in roznice[:MAX_LISTA * 3]]
+    return linie, len(roznice)

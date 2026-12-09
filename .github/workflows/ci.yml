@@ -59,6 +59,22 @@ jobs:
       - uses: actions/checkout@v7
       - run: bash migration/tests/run_sql_tests.sh
 
+  python:
+    name: Testy Pythona (scripts/energia)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: scripts/energia
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: scripts/energia/requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest
+
   # ── Migracje bazy (Supabase CLI, darmowe) ────────────────────────────────
   # Nowe migracje: supabase/migrations/<timestamp>_nazwa.sql
   # (`npx supabase migration new nazwa`). Na PR — podgląd (--dry-run),
@@ -67,7 +83,7 @@ jobs:
   # Bez nich job kończy się ostrzeżeniem, nie błędem.
   migrations:
     name: Migracje Supabase (${{ github.event_name == 'push' && 'db push' || 'dry-run' }})
-    needs: [app, sql]
+    needs: [app, sql, python]
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     concurrency:

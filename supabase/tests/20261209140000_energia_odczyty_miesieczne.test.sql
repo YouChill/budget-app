@@ -95,4 +95,58 @@ BEGIN
   ASSERT NOT EXISTS (SELECT 1 FROM energia.odczyty_miesieczne WHERE household_id = hc), 'CASCADE';
 END $$;
 
+-- ── faktury bez numeru: klucz (typ, data_wystawienia, okres) ────────────────
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-0000-0000-00000000000a', false) \g /dev/null
+DO $$
+DECLARE
+  ha constant uuid := '11111111-1111-1111-1111-111111111111';
+  i  int;
+BEGIN
+  -- dwa uruchomienia importu: drugie aktualizuje, nie dodaje (także przy okresie NULL)
+  FOR i IN 1..2 LOOP
+    INSERT INTO energia.faktury (household_id, data_wystawienia, okres_od, okres_do, kwota_brutto, typ)
+    VALUES (ha, '2030-02-01', '2030-01-01', '2030-01-31', 10.00 * i, 'nota'),
+           (ha, '2030-03-01', NULL, NULL, -1.00 * i, 'korekta')
+    ON CONFLICT (household_id, typ, data_wystawienia, okres_od, okres_do) WHERE numer IS NULL
+    DO UPDATE SET kwota_brutto = EXCLUDED.kwota_brutto;
+    INSERT INTO energia.faktury (household_id, numer, data_wystawienia, kwota_brutto, typ)
+    VALUES (ha, 'TEST/N/0001', '2030-02-01', 1.00 * i, 'nota')
+    ON CONFLICT (household_id, numer) DO UPDATE SET kwota_brutto = EXCLUDED.kwota_brutto;
+  END LOOP;
+  ASSERT (SELECT count(*) FROM energia.faktury WHERE household_id = ha) = 3, 'drugi import nie dodaje wierszy';
+  ASSERT (SELECT kwota_brutto FROM energia.faktury WHERE household_id = ha AND typ = 'nota' AND numer IS NULL) = 20.00, 'upsert bez numeru aktualizuje';
+  ASSERT (SELECT kwota_brutto FROM energia.faktury WHERE household_id = ha AND typ = 'korekta') = -2.00, 'upsert z okresem NULL aktualizuje';
+
+  -- różne dokumenty bez numeru przechodzą (inny typ / data / okres)
+  INSERT INTO energia.faktury (household_id, data_wystawienia, okres_od, okres_do, typ) VALUES
+    (ha, '2030-02-01', '2030-01-01', '2030-01-31', 'prognoza'),
+    (ha, '2030-02-02', '2030-01-01', '2030-01-31', 'nota'),
+    (ha, '2030-02-01', '2030-01-01', NULL, 'nota');
+  ASSERT (SELECT count(*) FROM energia.faktury WHERE household_id = ha AND numer IS NULL) = 5, 'różne dokumenty bez numeru';
+
+  -- duplikat bez numeru odrzucany (także z NULL w okresie)
+  BEGIN
+    INSERT INTO energia.faktury (household_id, data_wystawienia, okres_od, okres_do, typ)
+    VALUES (ha, '2030-02-01', '2030-01-01', '2030-01-31', 'nota');
+    ASSERT false, 'duplikat bez numeru';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO energia.faktury (household_id, data_wystawienia, typ) VALUES (ha, '2030-03-01', 'korekta');
+    ASSERT false, 'duplikat bez numeru z okresem NULL';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+  -- dokument z numerem o tym samym kluczu — dozwolony (indeks tylko dla numer IS NULL)
+  INSERT INTO energia.faktury (household_id, numer, data_wystawienia, okres_od, okres_do, typ)
+  VALUES (ha, 'TEST/N/0002', '2030-02-01', '2030-01-01', '2030-01-31', 'nota');
+END $$;
+-- inne gospodarstwo może mieć ten sam klucz
+SELECT set_config('request.jwt.claim.sub', 'bbbbbbbb-0000-0000-0000-00000000000b', false) \g /dev/null
+DO $$ BEGIN
+  INSERT INTO energia.faktury (household_id, data_wystawienia, okres_od, okres_do, typ)
+  VALUES ('22222222-2222-2222-2222-222222222222', '2030-02-01', '2030-01-01', '2030-01-31', 'nota');
+END $$;
+RESET ROLE;
+
 \echo 'OK: testy energia.odczyty_miesieczne przeszły'

@@ -1,0 +1,119 @@
+from datetime import date
+
+import pytest
+
+import import_historii
+from conftest import pelna_doba, plik_godzinowy
+from energia import konfiguracja
+
+SZABLON = import_historii.Path(import_historii.__file__).parent / "parametry.example.toml"
+
+
+def pliki(tmp_path, fixtures):
+    g = plik_godzinowy(tmp_path / "g.csv", {date(2023, 1, 30): pelna_doba(), date(2023, 1, 31): pelna_doba()})
+    aq = tmp_path / "aq.csv"
+    aq.write_text("data;ogrzewanie_kwh;cwu_kwh\n2023-01-30;10,0;2,0\n2023-01-31;10,0;2,0\n", encoding="utf-8")
+    return g, aq
+
+
+def test_dry_run_zgodny_z_arkuszem(tmp_path, fixtures, capsys):
+    g, aq = pliki(tmp_path, fixtures)
+    surowy = tmp_path / "s.csv"
+    surowy.write_text("Data;Wartość kWh;Rodzaj;Status\n" +
+                      "".join(f"2023-01-31 {h}:00;1;pobór;szacunek CBP\n" for h in range(1, 25)), encoding="utf-8")
+    kod = import_historii.main([
+        "--elicznik", str(g), "--elicznik-godzina", "koniec", "--elicznik-surowe", str(surowy),
+        "--aquarea", str(aq), "--arkusz-odczyty", str(fixtures / "arkusz_odczyty.csv"),
+        "--parametry", str(SZABLON),
+        "--porownaj-elicznik-dziennie", str(fixtures / "arkusz_elicznik_dziennie.csv"), "--dry-run"])
+    out = capsys.readouterr().out
+    assert "rozbieżności: 0" in out, out
+    assert "Godzin do zapisu: 48; szacunek: 24" in out
+    assert "2023-01  | 48,0 | 4,8 | 43,2 | 0,0 | 48 | 0 | 24" in out
+    assert "Miesięcy do zapisu: 5" in out and "DRY-RUN" in out
+    assert kod == 0
+
+
+def test_dry_run_rozbieznosc_zwraca_1(tmp_path, fixtures, capsys):
+    g = plik_godzinowy(tmp_path / "g.csv", {date(2023, 1, 30): pelna_doba(pobor="2,000")})
+    kod = import_historii.main(["--elicznik", str(g), "--elicznik-godzina", "koniec", "--dry-run",
+                                "--porownaj-elicznik-dziennie", str(fixtures / "arkusz_elicznik_dziennie.csv")])
+    out = capsys.readouterr().out
+    assert kod == 1
+    assert "2023-01-30: pobor import 48,0 ≠ arkusz 24,0" in out
+    assert "2023-01-31: dzień tylko w arkuszu" in out
+
+
+def test_porownanie_aquarea(tmp_path, fixtures, capsys):
+    _, aq = pliki(tmp_path, fixtures)
+    kod = import_historii.main(["--aquarea", str(aq), "--porownaj-aquarea", str(fixtures / "arkusz_aquarea.csv"), "--dry-run"])
+    out = capsys.readouterr().out
+    assert kod == 1  # w imporcie 2 dni (20 kWh), w arkuszu cały styczeń (70)
+    assert "2023-01: ogrzewanie import 20,0 ≠ arkusz 70,0" in out
+
+
+@pytest.mark.parametrize("argv,blad", [
+    (["--elicznik", "x.csv"], "--elicznik-godzina"),
+    ([], "co najmniej jedno źródło"),
+    (["--aquarea", "a.csv", "--porownaj-elicznik-dziennie", "x.csv"], "wymaga --elicznik"),
+])
+def test_argumenty(argv, blad, capsys):
+    with pytest.raises(SystemExit):
+        import_historii.argumenty(argv)
+    assert blad in capsys.readouterr().err
+
+
+def test_bledny_format_kod_2(tmp_path, capsys):
+    p = tmp_path / "g.csv"
+    p.write_text("x;y\n1;2\n", encoding="utf-8")
+    assert import_historii.main(["--elicznik", str(p), "--elicznik-godzina", "koniec", "--dry-run"]) == 2
+    assert "BŁĄD FORMATU" in capsys.readouterr().err
+
+
+def test_bledne_doby_blokuja_zapis(tmp_path, capsys):
+    g = plik_godzinowy(tmp_path / "g.csv", {date(2023, 1, 30): pelna_doba(semantyka="poczatek")})
+    assert import_historii.main(["--elicznik", str(g), "--elicznik-godzina", "koniec"]) == 2
+    assert "PRZERWANO" in capsys.readouterr().err
+
+
+class KlientAtrapa:
+    household_id = "hh-1"
+
+    def __init__(self):
+        self.upserty, self.faktury = [], []
+
+    def upsert(self, tabela, wiersze, on_conflict):
+        self.upserty.append((tabela, on_conflict, wiersze))
+        return len(wiersze)
+
+    def zapisz_fakture_bez_numeru(self, w):
+        self.faktury.append(w)
+        return "dodano"
+
+
+def test_zapis_klucze_naturalne(tmp_path, fixtures):
+    g, aq = pliki(tmp_path, fixtures)
+    a = import_historii.argumenty(["--elicznik", str(g), "--elicznik-godzina", "koniec", "--aquarea", str(aq),
+                                   "--arkusz-odczyty", str(fixtures / "arkusz_odczyty.csv"), "--parametry",
+                                   str(SZABLON)])
+    k = KlientAtrapa()
+    linie = import_historii.zapisz(k, import_historii.wczytaj(a))
+    klucze = {t: oc for t, oc, _ in k.upserty}
+    assert klucze == {"licznik_godzinowy": "household_id,od", "pompa_dzienna": "household_id,data",
+                      "odczyty_miesieczne": "household_id,miesiac", "inwestycja": "household_id",
+                      "taryfy": "household_id,od", "ceny_wegla": "household_id,rok",
+                      "instalacja": "household_id,od,typ", "zmiany_ustawien": "household_id,od,kategoria",
+                      "faktury": "household_id,numer"}
+    assert all(w["household_id"] == "hh-1" for _, _, ws in k.upserty for w in ws)
+    assert not k.faktury  # szablon ma fakturę z numerem
+    assert any("faktury: z numerem 1" in l for l in linie)
+
+
+def test_konfiguracja_z_env_i_pliku(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("VITE_SUPABASE_URL=https://z-pliku.supabase.co\nVITE_SUPABASE_ANON_KEY='klucz'\n"
+                   "SUPABASE_PASSWORD=niebrane\n", encoding="utf-8")
+    assert konfiguracja.adres_i_klucz({}, env) == ("https://z-pliku.supabase.co", "klucz")
+    assert konfiguracja.adres_i_klucz({"SUPABASE_URL": "https://env", "SUPABASE_ANON_KEY": "k"}, env) == ("https://env", "k")
+    with pytest.raises(SystemExit):
+        konfiguracja.adres_i_klucz({}, tmp_path / "brak.env")
