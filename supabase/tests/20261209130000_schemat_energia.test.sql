@@ -24,6 +24,12 @@ BEGIN
             WHERE conrelid = format('energia.%I', t)::regclass AND contype = 'f'
               AND confrelid = 'public.households'::regclass) = 'c', 'household_id ON DELETE CASCADE: ' || t;
   END LOOP;
+  ASSERT NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'energia' AND roles <> '{authenticated}'::name[]),
+    'wszystkie polityki energia tylko TO authenticated';
+  ASSERT NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'energia'
+                     AND (coalesce(qual, '') || coalesce(with_check, '')) ~ 'auth\.uid\(\)'
+                     AND (coalesce(qual, '') || coalesce(with_check, '')) !~ 'SELECT auth\.uid\(\)'),
+    'polityki używają (SELECT auth.uid()) — initplan';
   -- migracja nie zależy od schematu budzet
   ASSERT NOT EXISTS (
     SELECT 1 FROM pg_depend d JOIN pg_class c ON c.oid = d.refobjid JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -81,6 +87,19 @@ BEGIN
     EXECUTE format('DELETE FROM energia.%I WHERE household_id = $1', t) USING hb;
     GET DIAGNOSTICS n = ROW_COUNT;
     ASSERT n = 0, 'A nie usuwa wierszy B: ' || t;
+
+    -- UPDATE / DELETE bez WHERE dotyka tylko własnego wiersza (w podtransakcji,
+    -- cofanej wyjątkiem P0001, żeby nie stracić danych do dalszych testów)
+    BEGIN
+      EXECUTE format('UPDATE energia.%I SET household_id = household_id', t);
+      GET DIAGNOSTICS n = ROW_COUNT;
+      ASSERT n = 1, 'UPDATE bez WHERE dotyka tylko własnego wiersza: ' || t;
+      EXECUTE format('DELETE FROM energia.%I', t);
+      GET DIAGNOSTICS n = ROW_COUNT;
+      ASSERT n = 1, 'DELETE bez WHERE usuwa tylko własny wiersz: ' || t;
+      RAISE EXCEPTION 'cofnij' USING ERRCODE = 'P0001';
+    EXCEPTION WHEN raise_exception THEN NULL;
+    END;
 
     -- wstawienie do cudzego gospodarstwa (kopia własnego wiersza z household_id B)
     BEGIN
@@ -292,6 +311,51 @@ BEGIN
   FROM generate_series('2030-10-27 00:00 Europe/Warsaw'::timestamptz, '2030-10-27 23:00 Europe/Warsaw'::timestamptz, interval '1 hour') g;
   ASSERT (SELECT count(*) FROM energia.licznik_godzinowy
           WHERE household_id = ha AND (od AT TIME ZONE 'Europe/Warsaw')::date = '2030-10-27') = 25, 'doba 25 h przy zmianie czasu';
+END $$;
+RESET ROLE;
+
+-- ── klucze naturalne: powtórny upsert nie dodaje wiersza ────────────────────
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-0000-0000-00000000000a', false) \g /dev/null
+DO $$
+DECLARE
+  ha constant uuid := '11111111-1111-1111-1111-111111111111';
+  i  int;
+BEGIN
+  FOR i IN 1..2 LOOP
+    INSERT INTO energia.taryfy (household_id, od, "do", taryfa, cena_kwh_brutto)
+    VALUES (ha, '2028-01-01', '2028-12-31', 'G11', 1.0000 + i)
+    ON CONFLICT (household_id, od) DO UPDATE SET cena_kwh_brutto = EXCLUDED.cena_kwh_brutto, "do" = EXCLUDED."do";
+    INSERT INTO energia.instalacja (household_id, od, typ, moc_kw)
+    VALUES (ha, '2036-01-01', 'pompa', i)
+    ON CONFLICT (household_id, od, typ) DO UPDATE SET moc_kw = EXCLUDED.moc_kw;
+    INSERT INTO energia.zmiany_ustawien (household_id, od, kategoria, opis)
+    VALUES (ha, '2036-01-01 12:00+01', 'cwu', 'wersja ' || i)
+    ON CONFLICT (household_id, od, kategoria) DO UPDATE SET opis = EXCLUDED.opis;
+  END LOOP;
+  ASSERT (SELECT count(*) FROM energia.taryfy WHERE household_id = ha AND od = '2028-01-01') = 1, 'upsert taryfy';
+  ASSERT (SELECT cena_kwh_brutto FROM energia.taryfy WHERE household_id = ha AND od = '2028-01-01') = 3, 'upsert taryfy nadpisuje';
+  ASSERT (SELECT count(*) FROM energia.instalacja WHERE household_id = ha AND od = '2036-01-01') = 1, 'upsert instalacja';
+  ASSERT (SELECT moc_kw FROM energia.instalacja WHERE household_id = ha AND od = '2036-01-01') = 2, 'upsert instalacja nadpisuje';
+  ASSERT (SELECT count(*) FROM energia.zmiany_ustawien WHERE household_id = ha AND od = '2036-01-01 12:00+01') = 1, 'upsert zmiany_ustawien';
+  ASSERT (SELECT opis FROM energia.zmiany_ustawien WHERE household_id = ha AND od = '2036-01-01 12:00+01') = 'wersja 2', 'upsert zmiany nadpisuje';
+  -- ta sama data, inny typ / kategoria — osobne wiersze
+  INSERT INTO energia.instalacja (household_id, od, typ, moc_kw) VALUES (ha, '2036-01-01', 'pv', 1);
+  INSERT INTO energia.zmiany_ustawien (household_id, od, kategoria, opis) VALUES (ha, '2036-01-01 12:00+01', 'krzywa', 'x');
+END $$;
+
+-- ── zaktualizowano ustawiane przy UPDATE (także upsercie) ────────────────────
+DO $$
+DECLARE ha constant uuid := '11111111-1111-1111-1111-111111111111';
+BEGIN
+  INSERT INTO energia.licznik_godzinowy (household_id, od, pobor_kwh, zaktualizowano)
+  VALUES (ha, '2037-01-01 00:00+01', 1, '2000-01-01');
+  ASSERT (SELECT zaktualizowano FROM energia.licznik_godzinowy WHERE household_id = ha AND od = '2037-01-01 00:00+01') = '2000-01-01', 'INSERT zachowuje podaną wartość';
+  INSERT INTO energia.licznik_godzinowy (household_id, od, pobor_kwh)
+  VALUES (ha, '2037-01-01 00:00+01', 2)
+  ON CONFLICT (household_id, od) DO UPDATE SET pobor_kwh = EXCLUDED.pobor_kwh, zaktualizowano = '2000-01-01';
+  ASSERT (SELECT zaktualizowano = now() AND pobor_kwh = 2 FROM energia.licznik_godzinowy
+          WHERE household_id = ha AND od = '2037-01-01 00:00+01'), 'trigger ustawia zaktualizowano = now() przy upsercie';
 END $$;
 RESET ROLE;
 

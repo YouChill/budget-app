@@ -95,6 +95,8 @@ CREATE TABLE IF NOT EXISTS energia.taryfy (
   CONSTRAINT taryfy_okres CHECK ("do" IS NULL OR "do" >= od),
   -- mrożenie cen: limit i cena ponad limit występują razem
   CONSTRAINT taryfy_limit_para CHECK ((limit_kwh IS NULL) = (cena_ponad_limit_brutto IS NULL)),
+  -- klucz naturalny pod upsert (ON CONFLICT nie działa na EXCLUDE)
+  CONSTRAINT taryfy_household_od_uniq UNIQUE (household_id, od),
   CONSTRAINT taryfy_bez_nakladania EXCLUDE USING gist (
     household_id WITH =,
     daterange(od, "do", '[]') WITH &&
@@ -174,7 +176,9 @@ CREATE TABLE IF NOT EXISTS energia.instalacja (
   od            date NOT NULL,
   typ           text NOT NULL CHECK (typ IN ('pv', 'pompa')),
   moc_kw        numeric(6,3) CHECK (moc_kw > 0),
-  opis          text
+  opis          text,
+  -- klucz naturalny pod idempotentny upsert (#166/#167)
+  CONSTRAINT instalacja_household_od_typ_uniq UNIQUE (household_id, od, typ)
 );
 
 -- ═══════════════════════════════════════════
@@ -189,16 +193,29 @@ CREATE TABLE IF NOT EXISTS energia.zmiany_ustawien (
   opis          text NOT NULL,
   parametry     jsonb CHECK (jsonb_typeof(parametry) = 'object'),
   wynik         text,
-  CONSTRAINT zmiany_ustawien_okres CHECK ("do" IS NULL OR "do" > od)
+  CONSTRAINT zmiany_ustawien_okres CHECK ("do" IS NULL OR "do" > od),
+  -- klucz naturalny pod idempotentny upsert (#166/#167)
+  CONSTRAINT zmiany_ustawien_household_od_kategoria_uniq UNIQUE (household_id, od, kategoria)
 );
 COMMENT ON COLUMN energia.zmiany_ustawien.parametry IS 'Np. {"obnizenie_k":5,"godziny":"22-5"}';
 COMMENT ON COLUMN energia.zmiany_ustawien.wynik IS 'Ocena po czasie';
 
 -- Indeksy pod RLS i filtrowanie po gospodarstwie (tabele z PK = id).
+-- taryfy, instalacja, zmiany_ustawien, faktury: indeksy (household_id, …) z UNIQUE.
 CREATE INDEX IF NOT EXISTS faktury_household_data_idx ON energia.faktury (household_id, data_wystawienia);
-CREATE INDEX IF NOT EXISTS instalacja_household_od_idx ON energia.instalacja (household_id, od);
-CREATE INDEX IF NOT EXISTS zmiany_ustawien_household_od_idx ON energia.zmiany_ustawien (household_id, od);
--- taryfy: EXCLUDE tworzy indeks gist (household_id, daterange).
+
+-- zaktualizowano = czas ostatniej zmiany wiersza (także przy upsercie z importu).
+CREATE OR REPLACE FUNCTION energia.ustaw_zaktualizowano()
+RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+BEGIN
+  NEW.zaktualizowano := pg_catalog.now();
+  RETURN NEW;
+END $$;
+REVOKE EXECUTE ON FUNCTION energia.ustaw_zaktualizowano() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS licznik_godzinowy_zaktualizowano ON energia.licznik_godzinowy;
+CREATE TRIGGER licznik_godzinowy_zaktualizowano BEFORE UPDATE ON energia.licznik_godzinowy
+  FOR EACH ROW EXECUTE FUNCTION energia.ustaw_zaktualizowano();
 
 -- ═══════════════════════════════════════════
 -- 10. RLS, uprawnienia
@@ -206,7 +223,9 @@ CREATE INDEX IF NOT EXISTS zmiany_ustawien_household_od_idx ON energia.zmiany_us
 DO $$
 DECLARE
   t   text;
-  hh  constant text := 'household_id IN (SELECT household_id FROM public.profiles WHERE id = auth.uid())';
+  -- (SELECT auth.uid()) zamiast auth.uid() — celowo inaczej niż 014: wywołanie
+  -- raz na zapytanie, nie na wiersz (advisor auth_rls_initplan); semantyka ta sama.
+  hh  constant text := 'household_id IN (SELECT household_id FROM public.profiles WHERE id = (SELECT auth.uid()))';
 BEGIN
   FOREACH t IN ARRAY ARRAY['licznik_godzinowy','pompa_dzienna','pogoda_dzienna','taryfy','faktury',
                            'inwestycja','ceny_wegla','instalacja','zmiany_ustawien'] LOOP
