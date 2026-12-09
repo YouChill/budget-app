@@ -22,7 +22,7 @@
 -- budzet i energia (README → „Schematy budzet i energia”).
 -- Rollback: supabase/rollbacks/20261209120000_schemat_budzet.sql.
 
-CREATE SCHEMA budzet;
+CREATE SCHEMA IF NOT EXISTS budzet;
 COMMENT ON SCHEMA budzet IS 'Moduł wydatków (budżet domowy). Część wspólna (profiles, households) zostaje w public.';
 GRANT USAGE ON SCHEMA budzet TO authenticated, service_role;
 
