@@ -248,6 +248,9 @@ budget-app/
 
 ## Struktura bazy danych
 
+> Tabele modułu wydatków są w schemacie `budzet` (#162); w `public` na czas
+> przejścia zostają widoki o tych samych nazwach. Szczegóły: [Schematy `budzet` i `energia`](#schematy-budzet-i-energia).
+
 ### transakcje
 | Pole | Typ | Opis |
 |------|-----|------|
@@ -408,6 +411,36 @@ migracje (001–013) nie są w historii CLI — lokalne `supabase start` nie
 odtworzy pełnego schematu. Żeby to umożliwić, raz wykonaj
 `npx supabase db dump -f supabase/migrations/20260101000000_baseline.sql`
 (schemat produkcji) i `npx supabase migration repair --status applied 20260101000000`.
+
+### Schematy `budzet` i `energia`
+
+Od #162 (epik #172) dane modułów są rozdzielone schematami. W `public` zostaje
+część wspólna: `profiles`, `households`.
+
+| Schemat | Zawartość |
+|---|---|
+| `public` | `profiles`, `households`, `handle_new_user`, `profiles_lock_household` + **warstwa zgodności** (patrz niżej) |
+| `budzet` | tabele i funkcje modułu wydatków: `transakcje`, `transakcje_dowody`, `budzety`, `kategorie`, `osoby`, `category_rules`, `reguly_rozpoznawania`, `kontrahenci_aliasy`, `zobowiazania`, kopie `transakcje_backup_*`; RPC `importuj_transakcje`, `kolejka_*`, `istniejace_odciski`, `match_category_rules`, … |
+| `energia` | moduł Prąd (#165) |
+
+Przenosiny idą w trybie expand → contract:
+
+1. **#162 (expand):** tabele i funkcje w `budzet`; w `public` widoki
+   `public.<tabela>` (`security_invoker = true`, automatycznie aktualizowalne,
+   RLS liczy się na tabeli bazowej) i wrappery `public.<rpc>(…)` wołające
+   `budzet.<rpc>(…)`. Front, `/api/v1` i skrypty działają bez zmian.
+2. **#163:** front i `api/` na `supabase.schema('budzet')`.
+3. **#164 (contract):** usunięcie widoków i wrapperów z `public`.
+
+**Krok ręczny na produkcji (CLI go nie robi):** Supabase → Project Settings →
+API → **Exposed schemas** → dodać `budzet` (przed wdrożeniem #163 — warstwa
+zgodności z #162 działa bez tego) oraz `energia` — dopiero **po wdrożeniu #165 (PR #174)**
+(schemat musi już istnieć w bazie). Lokalnie oba wystawia `supabase/config.toml`. Sprawdzenie: zapytanie REST z nagłówkiem
+`Accept-Profile: budzet` nie zwraca błędu `PGRST106`.
+
+Nowe tabele w `budzet` / `energia` potrzebują jawnych `GRANT` (jak w `public`)
+oraz `GRANT USAGE ON SCHEMA` dla `authenticated`, `service_role` — schemat
+spoza `public` nie dostaje domyślnych uprawnień Supabase.
 
 ## Roadmap
 
