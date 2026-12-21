@@ -33,7 +33,7 @@ export function useRealtimeSync({ user, isOffline, onChange }) {
           .channel(`${table}:${householdId}`)
           .on(
             'postgres_changes',
-            { event: '*', schema: 'public', table, filter: `household_id=eq.${householdId}` },
+            { event: '*', schema: 'budzet', table, filter: `household_id=eq.${householdId}` },
             () => onChangeRef.current?.()
           )
           .subscribe()

@@ -1,5 +1,5 @@
 # Keep-alive dla projektu Supabase (darmowy plan usypia projekt po ~7 dniach bez ruchu w API).
-# Co 3 dni wysyła lekkie zapytania do publicznego API projektu (Auth + REST/tabela kategorie),
+# Co 3 dni wysyła lekkie zapytania do publicznego API projektu (Auth + REST/tabela households),
 # które Supabase liczy jako aktywność — w przeciwieństwie do SQL z panelu/Management API.
 #
 # Wymagane sekrety repozytorium (Settings → Secrets and variables → Actions):
@@ -56,6 +56,9 @@ jobs:
           ping "Auth health" "/auth/v1/health"
           # Prawdziwe zapytanie do bazy przez PostgREST. RLS zwróci anonimowi pustą listę ([]),
           # ale zapytanie i tak trafia do Postgresa — to jest właściwy „ruch”.
-          ping "REST kategorie" "/rest/v1/kategorie?limit=1" strict
+          # Celowo `households`: zostaje w public, a anon ma na niej SELECT. Tabele modułów
+          # (budzet, energia) i widoki zgodności nie mają uprawnień anon → 401 (#162).
+          # Nie nadawaj im uprawnień na potrzeby tego pinga.
+          ping "REST households" "/rest/v1/households?select=id&limit=1" strict
 
           exit $fail

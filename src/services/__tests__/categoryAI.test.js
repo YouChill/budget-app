@@ -1,14 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 // Mock import.meta.env before importing module
-vi.mock('../../lib/supabase', () => ({
-  supabase: {
-    from: vi.fn(() => ({
-      insert: vi.fn().mockResolvedValue({ error: null }),
-    })),
-    rpc: vi.fn(),
-  },
-}));
+vi.mock('../../lib/supabase', async () =>
+  (await import('../../test/mocks/supabase')).mockSupabase({
+    from: () => ({ insert: vi.fn().mockResolvedValue({ error: null }) }),
+  }));
 
 vi.mock('../api', () => ({
   getUserProfile: vi.fn(),

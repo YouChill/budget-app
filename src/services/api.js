@@ -1,4 +1,4 @@
-import { supabase } from '../lib/supabase';
+import { supabase, db } from '../lib/supabase';
 import { DEFAULT_KATEGORIE } from '../data/defaultKategorie';
 import { pozycjaZRekordu, brakMigracji014, brakMigracji } from '../lib/importPozycje';
 import { fetchAll } from '../lib/fetchAll';
@@ -136,7 +136,7 @@ export async function getTransakcje(miesiac, rok) {
     ? `${rok + 1}-01-01`
     : `${rok}-${String(miesiac + 1).padStart(2, '0')}-01`;
 
-  const { data, error } = await fetchAll(() => supabase
+  const { data, error } = await fetchAll(() => db.budzet
     .from('transakcje')
     .select('id, data, typ, kwota, kategoria, podkategoria, osoba, komentarz', { count: 'exact' })
     .eq('household_id', householdId)
@@ -159,7 +159,7 @@ export async function getTransakcje(miesiac, rok) {
  */
 export async function addTransakcja(transakcja) {
   const householdId = await getHouseholdId();
-  const { data, error } = await supabase
+  const { data, error } = await db.budzet
     .from('transakcje')
     .insert({
       ...(transakcja.id ? { id: transakcja.id } : {}),
@@ -187,7 +187,7 @@ export async function addTransakcja(transakcja) {
 
 export async function updateTransakcja(id, transakcja) {
   const householdId = await getHouseholdId();
-  const { error } = await supabase
+  const { error } = await db.budzet
     .from('transakcje')
     .update({
       data: transakcja.data,
@@ -210,7 +210,7 @@ export async function updateTransakcja(id, transakcja) {
 
 export async function deleteTransakcja(id) {
   const householdId = await getHouseholdId();
-  const { error } = await supabase
+  const { error } = await db.budzet
     .from('transakcje')
     .delete()
     .eq('id', id)
@@ -240,7 +240,7 @@ export async function addTransakcjeBatch(transakcje) {
     };
   });
 
-  const { data, error } = await supabase
+  const { data, error } = await db.budzet
     .from('transakcje')
     .insert(records)
     .select('id');
@@ -272,7 +272,7 @@ export async function importujTransakcje(rekordy) {
   const suma = { dodane: 0, pominiete: 0, polaczone: 0, dolaczone: 0, do_weryfikacji: 0, wyniki: [] };
   for (let i = 0; i < rekordy.length; i += IMPORT_CHUNK) {
     const pozycje = rekordy.slice(i, i + IMPORT_CHUNK).map(pozycjaZRekordu);
-    const { data, error } = await supabase.rpc('importuj_transakcje', { p: { pozycje } });
+    const { data, error } = await db.budzet.rpc('importuj_transakcje', { p: { pozycje } });
     if (error) {
       if (brakMigracji014(error)) {
         const err = new Error('Baza nie ma jeszcze migracji 014 (odciski importu)');
@@ -296,7 +296,7 @@ export async function sprawdzOdciski(zrodlo, ids) {
   const wynik = new Map();
   const unikalne = [...new Set(ids.filter(Boolean))];
   for (let i = 0; i < unikalne.length; i += ODCISKI_CHUNK) {
-    const { data, error } = await supabase.rpc('istniejace_odciski', {
+    const { data, error } = await db.budzet.rpc('istniejace_odciski', {
       p_zrodlo: zrodlo,
       p_ids: unikalne.slice(i, i + ODCISKI_CHUNK),
     });
@@ -320,21 +320,21 @@ export async function sprawdzOdciski(zrodlo, ids) {
 export async function getKontekstParowania(od, doDaty, { hmacAliasow = false } = {}) {
   const householdId = await getHouseholdId();
   const [zob, aliasy, tx, dowody] = await Promise.all([
-    supabase.from('zobowiazania')
+    db.budzet.from('zobowiazania')
       .select('id, kontrahent, dokument, kwota_pelna, data_wystawienia, termin, sposob, kategoria, podkategoria, udzial, status, transakcja_id')
       .eq('household_id', householdId)
       // otwarte + opłacone mailem, które jeszcze nie mają transakcji z banku
       .or('status.eq.otwarte,and(status.eq.oplacone,transakcja_id.is.null)'),
-    supabase.from('kontrahenci_aliasy')
+    db.budzet.from('kontrahenci_aliasy')
       .select('wzorzec, typ_wzorca, kontrahent')
       .eq('household_id', householdId),
     // Okno wyciągu może mieć ponad 1000 transakcji/dowodów — bez stronicowania
     // część kandydatów do parowania by zniknęła, a import zrobiłby duplikaty.
-    fetchAll(() => supabase.from('transakcje')
+    fetchAll(() => db.budzet.from('transakcje')
       .select('id, data, typ, kwota, kategoria, podkategoria, komentarz', { count: 'exact' })
       .eq('household_id', householdId).gte('data', od).lte('data', doDaty)
       .order('id')),
-    fetchAll(() => supabase.from('transakcje_dowody')
+    fetchAll(() => db.budzet.from('transakcje_dowody')
       .select('transakcja_id', { count: 'exact' })
       .eq('household_id', householdId).gte('data', shiftDate(od, -40)).lte('data', shiftDate(doDaty, 40))
       .not('transakcja_id', 'is', null)
@@ -377,7 +377,7 @@ function bladKolejki(error, nazwa) {
 export async function dodajDoKolejki(pozycje) {
   const suma = { dodane: 0, pominiete: 0 };
   for (let i = 0; i < pozycje.length; i += KOLEJKA_CHUNK) {
-    const { data, error } = await supabase.rpc('kolejka_dodaj', { p: { pozycje: pozycje.slice(i, i + KOLEJKA_CHUNK) } });
+    const { data, error } = await db.budzet.rpc('kolejka_dodaj', { p: { pozycje: pozycje.slice(i, i + KOLEJKA_CHUNK) } });
     if (error) bladKolejki(error, 'kolejka_dodaj');
     suma.dodane += data.dodane || 0;
     suma.pominiete += data.pominiete || 0;
@@ -394,7 +394,7 @@ const KOLEJKA_KOLUMNY = 'id, zrodlo, data, kwota_pelna, opis, osoba, kontrahent,
 export async function getKolejka({ od, do: doDaty, status = 'nowy' } = {}) {
   const householdId = await getHouseholdId();
   const { data, error } = await fetchAll(() => {
-    let q = supabase.from('transakcje_dowody')
+    let q = db.budzet.from('transakcje_dowody')
       .select(KOLEJKA_KOLUMNY, { count: 'exact' })
       .eq('household_id', householdId)
       .eq('status', status);
@@ -412,7 +412,7 @@ export async function getKolejka({ od, do: doDaty, status = 'nowy' } = {}) {
  */
 export async function getLicznikKolejki({ od, do: doDaty } = {}) {
   const householdId = await getHouseholdId();
-  let q = supabase.from('transakcje_dowody')
+  let q = db.budzet.from('transakcje_dowody')
     .select('id', { count: 'exact', head: true })
     .eq('household_id', householdId)
     .eq('status', 'nowy');
@@ -434,7 +434,7 @@ export async function getLicznikKolejki({ od, do: doDaty } = {}) {
 export async function zatwierdzKolejke(pozycje) {
   const suma = { zatwierdzone: 0, dolaczone: 0, pominiete: 0, polaczone: 0, wyniki: [] };
   for (let i = 0; i < pozycje.length; i += KOLEJKA_CHUNK) {
-    const { data, error } = await supabase.rpc('kolejka_zatwierdz', { p: { pozycje: pozycje.slice(i, i + KOLEJKA_CHUNK) } });
+    const { data, error } = await db.budzet.rpc('kolejka_zatwierdz', { p: { pozycje: pozycje.slice(i, i + KOLEJKA_CHUNK) } });
     if (error) bladKolejki(error, 'kolejka_zatwierdz');
     for (const k of ['zatwierdzone', 'dolaczone', 'pominiete', 'polaczone']) suma[k] += data[k] || 0;
     suma.wyniki.push(...(data.wyniki || []));
@@ -453,7 +453,7 @@ export async function ustawStatusKolejki(ids, status) {
   if (!['nowy', 'wykluczony'].includes(status)) throw new Error(`Nieobsługiwany status: ${status}`);
   const householdId = await getHouseholdId();
   const zrodlowy = status === 'nowy' ? 'wykluczony' : 'nowy';
-  const { data, error } = await supabase.from('transakcje_dowody')
+  const { data, error } = await db.budzet.from('transakcje_dowody')
     .update({ status })
     .eq('household_id', householdId)
     .eq('status', zrodlowy)
@@ -466,7 +466,7 @@ export async function ustawStatusKolejki(ids, status) {
 /** Aliasy kontrahentów gospodarstwa; [] gdy baza nie ma migracji 014. */
 export async function getAliasyKontrahentow() {
   const householdId = await getHouseholdId();
-  const { data, error } = await supabase
+  const { data, error } = await db.budzet
     .from('kontrahenci_aliasy')
     .select('wzorzec, typ_wzorca, kontrahent')
     .eq('household_id', householdId);
@@ -543,7 +543,7 @@ const REGULY_KOLUMNY = 'id, keyword, typ, kategoria, podkategoria';
 /** Reguły „opis zawiera X → kategoria" gospodarstwa. null = baza bez migracji. */
 export async function getReguly() {
   const householdId = await getHouseholdId();
-  const { data, error } = await supabase
+  const { data, error } = await db.budzet
     .from('reguly_rozpoznawania')
     .select(REGULY_KOLUMNY)
     .eq('household_id', householdId)
@@ -562,7 +562,7 @@ export async function getReguly() {
  */
 export async function addRegula({ keyword, typ, kategoria, podkategoria }) {
   const householdId = await getHouseholdId();
-  const { data, error } = await supabase
+  const { data, error } = await db.budzet
     .from('reguly_rozpoznawania')
     .insert({
       household_id: householdId,
@@ -582,7 +582,7 @@ export async function addRegula({ keyword, typ, kategoria, podkategoria }) {
 
 export async function deleteRegula(id) {
   const householdId = await getHouseholdId();
-  const { error } = await supabase
+  const { error } = await db.budzet
     .from('reguly_rozpoznawania')
     .delete()
     .eq('id', id)
@@ -597,7 +597,7 @@ export async function deleteRegula(id) {
 
 export async function getKategorie() {
   const householdId = await getHouseholdId();
-  const { data, error } = await supabase
+  const { data, error } = await db.budzet
     .from('kategorie')
     .select('typ, kategoria, podkategoria')
     .eq('household_id', householdId)
@@ -627,7 +627,7 @@ export async function getKategorie() {
 export async function seedDefaultKategorie() {
   const householdId = await getHouseholdId();
 
-  const { count, error: countError } = await supabase
+  const { count, error: countError } = await db.budzet
     .from('kategorie')
     .select('*', { count: 'exact', head: true })
     .eq('household_id', householdId);
@@ -647,7 +647,7 @@ export async function seedDefaultKategorie() {
     podkategoria: k.podkategoria || null,
   }));
 
-  const { error } = await supabase.from('kategorie').insert(rows);
+  const { error } = await db.budzet.from('kategorie').insert(rows);
 
   if (error) {
     handleAuthError(error);
@@ -660,7 +660,7 @@ export async function addKategoria(typ, kategoria, podkategoria) {
   if (!typ || typeof typ !== 'string' || !typ.trim()) throw new Error('Nieprawidłowy typ kategorii');
   if (!kategoria || typeof kategoria !== 'string' || !kategoria.trim()) throw new Error('Nieprawidłowa nazwa kategorii');
   const householdId = await getHouseholdId();
-  const { error } = await supabase
+  const { error } = await db.budzet
     .from('kategorie')
     .insert({
       household_id: householdId,
@@ -677,7 +677,7 @@ export async function addKategoria(typ, kategoria, podkategoria) {
 
 export async function deleteKategoria(typ, kategoria, podkategoria) {
   const householdId = await getHouseholdId();
-  let query = supabase
+  let query = db.budzet
     .from('kategorie')
     .delete()
     .eq('household_id', householdId)
@@ -701,7 +701,7 @@ export async function deleteKategoria(typ, kategoria, podkategoria) {
 
 export async function getOsoby() {
   const householdId = await getHouseholdId();
-  const { data, error } = await supabase
+  const { data, error } = await db.budzet
     .from('osoby')
     .select('nazwa')
     .eq('household_id', householdId)
@@ -715,7 +715,7 @@ export async function getOsoby() {
 
 export async function addOsoba(osoba) {
   const householdId = await getHouseholdId();
-  const { error } = await supabase
+  const { error } = await db.budzet
     .from('osoby')
     .insert({
       household_id: householdId,
@@ -730,7 +730,7 @@ export async function addOsoba(osoba) {
 
 export async function deleteOsoba(osoba) {
   const householdId = await getHouseholdId();
-  const { error } = await supabase
+  const { error } = await db.budzet
     .from('osoby')
     .delete()
     .eq('household_id', householdId)
@@ -764,7 +764,7 @@ function transformBudget(b, zrodlo) {
 export async function getBudgets(miesiac, rok) {
   const householdId = await getHouseholdId();
   // Get monthly budgets for the specific month
-  const { data: monthly, error: monthlyError } = await supabase
+  const { data: monthly, error: monthlyError } = await db.budzet
     .from('budzety')
     .select('*')
     .eq('household_id', householdId)
@@ -777,7 +777,7 @@ export async function getBudgets(miesiac, rok) {
   }
 
   // Get yearly budgets
-  const { data: yearly, error: yearlyError } = await supabase
+  const { data: yearly, error: yearlyError } = await db.budzet
     .from('budzety')
     .select('*')
     .eq('household_id', householdId)
@@ -819,7 +819,7 @@ export async function getBudgets(miesiac, rok) {
 
 export async function getAllBudgetsForYear(rok) {
   const householdId = await getHouseholdId();
-  const { data, error } = await supabase
+  const { data, error } = await db.budzet
     .from('budzety')
     .select('*')
     .eq('household_id', householdId)
@@ -856,7 +856,7 @@ export async function setBudget(budget) {
     miesiac: budget.zakres === 'monthly' ? Number(budget.miesiac) : null,
   };
 
-  const { error } = await supabase
+  const { error } = await db.budzet
     .from('budzety')
     .upsert(record, {
       onConflict: 'household_id,kategoria,osoba,zakres,rok,miesiac',
@@ -870,7 +870,7 @@ export async function setBudget(budget) {
 
 export async function deleteBudget(budget) {
   const householdId = await getHouseholdId();
-  let query = supabase
+  let query = db.budzet
     .from('budzety')
     .delete()
     .eq('household_id', householdId)
@@ -915,7 +915,7 @@ export async function getTransakcjeForYear(rok) {
 
   const householdId = await getHouseholdId();
   // Rok łatwo przekracza 1000 wierszy (limit PostgREST) — stronicujemy.
-  const { data, error } = await fetchAll(() => supabase
+  const { data, error } = await fetchAll(() => db.budzet
     .from('transakcje')
     .select('id, data, typ, kwota, kategoria, podkategoria, osoba, komentarz', { count: 'exact' })
     .eq('household_id', householdId)
@@ -939,7 +939,7 @@ export async function getTransakcjeForYear(rok) {
 
 export async function getAvailableYears() {
   const householdId = await getHouseholdId();
-  const { data, error } = await supabase
+  const { data, error } = await db.budzet
     .from('transakcje')
     .select('data')
     .eq('household_id', householdId)

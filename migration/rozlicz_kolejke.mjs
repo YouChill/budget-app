@@ -60,6 +60,8 @@ const plan = JSON.parse(fs.readFileSync(PLAN, 'utf-8'));
 console.log(`Plan: ${plan.length} pozycji z ${PLAN}`);
 
 const supabase = createClient(URL, KEY);
+// Tabele i RPC modułu wydatków są w schemacie budzet; profiles — w public.
+const budzet = supabase.schema('budzet');
 const { data: auth, error: authErr } = await supabase.auth.signInWithPassword({ email: EMAIL, password: PASSWORD });
 if (authErr) { console.error('✗ Logowanie:', authErr.message); process.exit(1); }
 const { data: profil, error: profErr } = await supabase
@@ -71,7 +73,7 @@ const household_id = profil.household_id;
 async function pobierzKolejke() {
   const wynik = [];
   for (let od = 0; ; od += 1000) {
-    const { data, error } = await supabase.from('transakcje_dowody')
+    const { data, error } = await budzet.from('transakcje_dowody')
       .select('id, osoba, data, kwota_pelna, opis, status')
       .eq('household_id', household_id).eq('status', 'nowy')
       .order('id').range(od, od + 999);
@@ -82,7 +84,7 @@ async function pobierzKolejke() {
 }
 const [kolejka, { data: kategorie, error: katErr }] = await Promise.all([
   pobierzKolejke(),
-  supabase.from('kategorie').select('typ, kategoria, podkategoria').eq('household_id', household_id),
+  budzet.from('kategorie').select('typ, kategoria, podkategoria').eq('household_id', household_id),
 ]);
 if (katErr) { console.error('✗ Słownik:', katErr.message); process.exit(1); }
 const slownik = new Set(kategorie.map((k) => `${k.typ}|${k.kategoria}|${k.podkategoria ?? ''}`));
@@ -160,7 +162,7 @@ if (DRY) { console.log('\n── DRY RUN — nic nie zapisano ──'); process.
 let wykluczone = 0;
 for (let i = 0; i < doWykluczenia.length; i += CHUNK_UPDATE) {
   const ids = doWykluczenia.slice(i, i + CHUNK_UPDATE);
-  const { data, error } = await supabase.from('transakcje_dowody')
+  const { data, error } = await budzet.from('transakcje_dowody')
     .update({ status: 'wykluczony' })
     .eq('household_id', household_id).eq('status', 'nowy').in('id', ids)
     .select('id');
@@ -171,7 +173,7 @@ console.log(`✓ Wykluczono ${wykluczone}`);
 
 const raport = { zatwierdzone: 0, pominiete: 0 };
 for (let i = 0; i < doZatwierdzenia.length; i += CHUNK_RPC) {
-  const { data, error } = await supabase.rpc('kolejka_zatwierdz', { p: { pozycje: doZatwierdzenia.slice(i, i + CHUNK_RPC) } });
+  const { data, error } = await budzet.rpc('kolejka_zatwierdz', { p: { pozycje: doZatwierdzenia.slice(i, i + CHUNK_RPC) } });
   if (error) {
     console.error(`\n✗ Zatwierdzanie, partia ${i / CHUNK_RPC + 1}: ${error.message} ` +
                   `(zatwierdzono dotąd ${raport.zatwierdzone}; ponowne uruchomienie dokończy resztę)`);

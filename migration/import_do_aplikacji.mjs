@@ -92,6 +92,8 @@ const rekordy = JSON.parse(fs.readFileSync(PAYLOAD, 'utf-8'));
 console.log(`Payload: ${rekordy.length} transakcji z ${PAYLOAD}`);
 
 const supabase = createClient(URL, KEY);
+// Tabele i RPC modułu wydatków są w schemacie budzet; profiles — w public.
+const budzet = supabase.schema('budzet');
 const { data: auth, error: authErr } =
   await supabase.auth.signInWithPassword({ email: EMAIL, password: PASSWORD });
 if (authErr) { console.error('✗ Logowanie:', authErr.message); process.exit(1); }
@@ -104,8 +106,8 @@ console.log(`Gospodarstwo: ${household_id}`);
 
 // słowniki do walidacji
 const [{ data: kategorie }, { data: osoby }] = await Promise.all([
-  supabase.from('kategorie').select('typ, kategoria, podkategoria').eq('household_id', household_id),
-  supabase.from('osoby').select('nazwa').eq('household_id', household_id),
+  budzet.from('kategorie').select('typ, kategoria, podkategoria').eq('household_id', household_id),
+  budzet.from('osoby').select('nazwa').eq('household_id', household_id),
 ]);
 console.log(`Słownik: ${kategorie.length} kategorii, ${osoby.length} osób`);
 
@@ -125,7 +127,7 @@ const bezOdcisku = rekordy.filter((r) => !r.zrodlo_id);
 console.log(`Odciski: ${rekordy.length - bezOdcisku.length} z odciskiem, ${bezOdcisku.length} bez`);
 if (bezOdcisku.length > 0) {
   const daty = bezOdcisku.map((r) => r.data).sort();
-  const { count } = await supabase
+  const { count } = await budzet
     .from('transakcje').select('id', { count: 'exact', head: true })
     .eq('household_id', household_id)
     .gte('data', daty[0]).lte('data', daty[daty.length - 1]);
@@ -152,7 +154,7 @@ if (DRY) {
 const raport = { dodane: 0, pominiete: 0, polaczone: 0 };
 for (let i = 0; i < rekordy.length; i += CHUNK) {
   const pozycje = rekordy.slice(i, i + CHUNK).map(pozycjaZRekordu);
-  const { data, error } = await supabase.rpc('importuj_transakcje', { p: { pozycje } });
+  const { data, error } = await budzet.rpc('importuj_transakcje', { p: { pozycje } });
   if (error) {
     console.error(`\n✗ Partia ${i / CHUNK + 1}: ${error.message}`);
     if (brakMigracji014(error)) console.error('  Baza nie ma migracji 014_dowody_i_zobowiazania.sql — uruchom ją najpierw.');

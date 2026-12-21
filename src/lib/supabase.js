@@ -12,4 +12,13 @@ if (!supabaseUrl || !supabaseAnonKey) {
   );
 }
 
+// Jeden klient = jedna sesja auth. Domyślny schemat (public) to tylko część
+// wspólna: `profiles` i `households`.
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+
+// Tabele i RPC modułów — ten sam klient (i sesja), inny schemat (#163).
+// Pilnuje tego src/__tests__/schematy.guard.test.js.
+export const db = {
+  budzet: supabase.schema('budzet'),
+  energia: supabase.schema('energia'),
+};

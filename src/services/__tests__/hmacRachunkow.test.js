@@ -3,7 +3,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 // Klient HMAC rachunków (#130): endpoint niedostępny nie może blokować importu.
 
 const getSession = vi.hoisted(() => vi.fn());
-vi.mock('../../lib/supabase', () => ({ supabase: { auth: { getSession }, from: vi.fn() } }));
+vi.mock('../../lib/supabase', async () =>
+  (await import('../../test/mocks/supabase')).mockSupabase({ getSession }));
 
 import { hmacRachunkow, zHmacAliasow } from '../api';
 

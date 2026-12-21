@@ -244,7 +244,7 @@ function isValidUUID(str) {
 
 const BATCH_SIZE = 500;
 
-async function insertBatch(supabase, table, records) {
+async function insertBatch(budzet, table, records) {
   if (records.length === 0) return { inserted: 0, errors: [] };
 
   let totalInserted = 0;
@@ -262,7 +262,7 @@ async function insertBatch(supabase, table, records) {
       return clean;
     });
 
-    const { data, error } = await supabase.from(table).insert(cleanBatch).select();
+    const { data, error } = await budzet.from(table).insert(cleanBatch).select();
 
     if (error) {
       allErrors.push(`Batch ${Math.floor(i / BATCH_SIZE) + 1}: ${error.message}`);
@@ -278,7 +278,7 @@ async function insertBatch(supabase, table, records) {
 // WERYFIKACJA SPÓJNOŚCI
 // ============================================
 
-async function verify(supabase, householdId, sourceData) {
+async function verify(budzet, householdId, sourceData) {
   console.log('\n────────────────────────────────────────');
   console.log('WERYFIKACJA SPÓJNOŚCI DANYCH');
   console.log('────────────────────────────────────────\n');
@@ -286,7 +286,7 @@ async function verify(supabase, householdId, sourceData) {
   let allOk = true;
 
   // 1. Liczba osoby
-  const { count: osobyCount } = await supabase
+  const { count: osobyCount } = await budzet
     .from('osoby')
     .select('*', { count: 'exact', head: true })
     .eq('household_id', householdId);
@@ -298,7 +298,7 @@ async function verify(supabase, householdId, sourceData) {
   if (!osobyOk) allOk = false;
 
   // 2. Liczba kategorii
-  const { count: kategorieCount } = await supabase
+  const { count: kategorieCount } = await budzet
     .from('kategorie')
     .select('*', { count: 'exact', head: true })
     .eq('household_id', householdId);
@@ -310,7 +310,7 @@ async function verify(supabase, householdId, sourceData) {
   if (!kategorieOk) allOk = false;
 
   // 3. Liczba transakcji
-  const { count: transakcjeCount } = await supabase
+  const { count: transakcjeCount } = await budzet
     .from('transakcje')
     .select('*', { count: 'exact', head: true })
     .eq('household_id', householdId);
@@ -322,7 +322,7 @@ async function verify(supabase, householdId, sourceData) {
   if (!transakcjeOk) allOk = false;
 
   // 4. Suma kwot wydatków
-  const { data: wydatkiSum } = await supabase
+  const { data: wydatkiSum } = await budzet
     .from('transakcje')
     .select('kwota')
     .eq('household_id', householdId)
@@ -343,7 +343,7 @@ async function verify(supabase, householdId, sourceData) {
   if (!wydatkiOk) allOk = false;
 
   // 5. Suma kwot przychodów
-  const { data: przychodySum } = await supabase
+  const { data: przychodySum } = await budzet
     .from('transakcje')
     .select('kwota')
     .eq('household_id', householdId)
@@ -365,7 +365,7 @@ async function verify(supabase, householdId, sourceData) {
 
   // 6. Budżety (jeśli migrowane)
   if (sourceData.budzety !== null) {
-    const { count: budzetyCount } = await supabase
+    const { count: budzetyCount } = await budzet
       .from('budzety')
       .select('*', { count: 'exact', head: true })
       .eq('household_id', householdId);
@@ -378,7 +378,7 @@ async function verify(supabase, householdId, sourceData) {
   }
 
   // 7. Sprawdź unikalne osoby w transakcjach vs tabela osoby
-  const { data: dbOsoby } = await supabase
+  const { data: dbOsoby } = await budzet
     .from('osoby')
     .select('nazwa')
     .eq('household_id', householdId);
@@ -472,6 +472,8 @@ async function main() {
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
+  // Tabele modułu wydatków są w schemacie budzet; households — w public.
+  const budzet = supabase.schema('budzet');
 
   // 4. Tworzenie household
   console.log(`\n3. Tworzenie household "${HOUSEHOLD_NAME}"...`);
@@ -507,7 +509,7 @@ async function main() {
 
   // 6a. Osoby
   console.log('   [1/4] Osoby...');
-  const osobyResult = await insertBatch(supabase, 'osoby', osoby);
+  const osobyResult = await insertBatch(budzet, 'osoby', osoby);
   console.log(`         ✓ Wstawiono: ${osobyResult.inserted}`);
   if (osobyResult.errors.length > 0) {
     osobyResult.errors.forEach((e) => console.error(`         ✗ ${e}`));
@@ -515,7 +517,7 @@ async function main() {
 
   // 6b. Kategorie
   console.log('   [2/4] Kategorie...');
-  const kategorieResult = await insertBatch(supabase, 'kategorie', kategorie);
+  const kategorieResult = await insertBatch(budzet, 'kategorie', kategorie);
   console.log(`         ✓ Wstawiono: ${kategorieResult.inserted}`);
   if (kategorieResult.errors.length > 0) {
     kategorieResult.errors.forEach((e) => console.error(`         ✗ ${e}`));
@@ -523,7 +525,7 @@ async function main() {
 
   // 6c. Transakcje
   console.log('   [3/4] Transakcje...');
-  const transakcjeResult = await insertBatch(supabase, 'transakcje', transakcje);
+  const transakcjeResult = await insertBatch(budzet, 'transakcje', transakcje);
   console.log(`         ✓ Wstawiono: ${transakcjeResult.inserted}`);
   if (transakcjeResult.errors.length > 0) {
     transakcjeResult.errors.forEach((e) => console.error(`         ✗ ${e}`));
@@ -532,7 +534,7 @@ async function main() {
   // 6d. Budżety
   if (budzety && budzety.length > 0) {
     console.log('   [4/4] Budżety...');
-    const budzetyResult = await insertBatch(supabase, 'budzety', budzety);
+    const budzetyResult = await insertBatch(budzet, 'budzety', budzety);
     console.log(`         ✓ Wstawiono: ${budzetyResult.inserted}`);
     if (budzetyResult.errors.length > 0) {
       budzetyResult.errors.forEach((e) => console.error(`         ✗ ${e}`));
@@ -549,7 +551,7 @@ async function main() {
     budzety,
   };
 
-  const ok = await verify(supabase, householdId, sourceData);
+  const ok = await verify(budzet, householdId, sourceData);
 
   // 8. Podsumowanie
   console.log('════════════════════════════════════════');

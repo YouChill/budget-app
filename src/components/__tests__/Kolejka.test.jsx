@@ -5,7 +5,8 @@ import { join } from 'node:path';
 
 // Widok „Do rozliczenia" (#132).
 
-vi.mock('../../lib/supabase', () => ({ supabase: { from: vi.fn(), auth: { getSession: vi.fn() } } }));
+vi.mock('../../lib/supabase', async () =>
+  (await import('../../test/mocks/supabase')).mockSupabase());
 vi.mock('../../services/categoryAI', () => ({
   isAIEnabled: vi.fn(() => false),
   categorizeWithAI: vi.fn(),

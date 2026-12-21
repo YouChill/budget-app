@@ -1,4 +1,4 @@
-import { supabase } from '../lib/supabase';
+import { supabase, db } from '../lib/supabase';
 import { getUserProfile } from './api';
 import { logger } from '../utils/logger';
 
@@ -51,7 +51,7 @@ export async function saveCategoryRule(description, kategoria, podkategoria, sou
     const profile = await getUserProfile();
     const embedding = await generateEmbedding(description);
 
-    const { error } = await supabase.from('category_rules').insert({
+    const { error } = await db.budzet.from('category_rules').insert({
       household_id: profile.household_id,
       description: description.trim(),
       embedding,
@@ -99,7 +99,7 @@ export async function saveCategoryRulesBatch(transactions) {
         source: 'import',
       }));
 
-      const { error } = await supabase.from('category_rules').insert(records);
+      const { error } = await db.budzet.from('category_rules').insert(records);
       if (error) logger.error('categoryAI', 'saveCategoryRulesBatch chunk error:', error);
     }
   } catch (err) {
@@ -126,7 +126,7 @@ export async function categorizeWithAI(descriptions) {
 
     const matchResults = await Promise.all(
       embeddings.map(async (embedding) => {
-        const { data, error } = await supabase.rpc('match_category_rules', {
+        const { data, error } = await db.budzet.rpc('match_category_rules', {
           query_embedding: embedding,
           match_threshold: SIMILARITY_THRESHOLD,
           match_count: 1,

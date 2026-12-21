@@ -4,6 +4,11 @@ Analiza z 2026-10-11 i stan jej wdrożenia. Źródłem prawdy dla schematu jest
 `migration/014_dowody_i_zobowiazania.sql`. Dla odcisków jest nim
 `src/lib/odciski.js`, a dla parowania `src/lib/parowanie.js`.
 
+> Od #162 tabele i RPC opisane niżej są w schemacie `budzet` (np.
+> `budzet.transakcje_dowody`, `budzet.importuj_transakcje`), a nie w `public`,
+> gdzie tworzyła je migracja 014. W `public` zostaje `profiles`. Front, API
+> i skrypty łączą się z `budzet` bezpośrednio (#163).
+
 ## Stan wdrożenia
 
 | Etap z planu | Stan | Gdzie |
@@ -89,18 +94,18 @@ księgowania).
 
 ## 3. Model danych (wariant B + C)
 
-- `transakcje.kwota_pelna`, `transakcje.udzial` — kwota przed podziałem i klucz.
-- `transakcje_dowody` — `UNIQUE (household_id, zrodlo, zrodlo_id)`. Dowód bez
+- `budzet.transakcje.kwota_pelna`, `budzet.transakcje.udzial` — kwota przed podziałem i klucz.
+- `budzet.transakcje_dowody` — `UNIQUE (household_id, zrodlo, zrodlo_id)`. Dowód bez
   transakcji to „poczekalnia”. Usunięcie transakcji zostawia dowód, więc wyciąg
   dalej jest rozpoznawany jako wgrany. Jeśli zaznaczysz taki wiersz w podglądzie,
   zostanie dodany ponownie (`wymus`).
-- `zobowiazania` — `UNIQUE (household_id, kontrahent, dokument)`, status
+- `budzet.zobowiazania` — `UNIQUE (household_id, kontrahent, dokument)`, status
   `otwarte | oplacone | anulowane`.
-- `kontrahenci_aliasy` — `typ_wzorca ∈ {rachunek, opis}`, wspólny dla radaru
+- `budzet.kontrahenci_aliasy` — `typ_wzorca ∈ {rachunek, opis}`, wspólny dla radaru
   i importu.
 
 RLS na wszystkich trzech tabelach jest taki sam jak na `transakcje`
-(gospodarstwo z `profiles`).
+(gospodarstwo z `public.profiles`).
 
 ## 4. Odciski per źródło
 
