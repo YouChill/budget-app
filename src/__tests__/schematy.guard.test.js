@@ -31,6 +31,14 @@ function naruszenia(kod, odbiorcy, { zmienneTabele = [] } = {}) {
   return bledy;
 }
 
+// Funkcje skryptów, które dostają klienta w pierwszym argumencie: samo ciało
+// (`budzet.from(table)`) wygląda dobrze, a zły klient może przyjść z wywołania.
+function zlyKlientWArgumencie(kod) {
+  return [...kod.matchAll(/\b(insertBatch|verify)\s*\(\s*([^\s,)]*)/g)]
+    .filter(([, , klient]) => klient !== 'budzet')
+    .map((m) => `${kod.slice(0, m.index).split('\n').length}: ${m[1]}(${m[2]}, …)`);
+}
+
 function pliki(katalog, wzorzec) {
   return fs.readdirSync(path.join(ROOT, katalog), { recursive: true })
     .map((p) => path.join(katalog, p).split(path.sep).join('/'))
@@ -53,6 +61,10 @@ describe('schematy w src/', () => {
     expect(naruszenia(api, {}).length).toBeGreaterThan(30);
   });
 
+  it('brak surowych żądań do Data API (rest/v1) — omijałyby db.budzet', () => {
+    expect(zrodla.filter((p) => czytaj(p).includes('rest/v1'))).toEqual([]);
+  });
+
   it('klient powstaje tylko w src/lib/supabase.js, dokładnie raz (jedna sesja)', () => {
     expect(zrodla.filter((p) => /createClient|@supabase\/supabase-js/.test(czytaj(p)))).toEqual([]);
     expect(czytaj('src/lib/supabase.js').match(/createClient\(/g)).toHaveLength(1);
@@ -67,10 +79,16 @@ describe('schematy w migration/*.mjs', () => {
     const deklaracja = "const budzet = supabase.schema('budzet');";
     expect(kod.split(deklaracja)).toHaveLength(2);
     expect(naruszenia(kod.replace(deklaracja, ''), { supabase: 'public', budzet: 'budzet' }, { zmienneTabele: ['table'] })).toEqual([]);
+    expect(zlyKlientWArgumencie(kod)).toEqual([]);
   });
 });
 
 describe('reguły strażnika', () => {
+  it('klient w argumencie insertBatch / verify musi być budzet', () => {
+    expect(zlyKlientWArgumencie("await insertBatch(budzet, 'osoby', osoby); verify(\n  budzet, id)")).toEqual([]);
+    expect(zlyKlientWArgumencie("await insertBatch(supabase, 'osoby', osoby);\nverify(\n  supabase, id)")).toHaveLength(2);
+  });
+
   it.each([
     "supabase.from('transakcje')",
     "supabase\n    .from('transakcje')",
