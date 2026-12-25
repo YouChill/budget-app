@@ -103,3 +103,46 @@ describe('TransactionForm — edycja transakcji bez osoby', () => {
     expect(screen.queryByText(/nie ma osoby/)).not.toBeInTheDocument();
   });
 });
+
+describe('TransactionForm — osoba usunięta ze słownika', () => {
+  const editData = { id: 't', data: '2026-12-01', typ: 'Wydatek', kwota: 7, kategoria: 'Jedzenie', podkategoria: 'Zakupy', osoba: 'Dawna', komentarz: '' };
+  const wyjasnienie = () => screen.queryByText(/nie ma już na liście/);
+
+  it('jest dodatkową, zaznaczoną pozycją z dopiskiem, a zapis bez zmiany ją zachowuje', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = otworz({ editData });
+    zaznaczona('Dawna spoza listy');
+    expect(wyjasnienie()).toHaveTextContent('„Dawna”');
+    ['Ala', 'Ola'].forEach(o => expect(screen.getByRole('button', { name: o })).not.toHaveClass('bg-indigo-500'));
+    await user.type(screen.getByLabelText(/Komentarz/), 'nowy');
+    await wyslij(user, /Zapisz zmiany/);
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ osoba: 'Dawna', komentarz: 'nowy' }));
+  });
+
+  it('po wybraniu innej osoby można wrócić do dawnej', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = otworz({ editData });
+    await user.click(screen.getByRole('button', { name: 'Ola' }));
+    zaznaczona('Ola');
+    expect(wyjasnienie()).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Dawna/ }));
+    zaznaczona('Dawna spoza listy');
+    await wyslij(user, /Zapisz zmiany/);
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ osoba: 'Dawna' }));
+  });
+
+  it('niewczytany słownik: osoba jest zaznaczona, ale bez twierdzenia, że ją usunięto', () => {
+    const { zmien } = otworz({ osoby: [], editData });
+    zaznaczona('Dawna');
+    expect(wyjasnienie()).not.toBeInTheDocument();
+    zmien({ editData, osoby: ['Ala', 'Dawna'] });
+    expect(screen.getAllByRole('button', { name: /Dawna/ })).toHaveLength(1);
+    expect(wyjasnienie()).not.toBeInTheDocument();
+  });
+
+  it('osoba z listy i nowa transakcja nie mają dodatkowej pozycji', () => {
+    otworz({ editData: { ...editData, osoba: 'Ola' } });
+    zaznaczona('Ola');
+    expect(screen.queryByText('spoza listy')).not.toBeInTheDocument();
+  });
+});

@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
 vi.mock('../../services/api', () => api);
 
 import { useRecognitionRules, czytajLokalneReguly, RULES_STORAGE_KEY } from '../kolejka/useRecognitionRules';
+import { ustawBiezacego } from '../../lib/wlasciciel';
 import LocalRulesMigrationDialog from '../kolejka/LocalRulesMigrationDialog';
 
 const R1 = { id: 'r1', keyword: 'Biedronka', typ: 'Wydatek', kategoria: 'Jedzenie', podkategoria: 'Zakupy domowe' };
@@ -93,6 +94,31 @@ describe('przeniesienie reguł z localStorage', () => {
     expect(localStorage.getItem(RULES_STORAGE_KEY)).toBeNull();
     expect(result.current.lokalne).toBeNull();
     expect(api.getReguly).toHaveBeenCalledTimes(2);
+  });
+
+  it('okno zostaje otwarte, dopóki lista reguł się nie odświeży (#203)', async () => {
+    localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(LOKALNE));
+    const { result } = renderHook(() => useRecognitionRules());
+    await waitFor(() => expect(result.current.lokalne).not.toBeNull());
+    let zwolnij;
+    api.getReguly.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
+    let koniec;
+    await act(async () => { koniec = result.current.przeniesLokalne(); });
+    expect(api.getReguly).toHaveBeenCalledTimes(2);
+    expect(result.current.lokalne).not.toBeNull();
+    await act(async () => { zwolnij([R1]); await koniec; });
+    expect(result.current.lokalne).toBeNull();
+  });
+
+  it('cała seria ma jednego autora, także gdy konto zmieni się w trakcie (#200)', async () => {
+    localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(LOKALNE));
+    ustawBiezacego('A');
+    const { result } = renderHook(() => useRecognitionRules());
+    await waitFor(() => expect(result.current.lokalne).not.toBeNull());
+    api.addRegula.mockImplementation(async (r) => { ustawBiezacego('B'); return { regula: { id: 'r9', ...r } }; });
+    await act(() => result.current.przeniesLokalne());
+    expect(api.addRegula.mock.calls.map(([, autor]) => autor)).toEqual(['A', 'A']);
+    ustawBiezacego(undefined);
   });
 
   it('błąd zapisu zostawia reguły na urządzeniu', async () => {

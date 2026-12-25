@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as api from '../../services/api';
+import { biezacyUzytkownik } from '../../lib/wlasciciel';
 import { logger } from '../../utils/logger';
 
 // Klucz, pod którym reguły leżały w localStorage przed #133 — dziś tylko
@@ -83,14 +84,17 @@ export function useRecognitionRules() {
   // dopiero po zapisie wszystkich (błąd w połowie → propozycja wraca).
   const przeniesLokalne = async () => {
     const { doPrzeniesienia = [] } = lokalne ?? {};
+    const autor = biezacyUzytkownik(); // cała seria należy do jednej osoby
     let przeniesione = 0;
     for (const r of doPrzeniesienia) {
-      const wynik = await api.addRegula({ ...r, keyword: r.keyword.trim() });
+      const wynik = await api.addRegula({ ...r, keyword: r.keyword.trim() }, autor);
       if (wynik.regula) przeniesione++;
     }
     usunLokalne();
-    setLokalne(null);
+    // Okno zamyka się po odświeżeniu: reguła dodana wcześniej zniknęłaby
+    // z listy nadpisanej starszą odpowiedzią.
     await odswiez();
+    setLokalne(null);
     return przeniesione;
   };
 
