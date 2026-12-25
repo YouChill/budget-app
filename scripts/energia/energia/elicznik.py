@@ -52,6 +52,17 @@ class Godzina:
 
 
 @dataclass
+class SzacunkiArkusza:
+    """Flaga szacunku z arkusza („Godzin szacowanych przez Tauron (CBP)”) — do raportu."""
+    godzin_w_arkuszu: Decimal = Decimal(0)                            # suma z arkusza (wszystkie doby)
+    oznaczone_godziny: int = 0                                        # godzin, którym arkusz nadał szacunek
+    pelne: list[date] = field(default_factory=list)                   # liczba ≥ godzin doby w imporcie
+    czesciowe: dict[date, Decimal] = field(default_factory=dict)      # oznaczone z nadmiarem: doba → liczba z arkusza
+    z_surowych: list[date] = field(default_factory=list)              # cała doba w surowym eksporcie — arkusz pominięty
+    bez_wierszy: list[date] = field(default_factory=list)             # szacunek w arkuszu, brak doby w imporcie
+
+
+@dataclass
 class WynikElicznika:
     godziny: list[Godzina]
     bledne_doby: dict[date, str] = field(default_factory=dict)       # doba → przyczyna (pominięta)
@@ -64,6 +75,8 @@ class WynikElicznika:
     z_surowych_nadpisane: int = 0                                     # godziny F1 zmienione przez F2
     z_surowych_dodane: int = 0                                        # godziny tylko w F2 (np. zgubione CEST)
     godziny_dodane: set[datetime] = field(default_factory=set)        # `od` godzin tylko w F2
+    godziny_z_surowych: set[datetime] = field(default_factory=set)    # `od` godzin ze statusem z F2
+    szacunki_arkusza: SzacunkiArkusza | None = None                   # None = nie użyto arkusza
     doby_z_surowych: set[date] = field(default_factory=set)           # doby pokryte surowym eksportem (znany status)
 
 
@@ -204,6 +217,7 @@ def wczytaj_surowe(sciezki: list[Path | str], semantyka: str = "koniec",
         g.rodzaje.add(rodz)
         g.szacunek = g.szacunek or szac
     wynik.godziny = sorted(godziny.values(), key=lambda g: g.od)
+    wynik.godziny_z_surowych = {g.od for g in wynik.godziny}
     wynik.doby_z_surowych = {lokalna_doba(g.od) for g in wynik.godziny}
     _zastosuj_reguly(wynik)
     return wynik
@@ -217,7 +231,8 @@ def scal(wynik: WynikElicznika, surowe: WynikElicznika) -> None:
     """Plik godzinowy (F1) + surowe eksporty (F2): F2 ma pierwszeństwo dla godzin,
     które obejmuje — nadpisuje wartości rodzajów obecnych w F2 i flagę szacunku,
     dodaje godziny, których F1 nie ma (np. godzinę CEST 02–03 zgubioną jesienią).
-    Godziny tylko z F1: szacunek = false (F1 nie ma statusu)."""
+    Godziny tylko z F1: szacunek = false (F1 nie ma statusu), chyba że nada go
+    arkusz — `oznacz_szacunki_z_arkusza`."""
     f1 = {g.od: g for g in wynik.godziny}
     for g2 in surowe.godziny:
         g = f1.get(g2.od)
@@ -251,6 +266,38 @@ def scal(wynik: WynikElicznika, surowe: WynikElicznika) -> None:
     wynik.doby_bez_odczytu = sorted(bez_odczytu | set(wynik.doby_bez_odczytu))
     wynik.doby_same_zera = sorted(same_zera | set(wynik.doby_same_zera))
     wynik.doby_z_surowych = set(surowe.doby_z_surowych)
+    wynik.godziny_z_surowych = set(surowe.godziny_z_surowych)
+
+
+def oznacz_szacunki_z_arkusza(wynik: WynikElicznika, godzin_szacowanych: dict[date, Decimal | None]) -> None:
+    """Flaga szacunku dla godzin bez surowego eksportu (decyzja właściciela 2026-12-25).
+
+    Arkusz ma tylko liczbę godzin szacowanych na dobę, nie wiadomo których — więc
+    każda liczba > 0 oznacza całą dobę (częściowe osobno w raporcie, „z nadmiarem”).
+    Godziny z surowego eksportu zachowują status z eksportu.
+    Wywoływać po `scal`.
+    """
+    s = wynik.szacunki_arkusza = SzacunkiArkusza()
+    po_dobach: dict[date, list[Godzina]] = defaultdict(list)
+    for g in wynik.godziny:
+        po_dobach[lokalna_doba(g.od)].append(g)
+    for dzien, n in sorted(godzin_szacowanych.items()):
+        if n is None or n <= 0:
+            continue
+        s.godzin_w_arkuszu += n
+        gs = po_dobach.get(dzien, [])
+        do_oznaczenia = [g for g in gs if g.od not in wynik.godziny_z_surowych]
+        if not gs:
+            s.bez_wierszy.append(dzien)
+        elif not do_oznaczenia:
+            s.z_surowych.append(dzien)
+        elif n >= len(gs):
+            s.pelne.append(dzien)
+        else:
+            s.czesciowe[dzien] = n
+        for g in do_oznaczenia:
+            g.szacunek = True
+        s.oznaczone_godziny += len(do_oznaczenia)
 
 
 def wiersze_do_bazy(wynik: WynikElicznika, household_id: str, zrodlo: str = "elicznik_csv") -> list[dict]:

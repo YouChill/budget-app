@@ -34,6 +34,7 @@ python -m energia setup             # email i hasło użytkownika aplikacji → 
 |---|---|---|
 | `--elicznik-surowe` (kilka plików, mogą się nakładać) | surowe eksporty eLicznika `Dane_*.csv` (`Data; Strefa; Wartość ;Rodzaj;Status;`) | `licznik_godzinowy` — wartości i flaga `szacunek` |
 | `--elicznik` | połączony `elicznik_godzinowe_2022-2026.csv` (cała historia od 19.03.2022) | `licznik_godzinowy` — razem z `--elicznik-surowe`: surowe mają pierwszeństwo dla godzin, które obejmują |
+| `--szacunki-z-arkusza` | zakładka „eLicznik dziennie” (CSV, kolumna „Godzin szacowanych przez Tauron (CBP)”) | `licznik_godzinowy` — flaga `szacunek` dla godzin bez surowego eksportu |
 | `--aquarea` (+ `--aquarea-do`, domyślnie wczoraj) | `aquarea_dzienne.csv` | `pompa_dzienna` |
 | `--arkusz-odczyty` | zakładka „Odczyty” → *Plik → Pobierz → CSV* | `odczyty_miesieczne` (do `--odczyty-do`, domyślnie 2022-03) |
 | `--parametry` | `dane/parametry.toml` (kopia `parametry.example.toml`) | `inwestycja`, `taryfy`, `faktury`, `ceny_wegla`, `instalacja`, `zmiany_ustawien` |
@@ -51,6 +52,7 @@ cp parametry.example.toml dane/parametry.toml   # i wypełnij liczbami z arkusza
 python import_historii.py --dry-run \
   --elicznik dane/elicznik_godzinowe_2022-2026.csv \
   --elicznik-surowe dane/surowe/Dane_*.csv \
+  --szacunki-z-arkusza dane/arkusz_elicznik_dziennie.csv \
   --aquarea dane/aquarea_dzienne.csv \
   --arkusz-odczyty dane/arkusz_odczyty.csv \
   --parametry dane/parametry.toml \
@@ -108,6 +110,12 @@ Błędy:
   są liczone w raporcie. Brak wiersza danego rodzaju (np. po bilansowaniu przed 1.04.2022) = NULL.
 - **Szacunek = status inny niż `licznik`** (`--status-odczytu`). Próbki zawierały tylko
   `licznik` — założenie do potwierdzenia; raport wypisuje wszystkie statusy z liczbą wierszy.
+- Szacunek dla godzin **bez surowego eksportu** (`--szacunki-z-arkusza`): arkusz podaje tylko
+  liczbę godzin szacowanych na dobę, nie wiadomo których, więc każda liczba > 0 oznacza całą
+  dobę. Doby z liczbą mniejszą niż liczba godzin w imporcie raport wypisuje jako „oznaczone
+  z nadmiarem”, z liczbą z arkusza. Godziny z surowych eksportów zachowują status z eksportu.
+  Doby z szacunkiem w arkuszu, których nie ma w imporcie, są wypisane w raporcie. Bez tej
+  opcji godziny spoza surowych eksportów mają `szacunek = false`.
 - Aquarea: wiersze przed 25.01.2023 pomijane; dni po ostatnim dniu z danymi i po `--aquarea-do`
   (plik sięga w przyszłość) pomijane.
 - Aquarea, przerwa w chmurze: same zera i pusta temperatura → NULL, niezależnie od miesiąca.

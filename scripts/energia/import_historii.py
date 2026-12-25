@@ -6,6 +6,8 @@
                       wartości godzinowe i flaga szacunek
   --elicznik          połączony plik godzinowy 2022–2026 (godzina_od = początek godziny);
                       z surowymi: surowe mają pierwszeństwo dla godzin, które obejmują
+  --szacunki-z-arkusza  zakładka „eLicznik dziennie” (CSV) — flaga szacunek dla godzin
+                      bez surowego eksportu
   --aquarea           dzienne dane pompy ciepła
   --arkusz-odczyty    zakładka „Odczyty” arkusza (CSV) → energia.odczyty_miesieczne
   --parametry         wypełniony parametry.toml (taryfy, faktury, inwestycja…)
@@ -46,6 +48,9 @@ def argumenty(argv=None) -> argparse.Namespace:
     p.add_argument("--elicznik-surowe", type=Path, nargs="+", default=[])
     p.add_argument("--status-odczytu", default=elicznik.STATUS_ODCZYTU,
                    help="status rzeczywistego odczytu w surowych eksportach; każdy inny = szacunek (domyślnie: licznik)")
+    p.add_argument("--szacunki-z-arkusza", type=Path,
+                   help="zakładka „eLicznik dziennie” (CSV): doby z godzinami szacowanymi > 0 dostają szacunek = true "
+                        "(cała doba; godziny z surowych eksportów zachowują swój status)")
     p.add_argument("--aquarea", type=Path)
     p.add_argument("--aquarea-do", type=data, default=None,
                    help="ostatni dzień pompy do importu (RRRR-MM-DD, domyślnie wczoraj)")
@@ -61,6 +66,8 @@ def argumenty(argv=None) -> argparse.Namespace:
     a = p.parse_args(argv)
     if a.porownaj_elicznik_dziennie and not (a.elicznik or a.elicznik_surowe):
         p.error("--porownaj-elicznik-dziennie wymaga --elicznik-surowe lub --elicznik")
+    if a.szacunki_z_arkusza and not (a.elicznik or a.elicznik_surowe):
+        p.error("--szacunki-z-arkusza wymaga --elicznik lub --elicznik-surowe")
     if a.porownaj_aquarea and not a.aquarea:
         p.error("--porownaj-aquarea wymaga --aquarea")
     if not any([a.elicznik, a.elicznik_surowe, a.aquarea, a.arkusz_odczyty, a.parametry]):
@@ -77,6 +84,9 @@ def wczytaj(a: argparse.Namespace) -> dict:
             elicznik.scal(d["elicznik"], surowe)
     elif surowe:
         d["elicznik"] = surowe
+    if a.szacunki_z_arkusza:
+        dni = arkusz.wczytaj_elicznik_dziennie(a.szacunki_z_arkusza, wymagaj_szacunkow=True)
+        elicznik.oznacz_szacunki_z_arkusza(d["elicznik"], {x: w.godzin_szacowanych for x, w in dni.items()})
     if a.aquarea:
         d["aquarea"] = aquarea.wczytaj_dzienne(a.aquarea, a.aquarea_do)
     if a.arkusz_odczyty:

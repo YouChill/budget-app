@@ -10,7 +10,7 @@ from decimal import Decimal
 from .aquarea import WynikAquarea
 from .arkusz import DzienArkusza, MiesiacAquarea, WynikOdczytow
 from .czas import GODZINA, godzin_w_dobie, godzina_cest_jesienia, lokalna_doba
-from .elicznik import BILANSOWANIE_OD, STATUS_ODCZYTU, WynikElicznika
+from .elicznik import BILANSOWANIE_OD, STATUS_ODCZYTU, SzacunkiArkusza, WynikElicznika
 
 TOLERANCJA_DZIEN = Decimal("0.1")       # kWh/dzień (kryteria akceptacji #166)
 TOLERANCJA_MIESIAC_AQUAREA = Decimal("1")  # zakładka Aquarea ma liczby całkowite
@@ -100,6 +100,22 @@ def dzienne_sumy(wynik: WynikElicznika) -> dict[date, dict]:
             for dz, v in doby.items()}
 
 
+def _linie_szacunkow_arkusza(s: SzacunkiArkusza) -> list[str]:
+    linie = [f"Szacunki z arkusza (godziny bez surowego eksportu): dób pełnych {len(s.pelne)}, "
+             f"częściowych {len(s.czesciowe)}; godzin według arkusza: {s.godzin_w_arkuszu:f}, "
+             f"godzin oznaczonych: {s.oznaczone_godziny}"]
+    if s.czesciowe:  # pełna lista — te doby mają więcej godzin szacunku, niż podaje arkusz
+        linie.append("  Oznaczone z nadmiarem (cała doba, w arkuszu część godzin): "
+                     + ", ".join(f"{d} ({n:f} h)" for d, n in s.czesciowe.items()))
+    if s.z_surowych:
+        linie.append(f"  W całości z surowego eksportu (status z eksportu, arkusz pominięty): {len(s.z_surowych)}: "
+                     + ", ".join(_zakresy_dat(s.z_surowych)))
+    if s.bez_wierszy:
+        linie.append(f"  Szacunek w arkuszu, brak doby w imporcie: {len(s.bez_wierszy)}: "
+                     + ", ".join(_zakresy_dat(s.bez_wierszy)))
+    return linie
+
+
 def raport_elicznik(wynik: WynikElicznika) -> list[str]:
     g = wynik.godziny
     linie = ["", "══ eLicznik (energia.licznik_godzinowy) ══",
@@ -148,6 +164,8 @@ def raport_elicznik(wynik: WynikElicznika) -> list[str]:
         linie.append(f"Szacunki z surowych eksportów bez godziny w pliku godzinowym: {wynik.szacunki_bez_godziny}")
     szac_dni = sorted({lokalna_doba(x.od) for x in g if x.szacunek})
     linie.append(f"Dni z szacunkiem: {len(szac_dni)}" + (": " + _lista(_zakresy_dat(szac_dni)) if szac_dni else ""))
+    if wynik.szacunki_arkusza is not None:
+        linie += _linie_szacunkow_arkusza(wynik.szacunki_arkusza)
     pow_ = powtorzone_doby(wynik)
     linie.append(f"Doby z profilem identycznym jak wcześniejsza (podejrzenie szacunku): {len(pow_)}"
                  + (": " + _lista(pow_, lambda p: f"{p[0]}={p[1]}") if pow_ else ""))
@@ -210,6 +228,8 @@ def porownaj_elicznik(wynik: WynikElicznika, aquarea: WynikAquarea | None,
     wiecej_jesien: list[str] = []  # import ma więcej: godzina CEST zgubiona w F1, dodana z F2
     bez_odczytu = set(wynik.doby_bez_odczytu)
     same_zera = set(wynik.doby_same_zera)
+    s = wynik.szacunki_arkusza
+    ze_statusem = wynik.doby_z_surowych - (set(s.pelne) | set(s.czesciowe) if s else set())
     dodane = {g.od: g for g in wynik.godziny if g.od in wynik.godziny_dodane}
     przerwy = set(aquarea.wyzerowane_przerwy) if aquarea else set()
     pola = [("pobor", "pobor"), ("oddanie", "oddanie"), ("pobor_bil", "pobor_bil"), ("oddanie_bil", "oddanie_bil")]
@@ -246,13 +266,14 @@ def porownaj_elicznik(wynik: WynikElicznika, aquarea: WynikAquarea | None,
             continue
         for p_n, p_a in pola:
             sprawdz(d, p_n, n[p_n], getattr(a, p_a))
-        # status szacunku znany tylko dla dób pokrytych surowym eksportem
-        if d in wynik.doby_z_surowych and a.godzin_szacowanych is not None and a.godzin_szacowanych != n["szacunek"]:
+        # status szacunku znany tylko dla dób pokrytych surowym eksportem; flagi nadanej
+        # z arkusza nie porównujemy z arkuszem
+        if d in ze_statusem and a.godzin_szacowanych is not None and a.godzin_szacowanych != n["szacunek"]:
             roznice.append(f"{d}: godzin szacunku import {n['szacunek']} ≠ arkusz {a.godzin_szacowanych}")
         if pompa and d in pompa:
             for p, y in (("ogrzewanie", a.ogrzewanie), ("cwu", a.cwu)):
                 sprawdz(d, f"pompa {p}", getattr(pompa[d], p), y)
-    bez_statusu = sum(1 for d in nasze if d in arkusz and d not in wynik.doby_z_surowych)
+    bez_statusu = sum(1 for d in nasze if d in arkusz and d not in ze_statusem)
     linie = ["", "══ Porównanie z zakładką „eLicznik dziennie” (tolerancja 0,1 kWh/dzień) ══",
              f"Dni w arkuszu: {len(arkusz)}, w imporcie: {len(nasze)}; rozbieżności: {len(roznice)}"]
     linie += _wiersze(roznice, MAX_LISTA * 3)

@@ -203,6 +203,41 @@ def test_porownanie_godzina_dodana_w_zwyklej_dobie_to_rozbieznosc(tmp_path):
     assert n == 1
 
 
+ARK_NAGL = "Data;Pobór (kWh);Oddanie (kWh);Pobór po zbilansowaniu (kWh);Oddanie po zbilansowaniu (kWh)"
+
+
+def test_szacunki_z_arkusza_cli(tmp_path, capsys):
+    dni = [date(2023, 7, i) for i in (1, 2, 3)]
+    g = plik_godzinowy(tmp_path / "g.csv", {d: pelna_doba() for d in dni})
+    surowy = tmp_path / "s.csv"  # jedna godzina 2.07 z odczytu — reszta doby bez surowego eksportu
+    surowy.write_text("Data; Strefa; Wartość ;Rodzaj;Status;\n2023-07-02 1:00; T1;1,000;pobór [kWh]; licznik; \n",
+                      encoding="utf-8")
+    ark = tmp_path / "ark.csv"
+    ark.write_text(ARK_NAGL + ";Godzin szacowanych przez Tauron (CBP)\n" + "".join(
+        f"2023-07-0{i};24,0;2,4;21,6;0,0;{n}\n" for i, n in ((1, 24), (2, 7), (3, 0))), encoding="utf-8")
+    argi = ["--elicznik", str(g), "--elicznik-godzina", "koniec", "--elicznik-surowe", str(surowy), "--dry-run",
+            "--szacunki-z-arkusza", str(ark), "--porownaj-elicznik-dziennie", str(ark)]
+    kod = import_historii.main(argi)
+    out = capsys.readouterr().out
+    assert kod == 0, out  # flagi nadanej z arkusza (2.07: 23 ≠ 7) nie liczymy jako rozbieżności
+    assert "Godzin do zapisu: 72; szacunek: 47" in out
+    assert "dób pełnych 1, częściowych 1; godzin według arkusza: 31, godzin oznaczonych: 47" in out
+    assert "Oznaczone z nadmiarem (cała doba, w arkuszu część godzin): 2023-07-02 (7 h)" in out
+    assert "(godzin szacunku nie porównano): 3" in out
+    ark.write_text(ark.read_text(encoding="utf-8") + "2023-07-09;1;1;1;1;24\n", encoding="utf-8")
+    import_historii.main(argi)
+    assert "Szacunek w arkuszu, brak doby w imporcie: 1: 2023-07-09" in capsys.readouterr().out
+
+
+def test_szacunki_z_arkusza_brak_kolumny_to_blad(tmp_path, capsys):
+    g = plik_godzinowy(tmp_path / "g.csv", {date(2023, 7, 1): pelna_doba()})
+    ark = tmp_path / "ark.csv"
+    ark.write_text(ARK_NAGL + "\n2023-07-01;24,0;2,4;21,6;0,0\n", encoding="utf-8")
+    assert import_historii.main(["--elicznik", str(g), "--elicznik-godzina", "koniec", "--dry-run",
+                                 "--szacunki-z-arkusza", str(ark)]) == 2
+    assert "Godzin szacowanych" in capsys.readouterr().err
+
+
 def test_porownanie_doba_samych_zer(tmp_path):
     """NULL z reguły samych zer: 0 w arkuszu oczekiwane, wartość w arkuszu — rozbieżność."""
     from energia import raport
@@ -262,6 +297,7 @@ def test_porownanie_bil_null_od_kwietnia_2022_to_rozbieznosc(tmp_path):
 @pytest.mark.parametrize("argv,blad", [
     (["--elicznik", "x.csv", "--elicznik-godzina", "srodek"], "invalid choice"),
     ([], "co najmniej jedno źródło"),
+    (["--aquarea", "a.csv", "--szacunki-z-arkusza", "x.csv"], "--szacunki-z-arkusza wymaga"),
     (["--aquarea", "a.csv", "--porownaj-elicznik-dziennie", "x.csv"], "wymaga --elicznik-surowe"),
 ])
 def test_argumenty(argv, blad, capsys):

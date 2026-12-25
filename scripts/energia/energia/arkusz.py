@@ -99,12 +99,13 @@ class DzienArkusza:
     godzin_szacowanych: Decimal | None
 
 
-def wczytaj_elicznik_dziennie(sciezka: Path | str) -> dict[date, DzienArkusza]:
+def wczytaj_elicznik_dziennie(sciezka: Path | str, wymagaj_szacunkow: bool = False) -> dict[date, DzienArkusza]:
+    """`wymagaj_szacunkow` — brak kolumny „Godzin szacowanych…” jest błędem (źródło flagi szacunku)."""
     t = wczytaj_csv(sciezka, pierwsza_kolumna="Data")
     kol = [t.indeks("Data"), t.indeks("Pobór (kWh)"), t.indeks("Oddanie (kWh)"),
            t.indeks("Pobór po zbilansowaniu (kWh)"), t.indeks("Oddanie po zbilansowaniu (kWh)"),
            t.indeks("Godzin z odczytem", wymagana=False), t.indeks("Pompa: ogrzewanie (kWh)", wymagana=False),
-           t.indeks("Pompa: CWU (kWh)", wymagana=False), t.indeks("Godzin szacowanych", wymagana=False)]
+           t.indeks("Pompa: CWU (kWh)", wymagana=False), t.indeks("Godzin szacowanych", wymagana=wymagaj_szacunkow)]
     wynik: dict[date, DzienArkusza] = {}
     for nr, w in t.wiersze:
         try:

@@ -115,6 +115,40 @@ def test_scal_doby_samych_zer(tmp_path):
     assert wartosci(w, d[2]) == {Decimal("0.700")} and wartosci(w, d[3]) == {None, Decimal("0.300")}
 
 
+def szacunki(w) -> Counter:
+    return Counter(lokalna_doba(g.od) for g in w.godziny if g.szacunek)
+
+
+def test_szacunki_z_arkusza_cala_doba(tmp_path):
+    d = [date(2023, 7, i) for i in range(1, 6)]
+    jesien = date(2023, 10, 29)
+    w = elicznik.wczytaj_godzinowe(plik_godzinowy(tmp_path / "g.csv", {
+        **{x: pelna_doba(semantyka="poczatek") for x in d}, jesien: pelna_doba(semantyka="poczatek")}))
+    elicznik.oznacz_szacunki_z_arkusza(w, {d[0]: Decimal(24), d[1]: Decimal(5), d[2]: Decimal(0), d[3]: None,
+                                           jesien: Decimal(25), date(2023, 8, 1): Decimal(24),
+                                           date(2023, 8, 2): Decimal(0)})
+    assert szacunki(w) == {d[0]: 24, d[1]: 24, jesien: 24}   # d[4] nie ma w arkuszu — bez szacunku
+    s = w.szacunki_arkusza
+    assert s.pelne == [d[0], jesien] and s.czesciowe == {d[1]: 5}
+    assert s.bez_wierszy == [date(2023, 8, 1)] and not s.z_surowych
+    assert s.godzin_w_arkuszu == 24 + 5 + 25 + 24 and s.oznaczone_godziny == 72
+
+
+def test_szacunki_z_arkusza_nie_nadpisuja_surowych(tmp_path):
+    d = [date(2023, 7, 1), date(2023, 7, 2), date(2023, 7, 3)]
+    w = elicznik.wczytaj_godzinowe(plik_godzinowy(tmp_path / "g.csv", {x: pelna_doba() for x in d}), "koniec")
+    s = elicznik.wczytaj_surowe([surowy(tmp_path / "s.csv", [
+        *doba_surowa("2023-07-01", "1,000"),                          # cała doba: licznik
+        ("2023-07-02 1:00", "1,000", R4[0], "licznik"),               # część doby
+        ("2023-07-03 1:00", "1,000", R4[0], "szacunek")])])           # szacunek z eksportu, w arkuszu 0
+    elicznik.scal(w, s)
+    elicznik.oznacz_szacunki_z_arkusza(w, {d[0]: Decimal(24), d[1]: Decimal(24), d[2]: Decimal(0)})
+    assert szacunki(w) == {d[1]: 23, d[2]: 1}
+    assert not godzina(w, datetime(2023, 7, 1, 22, tzinfo=UTC)).szacunek
+    assert w.szacunki_arkusza.z_surowych == [d[0]] and w.szacunki_arkusza.pelne == [d[1]]
+    assert w.szacunki_arkusza.oznaczone_godziny == 23
+
+
 def test_scal_doba_bez_odczytu_tylko_z_surowych(tmp_path):
     w = elicznik.wczytaj_godzinowe(plik_godzinowy(tmp_path / "g.csv", {date(2023, 7, 1): pelna_doba()}), "koniec")
     s = elicznik.wczytaj_surowe([surowy(tmp_path / "s.csv", doba_surowa("2023-07-02", "0,000", R4[:2])
