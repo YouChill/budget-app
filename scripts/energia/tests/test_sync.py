@@ -133,23 +133,69 @@ def test_pogoda_od_roku_uruchomienia_i_uzupelnia_poczatek(swiat):
     assert swiat.uruchom("--zrodlo", "pogoda")[0] == 0 and min(t) == "2028-01-01"  # nie wymaga licznika
 
 
-@pytest.mark.parametrize("szacunek,start,powod", [
-    (date(2029, 11, 21), date(2029, 11, 21), "najstarszy szacunek z ostatnich 60 dni"),  # 60. dzień wstecz
-    (date(2029, 11, 20), date(2030, 1, 7), "minus 3 dni"),                               # starszy: tylko --od
-    (date(2030, 1, 9), date(2030, 1, 7), "minus 3 dni"),                                 # nigdy później niż zakładka
-])
-def test_szacunki_cofaja_poczatek(swiat, szacunek, start, powod):
-    swiat.baza.wstaw("licznik_godzinowy", *godziny(szacunek, "0.500", szacunek=True))
-    for d in dni(date(2029, 11, 20), date(2029, 12, 31)):
+@pytest.fixture
+def pelny(swiat):
+    """Baza z kompletem odczytów od 1.11.2029, Tauron oddaje ten sam okres."""
+    for d in dni(date(2029, 11, 1), date(2029, 12, 31)):
         swiat.tauron.dane |= doba(d)
-    kod, out = swiat.uruchom("--zrodlo", "elicznik")
+        swiat.baza.wstaw("licznik_godzinowy", *godziny(d))
+    return swiat
+
+
+@pytest.mark.parametrize("rodzaj", ["szacunek", "brak odczytu", "brak wiersza"])
+@pytest.mark.parametrize("dzien,start", [
+    (date(2029, 11, 21), date(2029, 11, 21)),  # 60. dzień wstecz
+    (date(2029, 11, 20), date(2030, 1, 7)),    # starszy: tylko --od
+    (date(2030, 1, 9), date(2030, 1, 7)),      # nigdy później niż zakładka
+])
+def test_szacunki_i_braki_cofaja_poczatek(pelny, rodzaj, dzien, start):
+    t = pelny.baza.tabele["licznik_godzinowy"]
+    klucz = godziny(dzien)[5]["od"]
+    if rodzaj == "szacunek":
+        t[klucz]["szacunek"] = True
+    elif rodzaj == "brak odczytu":
+        t[klucz]["pobor_kwh"] = None
+    else:
+        del t[klucz]
+    kod, out = pelny.uruchom("--zrodlo", "elicznik")
+    powod = f"najstarszy {rodzaj.replace('wiersza', 'odczytu')} z ostatnich 60 dni" if start == dzien else "minus 3 dni"
     assert kod == 0 and f"Zakres: {start} … 2030-01-19" in out and powod in out
-    assert swiat.tauron.zapytania[0][0] == start and swiat.tauron.zapytania[-1][1] == WCZORAJ
-    assert all((b - a).days < tauron.OKNO for a, b in swiat.tauron.zapytania)
-    assert any(w["szacunek"] for w in swiat.licznik(szacunek)) == (szacunek < start)
-    if szacunek == start:  # szacunek zastąpiony odczytem → kolejny raz zwykła zakładka
-        _, out = swiat.uruchom("--zrodlo", "elicznik")
-        assert "minus 3 dni" in out
+    assert pelny.tauron.zapytania[0][0] == start and pelny.tauron.zapytania[-1][1] == WCZORAJ
+    assert all((b - a).days < tauron.OKNO for a, b in pelny.tauron.zapytania)
+    naprawiony = klucz in t and not t[klucz]["szacunek"] and t[klucz]["pobor_kwh"] is not None
+    assert naprawiony == (dzien >= start)
+    if naprawiony:  # kolejny raz zwykła zakładka
+        assert "minus 3 dni" in pelny.uruchom("--zrodlo", "elicznik")[1]
+
+
+def test_szacunek_i_brak_w_jednej_dobie(pelny):
+    a, b = godziny(date(2029, 12, 5))[3:5]
+    pelny.baza.tabele["licznik_godzinowy"][a["od"]]["szacunek"] = True
+    del pelny.baza.tabele["licznik_godzinowy"][b["od"]]
+    assert "najstarszy szacunek i brak odczytu z ostatnich 60 dni" in pelny.uruchom("--zrodlo", "elicznik")[1]
+
+
+@pytest.mark.parametrize("zmiana,godzin", [(date(2030, 3, 31), 23), (date(2030, 10, 27), 25)])
+def test_zmiana_czasu_to_nie_brak(zmiana, godzin):
+    """Doba 23 h, pełna doba 25 h i jesienna godzina zgubiona w imporcie nie cofają początku."""
+    from energia.czas import godzin_w_dobie, godzina_cest_jesienia
+    assert godzin_w_dobie(zmiana) == godzin
+    baza = Baza()
+    klient = Klient("https://atrapa.supabase.co", "anon", transport=httpx.MockTransport(baza))
+    p = sync.Przebieg(klient, None, None, zmiana + timedelta(days=10), True, None)
+    wiersze = {}
+    for d in dni(zmiana - timedelta(days=5), p.do):
+        for h in range(godzin_w_dobie(d)):
+            od = (polnoc_utc(d) + timedelta(hours=h)).isoformat()
+            wiersze[od] = {"od": od, "pobor_kwh": 1, "szacunek": False}
+    baza.tabele["licznik_godzinowy"] = wiersze
+    assert p._najstarszy_do_poprawy() is None
+    if godzin == 25:
+        del wiersze[godzina_cest_jesienia(zmiana).isoformat()]
+        assert p._najstarszy_do_poprawy() is None
+    # ostatnia godzina tej doby (23. albo 25.) to już brak
+    del wiersze[(polnoc_utc(zmiana + timedelta(days=1)) - timedelta(hours=1)).isoformat()]
+    assert p._najstarszy_do_poprawy()[0] == zmiana
 
 
 def test_dry_run_nic_nie_zapisuje(swiat):

@@ -161,8 +161,8 @@ folder. Dla pompy zadziała plik w formacie `aquarea_dzienne.csv`.
 - Godzina, w której wszystkie cztery wartości eLicznika są zerem, to brak odczytu (NULL): świeża doba bywa gotowa tylko
   częściowo. Import historii takie pojedyncze zera zostawia.
 - Wiersze bez odczytu nie przesuwają początku zakresu, więc spóźnione dane dociągną się same.
-- **Szacunki Taurona:** pobieranie cofa się do najstarszego szacunku z ostatnich 60 dni, żeby podmienić go na odczyt.
-  Starsze szacunki tylko przez `--od`. Raport podaje w linii „Zakres”, skąd wynika data początku.
+- **Szacunki i braki w eLiczniku:** pobieranie cofa się do najstarszego szacunku lub brakującej godziny z ostatnich
+  60 dni, żeby podmienić je na odczyt. Starsze tylko przez `--od`. Raport podaje w linii „Zakres”, skąd wynika data początku.
 - eLicznik: jedno logowanie, okna po 31 dni. Brak kolumny lub wartości „Status” = błąd źródła, bez zapisu.
 - Pogoda: ERA5 z kilkudniowym opóźnieniem, od 1 stycznia roku z pola `data_uruchomienia` w `[inwestycja]` (bez niego: od
   początku danych licznika). Brakujący początek uzupełnia się sam, także gdy nowsze dni są już w bazie.

@@ -2,7 +2,7 @@
 
 Kolejność: pliki CSV z dane/wejscie → eLicznik → Aquarea → Open-Meteo. Każde źródło
 osobno: awaria jednego nie blokuje reszty. Zakres: od (ostatni dzień z danymi − 3 dni)
-do wczoraj; eLicznik cofa się do najstarszego szacunku z 60 dni, pogoda uzupełnia okres
+do wczoraj; eLicznik cofa się do najstarszego szacunku lub braku z 60 dni, pogoda uzupełnia okres
 od początku roku uruchomienia instalacji. Zapis jako zalogowany użytkownik (RLS), tylko wiersze nowe i zmienione.
 
 Ostatnia linia: WYNIK: OK | BŁĄD W ŹRÓDŁACH: … | BŁĄD. Kod wyjścia: 0 = w porządku,
@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import aquarea, chmura_panasonic, elicznik, pogoda, raport, scalanie, tauron
-from .czas import PL, godzin_w_dobie, lokalna_doba, polnoc_utc
+from .czas import GODZINA, PL, godzin_w_dobie, godzina_cest_jesienia, lokalna_doba, polnoc_utc
 from .konfiguracja import adres_i_klucz, dane_logowania
 from .pliki import BladFormatu, data, wczytaj_csv
 from .supabase import BladSupabase, Klient
@@ -30,7 +30,7 @@ from .zrodla import BladZrodla
 
 DZIEN = timedelta(days=1)
 ZAKLADKA = 3          # dni pobieranych ponownie (Tauron zamienia szacunki na odczyty)
-OKNO_SZACUNKOW = 60   # dni wstecz, z których szacunki są pobierane ponownie
+OKNO_POPRAWEK = 60    # dni wstecz, z których szacunki i braki są pobierane ponownie
 OKNO_BRAKOW = 90      # dni wstecz, w których raport szuka braków
 DANE = Path(__file__).resolve().parents[1] / "dane"
 NAZWY = {"csv": "pliki CSV", "elicznik": "eLicznik", "aquarea": "Aquarea", "pogoda": "Open-Meteo"}
@@ -95,16 +95,30 @@ class Przebieg:
             raise BladZrodla(IMPORT_NAJPIERW)
         zakladka = min(ostatni, self.do) - ZAKLADKA * DZIEN
         if zrodlo == "elicznik":
-            szacunek = self._najstarszy_szacunek()
-            if szacunek and szacunek < zakladka:
-                return szacunek, f"najstarszy szacunek z ostatnich {OKNO_SZACUNKOW} dni"
+            do_poprawy = self._najstarszy_do_poprawy()
+            if do_poprawy and do_poprawy[0] < zakladka:
+                return do_poprawy
         return zakladka, f"ostatni dzień z danymi {ostatni} minus {ZAKLADKA} dni"
 
-    def _najstarszy_szacunek(self) -> date | None:
-        w = self.klient.pobierz(LICZNIK.nazwa, "od", [("szacunek", "is.true"),
-                                                      *LICZNIK.filtr(self.do - (OKNO_SZACUNKOW - 1) * DZIEN, self.do)],
-                                sortuj="od.asc", limit=1)
-        return LICZNIK.dzien(w[0]) if w else None
+    def _najstarszy_do_poprawy(self) -> tuple[date, str] | None:
+        """Najstarsza doba z ostatnich 60 dni z szacunkiem albo brakiem odczytu (NULL lub brak
+        wiersza). Dni sprzed pierwszych danych w bazie to nie brak. Nie jest nim też jesienna
+        godzina 02–03 czasu letniego: połączony plik z importu ją gubi (#166)."""
+        pierwszy = self.skrajny_dzien(LICZNIK, ostatni=False)
+        if not pierwszy:
+            return None
+        od = max(pierwszy, self.do - (OKNO_POPRAWEK - 1) * DZIEN)
+        wiersze = {LICZNIK.wartosc_klucza(w): w for w in self.klient.pobierz(
+            LICZNIK.nazwa, "od,pobor_kwh,szacunek", LICZNIK.filtr(od, self.do), sortuj="od")}
+        for i in range((self.do - od).days + 1):
+            dzien = od + i * DZIEN
+            doba = {g: wiersze.get(g) for g in (polnoc_utc(dzien) + h * GODZINA for h in range(godzin_w_dobie(dzien)))}
+            szacunek = any(w and w["szacunek"] for w in doba.values())
+            brak = any(w is None or w["pobor_kwh"] is None for g, w in doba.items() if g != godzina_cest_jesienia(dzien))
+            if szacunek or brak:
+                co = " i ".join(n for n, jest in (("szacunek", szacunek), ("brak odczytu", brak)) if jest)
+                return dzien, f"najstarszy {co} z ostatnich {OKNO_POPRAWEK} dni"
+        return None
 
     def _poczatek_pogody(self) -> tuple[date | None, str]:
         inw = self.klient.pobierz("inwestycja", "data_uruchomienia", limit=1)
