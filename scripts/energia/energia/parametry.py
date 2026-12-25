@@ -7,6 +7,7 @@ Liczby przepisane z arkusza, nie przeliczane. Wskaźniki procentowe w procentach
 """
 from __future__ import annotations
 
+import json
 import tomllib
 from dataclasses import dataclass
 from datetime import date, datetime, time
@@ -50,6 +51,11 @@ TABELE = {
 KOLEJNOSC = ["inwestycja", "taryfy", "ceny_wegla", "instalacja", "zmiany_ustawien", "faktury"]
 KLUCZ_FAKTURY_BEZ_NUMERU = ("typ", "data_wystawienia", "okres_od", "okres_do")
 
+LICZBY = {"koszt_netto", "zuzycie_bazowe_kwh", "rok_bazowy", "wegiel_t_rok", "wspolczynnik_netmetering",
+          "lata_sredniej", "wzrost_cen_pradu", "wzrost_cen_wegla", "szer_geo", "dl_geo", "temp_bazowa_hdd",
+          "cena_kwh_brutto", "cena_ponad_limit_brutto", "limit_kwh", "kwota_brutto", "zuzycie_kwh",
+          "rok", "cena_t_brutto", "moc_kw"}
+
 PL = ZoneInfo(STREFA)
 
 
@@ -85,7 +91,15 @@ def opis_klucza(tabela: str, w: dict) -> str:
 
 
 def _wartosc(tabela: str, kolumna: str, v):
-    """TOML → JSON dla PostgREST. Czas bez strefy w zmiany_ustawien = Europe/Warsaw."""
+    """TOML → JSON dla PostgREST. Czas bez strefy w zmiany_ustawien = Europe/Warsaw.
+    Komunikaty błędów bez wartości — raport nie pokazuje kwot."""
+    if kolumna in LICZBY and (isinstance(v, bool) or not isinstance(v, (int, float))):
+        raise BladFormatu(f"{tabela}.{kolumna}: to nie liczba — wpisz ją bez cudzysłowu, z kropką dziesiętną")
+    if isinstance(v, dict):
+        try:
+            json.dumps(v)
+        except TypeError as e:
+            raise BladFormatu(f"{tabela}.{kolumna}: data lub godzina w środku — wpisz ją jako tekst w cudzysłowie") from e
     if isinstance(v, float):
         return Decimal(str(v))  # bez artefaktów binarnych (0.1 → 0.1)
     if isinstance(v, datetime):
@@ -123,6 +137,8 @@ def wczytaj(sciezka: Path | str) -> dict[str, list[dict]]:
             raise BladFormatu(f"{sciezka}: {nazwa} to lista — zapis [[{nazwa}]]")
         wiersze = []
         for i, w in enumerate(surowe, 1):
+            # spacje na brzegach zmieniałyby klucz, np. numer faktury po edycji w aplikacji
+            w = {k: v.strip() if isinstance(v, str) else v for k, v in w.items()}
             zle = set(w) - tab.kolumny
             if zle:
                 raise BladFormatu(f"{sciezka}: [[{nazwa}]] nr {i}: nieznane pola {sorted(zle)}")
@@ -137,10 +153,24 @@ def wczytaj(sciezka: Path | str) -> dict[str, list[dict]]:
             if szablon:
                 raise BladFormatu(f"{sciezka}: [{nazwa}] nr {i}: wartości z szablonu w polach {szablon} — "
                                   "wpisz prawdziwe albo usuń całą sekcję")
-            wiersze.append({k: _wartosc(nazwa, k, v) for k, v in w.items()})
+            try:
+                wiersze.append({k: _wartosc(nazwa, k, v) for k, v in w.items()})
+            except BladFormatu as e:
+                raise BladFormatu(f"{sciezka}: [{nazwa}] nr {i}: {e}") from e
         _sprawdz_duplikaty(sciezka, nazwa, wiersze)
+        if nazwa == "taryfy":
+            _sprawdz_okresy_taryf(sciezka, wiersze)
         wynik[nazwa] = wiersze
     return wynik
+
+
+def _sprawdz_okresy_taryf(sciezka, wiersze: list[dict]) -> None:
+    """Okresy [od, do] są domknięte: ten sam dzień w dwóch taryfach to też nakładanie."""
+    posortowane = sorted(wiersze, key=lambda w: w["od"])
+    for a, b in zip(posortowane, posortowane[1:]):
+        if not a.get("do") or b["od"] <= a["do"]:
+            okresy = " i ".join(f"{w['od']} – {w.get('do') or 'nadal (brak do)'}" for w in (a, b))
+            raise BladFormatu(f"{sciezka}: [[taryfy]] — okresy nachodzą na siebie: {okresy}")
 
 
 def _sprawdz_duplikaty(sciezka, nazwa: str, wiersze: list[dict]) -> None:

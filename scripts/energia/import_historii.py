@@ -13,7 +13,8 @@
   --parametry         wypełniony parametry.toml (taryfy, faktury, inwestycja…)
 Kontrola:
   --porownaj-elicznik-dziennie / --porownaj-aquarea  zakładki arkusza do porównania sum
-  --dry-run           tylko raport, bez logowania i zapisu
+  --dry-run           tylko raport, bez zapisu; loguje się tylko po to, żeby porównać
+                      taryfy, faktury i dziennik ustawień z bazą
   --raport            zapis raportu także do pliku
 
 Ostatnia linia: WYNIK: OK | ROZBIEŻNOŚCI: N | ZAPISANO MIMO ROZBIEŻNOŚCI: N | BŁĄD. Kod wyjścia: 0 = w porządku,
@@ -22,7 +23,9 @@ Ostatnia linia: WYNIK: OK | ROZBIEŻNOŚCI: N | ZAPISANO MIMO ROZBIEŻNOŚCI: N 
 
 Zapis jako zalogowany użytkownik (RLS): email i hasło z pęku kluczy
 (`python -m energia setup`), URL i klucz anon z env albo .env repo.
-Upsert idempotentny — można uruchamiać wielokrotnie.
+Można uruchamiać wielokrotnie. Taryfy, faktury i dziennik ustawień edytuje się w aplikacji
+(#228): import dodaje tylko brakujące, a istniejące zmienia wyłącznie z --nadpisz-parametry.
+Pozostałe tabele: upsert, źródłem jest plik.
 """
 from __future__ import annotations
 
@@ -35,7 +38,7 @@ if sys.version_info < (3, 11):
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from energia import aquarea, arkusz, elicznik, parametry, raport  # noqa: E402
+from energia import aquarea, arkusz, elicznik, parametry, plan_parametrow, raport  # noqa: E402
 from energia.czas import SEMANTYKI  # noqa: E402
 from energia.pliki import BladFormatu, BrakPliku, data, miesiac  # noqa: E402
 from energia.wyjscie import Parser, Wyjscie  # noqa: E402
@@ -66,13 +69,18 @@ def argumenty(argv=None) -> argparse.Namespace:
     p.add_argument("--parametry", type=Path)
     p.add_argument("--porownaj-elicznik-dziennie", type=Path)
     p.add_argument("--porownaj-aquarea", type=Path)
-    p.add_argument("--dry-run", action="store_true", help="tylko raport — bez logowania i zapisu")
+    p.add_argument("--dry-run", action="store_true", help="tylko raport i porównanie parametrów z bazą — bez zapisu")
     p.add_argument("--raport", type=Path, help="zapisz raport także do tego pliku (nadpisuje)")
     p.add_argument("--dopusc-rozbieznosci", action="store_true",
                    help="zapisz mimo rozbieżności wykazanych w raporcie")
     p.add_argument("--dopusc-bledne-doby", action="store_true",
                    help="zapisz mimo dób, których godzin nie dało się przeliczyć (zostaną pominięte)")
+    p.add_argument("--nadpisz-parametry", action="store_true",
+                   help="nadpisz istniejące taryfy, faktury i wpisy dziennika wartościami z --parametry "
+                        "(cofa zmiany z aplikacji; najpierw sprawdź z --dry-run)")
     a = p.parse_args(argv)
+    if a.nadpisz_parametry and not a.parametry:
+        p.error("--nadpisz-parametry wymaga --parametry")
     if a.porownaj_elicznik_dziennie and not (a.elicznik or a.elicznik_surowe):
         p.error("--porownaj-elicznik-dziennie wymaga --elicznik-surowe lub --elicznik")
     if a.szacunki_z_arkusza and not (a.elicznik or a.elicznik_surowe):
@@ -138,7 +146,43 @@ def raport_wczytanych(a, d: dict) -> tuple[list[str], int]:
     return linie, rozbieznosci
 
 
-def zapisz(klient, d: dict, wy: Wyjscie, zapisane: dict[str, int]) -> None:
+def plany_parametrow(klient, d: dict, nadpisz: bool) -> list[plan_parametrow.Plan]:
+    """Porównanie z bazą tabel edytowanych w aplikacji — tylko odczyt."""
+    plany = []
+    for t in plan_parametrow.EDYTOWANE_W_APLIKACJI:
+        if wiersze := d.get("parametry", {}).get(t):
+            kolumny = ",".join(["id", *sorted(parametry.TABELE[t].kolumny)])
+            plany.append(plan_parametrow.zaplanuj(t, wiersze, klient.pobierz(t, kolumny, sortuj="id"), nadpisz))
+    return plany
+
+
+def zapisz_plan(klient, plan: plan_parametrow.Plan, wy: Wyjscie, zapisane: dict[str, int]) -> None:
+    t = plan.tabela
+    nadpisane = dodane = 0
+
+    def licz(teraz: int = 0) -> None:
+        if ile := nadpisane + dodane + teraz:
+            zapisane[t] = ile
+    for r in plan.nadpisac:  # przed dodawaniem: skrócona taryfa robi miejsce następnej
+        nadpisane += klient.popraw(t, r.id, r.zmiany)
+        licz()
+    wiersze = [{**w, "household_id": klient.household_id} for w in plan.dodac]
+    if t == "faktury":
+        partie = [([w for w in wiersze if w.get("numer")], "household_id,numer"),
+                  ([w for w in wiersze if not w.get("numer")], None)]
+    else:
+        partie = [(wiersze, parametry.TABELE[t].on_conflict)]
+    for partia, klucz in partie:
+        if partia:
+            dodane += klient.dodaj(t, partia, klucz, postep=licz)
+    wy.pisz(f"  {t}: dodano {dodane}, nadpisano {nadpisane}")
+    if dodane < len(wiersze):
+        wy.pisz(f"    {len(wiersze) - dodane} wiersz(y) pojawiło się w bazie w trakcie importu — nie nadpisano")
+    if nadpisane < len(plan.nadpisac):
+        wy.pisz(f"    {len(plan.nadpisac) - nadpisane} wiersz(y) usunięto z bazy w trakcie importu — nie nadpisano")
+
+
+def zapisz(klient, d: dict, wy: Wyjscie, zapisane: dict[str, int], nadpisz: bool = False) -> None:
     """Zapisuje tabele po kolei; `zapisane` (tabela → wiersze) rośnie na bieżąco,
     żeby po przerwaniu było wiadomo, co już jest w bazie."""
     hh = klient.household_id
@@ -149,6 +193,9 @@ def zapisz(klient, d: dict, wy: Wyjscie, zapisane: dict[str, int]) -> None:
             wy.pisz(f"  {t}: {n}/{wszystkie}")
         klient.upsert(tabela, wiersze, klucz, postep=postep)
 
+    plany = {p.tabela: p for p in plany_parametrow(klient, d, nadpisz)}
+    if plany:
+        wy.pisz("\n".join(plan_parametrow.raport_planu(list(plany.values()))))
     wy.pisz("\n══ Zapis ══")
     if "elicznik" in d:
         upsert("licznik_godzinowy", elicznik.wiersze_do_bazy(d["elicznik"], hh), "household_id,od")
@@ -160,17 +207,8 @@ def zapisz(klient, d: dict, wy: Wyjscie, zapisane: dict[str, int]) -> None:
         wiersze = [{**w, "household_id": hh} for w in d.get("parametry", {}).get(nazwa, [])]
         if not wiersze:
             continue
-        if nazwa == "faktury":
-            z_numerem = [w for w in wiersze if w.get("numer")]
-            if z_numerem:
-                upsert("faktury", z_numerem, "household_id,numer")
-            wyniki = []
-            for w in wiersze:
-                if not w.get("numer"):
-                    wyniki.append(klient.zapisz_fakture_bez_numeru(w))
-                    zapisane["faktury"] = len(z_numerem) + len(wyniki)
-            wy.pisz(f"  faktury: z numerem {len(z_numerem)}, bez numeru: dodano {wyniki.count('dodano')}, "
-                    f"zaktualizowano {wyniki.count('zaktualizowano')}")
+        if nazwa in plany:
+            zapisz_plan(klient, plany[nazwa], wy, zapisane)
         else:
             upsert(nazwa, wiersze, parametry.TABELE[nazwa].on_conflict)
 
@@ -182,18 +220,44 @@ def sprawdz_polaczenie() -> str:
         adres_i_klucz()
     except SystemExit as e:
         return f"UWAGA: import się nie uda, dopóki tego nie poprawisz. {e}"
-    return "Adres i klucz anon Supabase: znalezione (hasło i połączenie sprawdzi dopiero import)."
+    return "Adres i klucz anon Supabase: znalezione (hasło i połączenie sprawdza dopiero logowanie)."
 
 
-def importuj(d: dict, wy: Wyjscie) -> int:
+def zalogowany_klient():
     from energia.konfiguracja import adres_i_klucz, dane_logowania
-    from energia.supabase import BladSupabase, Klient
+    from energia.supabase import Klient
+    klient = Klient(*adres_i_klucz())
+    klient.zaloguj(*dane_logowania())
+    return klient
+
+
+def podglad_parametrow(d: dict, wy: Wyjscie, nadpisz: bool) -> bool | None:
+    """Dry-run: co import zrobiłby z taryfami, fakturami i dziennikiem. False = nie porównano
+    (brak konfiguracji), None = błąd Supabase albo Ctrl+C."""
+    from energia.supabase import BladSupabase
+    if not any(d.get("parametry", {}).get(t) for t in plan_parametrow.EDYTOWANE_W_APLIKACJI):
+        return True
+    try:
+        wy.pisz("\n".join(plan_parametrow.raport_planu(plany_parametrow(zalogowany_klient(), d, nadpisz))))
+    except SystemExit as e:
+        wy.pisz(f"\nUWAGA: nie porównano taryf, faktur i dziennika ustawień z bazą. {e}")
+        return False
+    except BladSupabase as e:
+        wy.pisz(f"BŁĄD SUPABASE: {e}", blad=True)
+        return None
+    except KeyboardInterrupt:
+        wy.pisz("PRZERWANO z klawiatury.", blad=True)
+        return None
+    return True
+
+
+def importuj(d: dict, wy: Wyjscie, nadpisz: bool = False) -> int:
+    from energia.supabase import BladSupabase
     zapisane: dict[str, int] = {}
     try:
-        klient = Klient(*adres_i_klucz())
-        klient.zaloguj(*dane_logowania())
+        klient = zalogowany_klient()
         przed = {t: klient.policz(t) for t in TABELE_LICZONE}
-        zapisz(klient, d, wy, zapisane)
+        zapisz(klient, d, wy, zapisane, nadpisz)
         po = {t: klient.policz(t) for t in TABELE_LICZONE}
     except SystemExit as e:  # konfiguracja: brak adresu, klucza albo hasła
         wy.pisz(f"BŁĄD: {e}\nNic nie zapisano.", blad=True)
@@ -227,8 +291,11 @@ def uruchom(a: argparse.Namespace, wy: Wyjscie) -> tuple[int, str]:
     problemy = rozbieznosci + len(bledne)
     wynik = f"ROZBIEŻNOŚCI: {problemy}" if problemy else "OK"
     if a.dry_run:
+        porownano = podglad_parametrow(d, wy, a.nadpisz_parametry)
         wy.pisz("\nDRY-RUN: nic nie zapisano.\n" + sprawdz_polaczenie())
-        return (1 if problemy else 0), wynik
+        if porownano is None:
+            return 3, "BŁĄD"
+        return (1 if problemy else 0), wynik + ("" if porownano else " (parametrów nie porównano z bazą)")
     kod = 0
     if rozbieznosci and not a.dopusc_rozbieznosci:
         wy.pisz(f"\nPRZERWANO przed logowaniem, nic nie zapisano: rozbieżności: {rozbieznosci} (patrz raport wyżej). "
@@ -240,7 +307,7 @@ def uruchom(a: argparse.Namespace, wy: Wyjscie) -> tuple[int, str]:
         kod = 2
     if kod:
         return kod, wynik
-    kod = importuj(d, wy)
+    kod = importuj(d, wy, a.nadpisz_parametry)
     if kod:
         return kod, "BŁĄD"
     return 0, f"ZAPISANO MIMO ROZBIEŻNOŚCI: {problemy}" if problemy else "OK"

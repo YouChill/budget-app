@@ -12,9 +12,8 @@ URL = "https://atrapa.supabase.co"
 class Atrapa:
     """Udaje GoTrue + PostgREST; zapisuje żądania."""
 
-    def __init__(self, faktury=None, profil=True, login_ok=True):
+    def __init__(self, profil=True, login_ok=True):
         self.zadania: list[httpx.Request] = []
-        self.faktury = faktury or []
         self.profil = profil
         self.login_ok = login_ok
 
@@ -27,8 +26,6 @@ class Atrapa:
             return httpx.Response(200, json={"access_token": "TOKEN", "user": {"id": "uid-1"}})
         if p == "/rest/v1/profiles":
             return httpx.Response(200, json=[{"household_id": "hh-1"}] if self.profil else [])
-        if r.method == "GET" and p == "/rest/v1/faktury" and r.url.params.get("numer") == "is.null":
-            return httpx.Response(200, json=self.faktury)
         if r.method == "GET":
             return httpx.Response(206, json=[], headers={"Content-Range": "0-0/42"})
         if r.method in ("POST", "PATCH"):
@@ -101,7 +98,8 @@ def test_blad_sieci_na_kazdym_zadaniu(wyjatek, tekst):
         raise wyjatek("x", request=r)
     k.http = httpx.Client(base_url=URL, transport=httpx.MockTransport(pada))
     for f in (lambda: k.zaloguj("a", "b"), lambda: k.policz("t"), lambda: k.upsert("t", [{"od": 1}], "od"),
-              lambda: k.zapisz_fakture_bez_numeru({"household_id": "h"})):
+              lambda: k.dodaj("t", [{"od": 1}], "od"),
+              lambda: k.popraw("t", "1", {"x": 1})):
         with pytest.raises(BladSieci, match=tekst):
             f()
 
@@ -126,21 +124,11 @@ def test_blad_zapisu_z_komunikatem_bez_tokenu():
     assert "duplicate key value" in str(e.value) and "TOKEN" not in str(e.value)
 
 
-def test_faktura_bez_numeru_dodaje_albo_aktualizuje():
-    w = {"household_id": "hh-1", "typ": "nota", "data_wystawienia": "2030-01-01", "okres_od": None,
-         "okres_do": None, "kwota_brutto": Decimal("-1.00")}
-    a = Atrapa()
-    assert klient(a).zapisz_fakture_bez_numeru(w) == "dodano"
-    get = [r for r in a.zadania if r.url.path == "/rest/v1/faktury" and r.method == "GET"][0]
-    assert dict(get.url.params) == {"select": "id", "household_id": "eq.hh-1", "numer": "is.null", "typ": "eq.nota",
-                                    "data_wystawienia": "eq.2030-01-01", "okres_od": "is.null", "okres_do": "is.null"}
-    assert a.zadania[-1].method == "POST"
-
-    a = Atrapa(faktury=[{"id": "f-1"}])
-    assert klient(a).zapisz_fakture_bez_numeru(w) == "zaktualizowano"
-    patch = a.zadania[-1]
-    assert patch.method == "PATCH" and patch.url.params["id"] == "eq.f-1"
-    assert json.loads(patch.content)["kwota_brutto"] == "-1.00"
-
-    with pytest.raises(BladSupabase, match="kilka faktur"):
-        klient(Atrapa(faktury=[{"id": "1"}, {"id": "2"}])).zapisz_fakture_bez_numeru(w)
+@pytest.mark.parametrize("kod,on_conflict", [("23503", None), ("23505", "household_id,od")])
+def test_dodaj_inny_konflikt_to_blad(kod, on_conflict):
+    """Pomijany jest tylko duplikat (23505) faktury bez numeru."""
+    k = klient(Atrapa())
+    k.http = httpx.Client(base_url=URL, transport=httpx.MockTransport(
+        lambda r: httpx.Response(409, json={"code": kod, "message": "konflikt"})))
+    with pytest.raises(BladSupabase, match="HTTP 409: konflikt"):
+        k.dodaj("faktury", [{"typ": "nota"}], on_conflict)
