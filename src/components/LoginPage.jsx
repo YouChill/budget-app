@@ -40,7 +40,7 @@ const MODES = {
   NEW_PASSWORD: 'new_password',
 };
 
-export default function LoginPage() {
+export default function LoginPage({ niezapisaneZmiany = false }) {
   const {
     isLoading, error, setError, infoMessage, setInfoMessage, sessionExpired,
     isRecoveringPassword,
@@ -59,6 +59,9 @@ export default function LoginPage() {
       setMode(MODES.NEW_PASSWORD);
       setPassword('');
       setPasswordConfirm('');
+    } else {
+      // Koniec ustawiania hasła bez odmontowania ekranu („Anuluj" albo druga karta).
+      setMode(m => (m === MODES.NEW_PASSWORD ? MODES.SIGNIN : m));
     }
   }, [isRecoveringPassword]);
 
@@ -166,6 +169,13 @@ export default function LoginPage() {
                 <polyline points="12 6 12 12 16 14"></polyline>
               </svg>
               <span>Twoja sesja wygasła. Zaloguj się ponownie, aby kontynuować.</span>
+            </div>
+          )}
+
+          {niezapisaneZmiany && (
+            <div role="status" className="rounded-xl bg-indigo-50 border border-indigo-200 px-4 py-3 text-sm text-indigo-800">
+              Niezatwierdzone zmiany w kolejce czekają. Zaloguj się na to samo konto, żeby do nich wrócić.
+              Zalogowanie na inne konto albo odświeżenie strony je usunie.
             </div>
           )}
 
@@ -293,7 +303,9 @@ export default function LoginPage() {
               </button>
             )}
             {mode === MODES.NEW_PASSWORD && (
-              <button onClick={cancelPasswordRecovery} className="hover:text-indigo-600 hover:underline">
+              // Nieaktywne w trakcie wysyłania: spóźniona odpowiedź przywróciłaby
+              // zakończoną sesję.
+              <button onClick={cancelPasswordRecovery} disabled={submitting} className="hover:text-indigo-600 hover:underline disabled:opacity-50 disabled:pointer-events-none">
                 Anuluj
               </button>
             )}

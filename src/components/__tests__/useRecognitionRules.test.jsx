@@ -11,7 +11,8 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('../../services/api', () => api);
 
-import { useRecognitionRules, czytajLokalneReguly, RULES_STORAGE_KEY } from '../kolejka/useRecognitionRules';
+import { useRecognitionRules } from '../kolejka/useRecognitionRules';
+import { czytajLokalneReguly, RULES_STORAGE_KEY } from '../../lib/lokalneReguly';
 import { ustawBiezacego } from '../../lib/wlasciciel';
 import LocalRulesMigrationDialog from '../kolejka/LocalRulesMigrationDialog';
 

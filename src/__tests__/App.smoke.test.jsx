@@ -9,13 +9,10 @@ import { RouterProvider } from 'react-router/dom';
 
 const auth = vi.hoisted(() => ({ user: null, powiadom: null, logout: vi.fn() }));
 vi.mock('../contexts/AuthContext', () => ({
-  useAuth: () => ({
-    user: useSyncExternalStore((fn) => { auth.powiadom = fn; return () => {}; }, () => auth.user),
-    isAuthenticated: true,
-    isLoading: false,
-    isRecoveringPassword: false,
-    logout: auth.logout,
-  }),
+  useAuth: () => {
+    const user = useSyncExternalStore((fn) => { auth.powiadom = fn; return () => {}; }, () => auth.user);
+    return { user, isAuthenticated: !!user, isLoading: false, isRecoveringPassword: false, logout: auth.logout };
+  },
 }));
 
 vi.mock('../lib/supabase', () => {
@@ -35,12 +32,13 @@ vi.mock('../services/api', () => ({
   processOfflineOperation: vi.fn(),
 }));
 
+const kolejka = vi.hoisted(() => ({ czySesjaTrwa: null }));
 // Widok kolejki ma własne testy — tu tylko jego wpięcie w App.
 vi.mock('../components/YearlySummary', () => ({ default: ({ year }) => <p>podsumowanie {year}</p> }));
 vi.mock('../components/prad/Prad', () => ({ default: ({ widok }) => <p>widok {widok}</p> }));
 vi.mock('../components/kolejka/Kolejka', () => ({
-  default: ({ onDirtyChange }) => (
-    <div>
+  default: ({ onDirtyChange, czySesjaTrwa }) => (
+    <div ref={() => { kolejka.czySesjaTrwa = czySesjaTrwa; }}>
       <h2>Widok kolejki</h2>
       <button onClick={() => onDirtyChange(true)}>edytuj kolejkę</button>
       <input aria-label="edycja" />
@@ -58,6 +56,7 @@ vi.mock('../components/CategoryCharts', () => ({
 import * as api from '../services/api';
 import { addToQueue, getQueuedOperations } from '../services/offlineQueue';
 import { ToastProvider } from '../contexts/ToastContext';
+import { RULES_STORAGE_KEY } from '../lib/lokalneReguly';
 import { trasy } from '../nawigacja/trasy';
 import { utworzRouter } from '../nawigacja/router';
 import { getCurrentMonth } from '../utils/calculations';
@@ -543,7 +542,23 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
       niewyslana();
       await wylogujZPaska(user);
       expect(okno()).toHaveTextContent('Zmiana transakcji zapisana offline nie została jeszcze wysłana');
-      expect(okno()).toHaveTextContent('Przepadną też niezatwierdzone zmiany w kolejce');
+      expect(okno()).toHaveTextContent('W kolejce „Do rozliczenia” są niezatwierdzone zmiany');
+    });
+
+    it('stare reguły z urządzenia: pyta i mówi, co przepadnie (#215)', async () => {
+      const user = userEvent.setup();
+      localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify([
+        { keyword: 'orlen', kategoria: 'Transport' }, { keyword: 'bp', kategoria: 'Transport' },
+      ]));
+      renderApp();
+      await screen.findByText('Transakcje (3)');
+      await wylogujZPaska(user);
+      const pytanieORegulach = screen.getByRole('dialog', { name: 'Wylogować się i usunąć dane z tego urządzenia?' });
+      expect(pytanieORegulach).toHaveTextContent('Reguły rozpoznawania z tego urządzenia (2) nie zostały przeniesione');
+      expect(pytanieORegulach).not.toHaveTextContent('offline');
+      await user.click(screen.getByRole('button', { name: 'Zostań' }));
+      expect(auth.logout).not.toHaveBeenCalled();
+      expect(localStorage.getItem(RULES_STORAGE_KEY)).not.toBeNull();
     });
 
     it('sieć wraca przy otwartym pytaniu: najpierw „są właśnie wysyłane", potem zwykłe pytanie', async () => {
@@ -573,6 +588,75 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
       await screen.findByText('Transakcje (3)');
       await wylogujZPaska(user);
       expect(auth.logout).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('koniec sesji bez „Wyloguj" (#214)', () => {
+    const zaloguj = (id) => act(() => { auth.user = id && { id, email: `${id}@test` }; auth.powiadom(); });
+    const powloka = () => screen.getByLabelText('edycja').closest('[inert]');
+
+    it('zmiany w kolejce zostają pod oknem logowania i wracają po zalogowaniu na to samo konto', async () => {
+      await otworzZeZmianami();
+      const pobran = api.getAllData.mock.calls.length;
+      zaloguj(null);
+      expect(screen.getByRole('button', { name: 'Zaloguj się' })).toBeInTheDocument();
+      expect(screen.getByText(/Niezatwierdzone zmiany w kolejce czekają/)).toBeInTheDocument();
+      expect(powloka()).toHaveClass('invisible');
+      nietkniete();
+      // Bez sesji nic nie jest pobierane ani wysyłane, także po powrocie sieci.
+      setOffline(true);
+      setOffline(false);
+      expect(api.getAllData).toHaveBeenCalledTimes(pobran);
+
+      zaloguj('u1');
+      expect(screen.queryByRole('button', { name: 'Zaloguj się' })).not.toBeInTheDocument();
+      expect(powloka()).toBeNull();
+      nietkniete();
+      await waitFor(() => expect(api.getAllData).toHaveBeenCalledTimes(pobran + 1));
+    });
+
+    it('czySesjaTrwa: nie bez sesji i nie po zmianie konta, tak po powrocie', async () => {
+      await otworzZeZmianami();
+      const { czySesjaTrwa } = kolejka;
+      expect(czySesjaTrwa()).toBe(true);
+      zaloguj(null);
+      expect(czySesjaTrwa()).toBe(false);
+      zaloguj('u1');
+      expect(czySesjaTrwa()).toBe(true);
+      zaloguj(null);
+      zaloguj('u2');
+      expect(czySesjaTrwa()).toBe(false);
+      await waitFor(() => expect(kolejka.czySesjaTrwa()).toBe(true));
+    });
+
+    it('zalogowanie na inne konto czyści wszystko', async () => {
+      await otworzZeZmianami();
+      zaloguj(null);
+      zaloguj('u2');
+      expect(await screen.findByLabelText('edycja')).toHaveValue('');
+      zaloguj(null); // nowe konto nie ma zmian — nic nie zostaje w pamięci
+      expect(screen.queryByLabelText('edycja')).not.toBeInTheDocument();
+    });
+
+    it('bez zmian jest zwykły ekran logowania', async () => {
+      renderApp(KOLEJKA);
+      await screen.findByLabelText('edycja');
+      const { czySesjaTrwa } = kolejka;
+      expect(czySesjaTrwa()).toBe(true);
+      zaloguj(null);
+      expect(czySesjaTrwa()).toBe(false); // odmontowana od razu, bez blokady
+      expect(screen.queryByLabelText('edycja')).not.toBeInTheDocument();
+      expect(screen.queryByText(/czekają/)).not.toBeInTheDocument();
+    });
+
+    it('po „Wyloguj" zmiany nie zostają w pamięci', async () => {
+      const user = await otworzZeZmianami();
+      auth.logout.mockImplementation(() => { auth.user = null; auth.powiadom(); });
+      await wylogujZPaska(user);
+      await user.click(screen.getByRole('button', { name: 'Porzuć' }));
+      expect(screen.getByRole('button', { name: 'Zaloguj się' })).toBeInTheDocument();
+      expect(screen.queryByLabelText('edycja')).not.toBeInTheDocument();
+      expect(screen.queryByText(/czekają/)).not.toBeInTheDocument();
     });
   });
 
