@@ -15,8 +15,8 @@ function osieWartosci(kod) {
     .map(m => ({ jsx: m[0], linia: kod.slice(0, m.index).split('\n').length }))
     .filter(({ jsx }) => !/\bdataKey=/.test(jsx) || /\btype=(?:"number"|\{'number'\})/.test(jsx));
 }
-// Formaty osi: kwoty w całej aplikacji; `naOsi` tylko w module Prąd (kWh i wskaźniki).
-const FORMATY = { kwota: ['formatOsKwot'], prad: ['formatOsKwot', 'naOsi'] };
+// Formaty osi: kwoty w całej aplikacji; `naOsi` tylko w module Prąd (kWh, wskaźniki, °C).
+const FORMATY = { kwota: ['formatOsKwot'], prad: ['formatOsKwot', 'naOsi', 'naOsiTemperatury'] };
 const formatyDla = (plik) => (plik.split(path.sep).join('/').startsWith('components/prad/') ? FORMATY.prad : FORMATY.kwota);
 const bezFormatu = (kod, formaty = FORMATY.kwota) => osieWartosci(kod).filter(({ jsx }) => !formaty.includes(jsx.match(/\btickFormatter=\{(\w+)\}/)?.[1]));
 

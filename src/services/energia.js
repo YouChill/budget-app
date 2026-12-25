@@ -1,6 +1,6 @@
 import { db } from '../lib/supabase';
 import { fetchAll } from '../lib/fetchAll';
-import { getUserProfile, handleAuthError } from './api';
+import { getHouseholdId, getUserProfile, handleAuthError } from './api';
 
 // Dane modułu Prąd: widoki z #168, funkcje modelu z #169 i tabele schematu
 // `energia`. Błąd zawsze wychodzi na zewnątrz — widok pokazuje komunikat, nie zera.
@@ -129,9 +129,12 @@ const TABELE = {
   faktury: () => db.energia.from('faktury'),
 };
 
-/** Dodaje wpis albo — z `id` — zmienia podane pola istniejącego. */
-export async function zapiszWpis(tabela, pola, id = null) {
-  const household_id = await gospodarstwo();
+/**
+ * Dodaje wpis albo — z `id` — zmienia podane pola istniejącego. `autor` to
+ * zalogowany w chwili kliknięcia: po zmianie konta zapis rzuca ZmianaKonta (#200).
+ */
+export async function zapiszWpis(tabela, pola, id = null, autor = undefined) {
+  const household_id = await getHouseholdId(autor);
   const zapisane = wynik(await (id
     ? TABELE[tabela]().update(pola).eq('id', id).eq('household_id', household_id).select('id')
     : TABELE[tabela]().insert({ ...pola, household_id }).select('id')));
@@ -139,6 +142,7 @@ export async function zapiszWpis(tabela, pola, id = null) {
   if (!zapisane.length) throw Object.assign(new Error('Wpis już nie istnieje'), { code: 'BRAK_WPISU' });
 }
 
-export async function usunWpis(tabela, id) {
-  wynik(await TABELE[tabela]().delete().eq('id', id).eq('household_id', await gospodarstwo()).select('id'));
+export async function usunWpis(tabela, id, autor = undefined) {
+  const household_id = await getHouseholdId(autor);
+  wynik(await TABELE[tabela]().delete().eq('id', id).eq('household_id', household_id).select('id'));
 }

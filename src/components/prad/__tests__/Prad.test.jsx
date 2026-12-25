@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { DZIS, modelZwrotu, odpowiedziBazy } from '../../../test/atrapaEnergii';
@@ -31,9 +31,10 @@ vi.mock('../../../lib/supabase', async () => {
   };
   return mockSupabase({ from: zapytanie, rpc: odpowiedz });
 });
-vi.mock('../../../services/api', async (oryginal) => ({ ...(await oryginal()), getUserProfile: async () => ({ household_id: 'h1' }) }));
+vi.mock('../../../services/api', async (oryginal) => ({ ...(await oryginal()), getUserProfile: async () => ({ household_id: 'h1' }), getHouseholdId: async () => 'h1' }));
 
 import { ToastProvider } from '../../../contexts/ToastContext';
+import { ustawBiezacego } from '../../../lib/wlasciciel';
 import Prad from '../Prad';
 
 const renderuj = (widok, adres = '/') => render(<ToastProvider><MemoryRouter initialEntries={[adres]}><Prad widok={widok} /></MemoryRouter></ToastProvider>);
@@ -52,7 +53,13 @@ beforeEach(() => {
   baza.zapisy = [];
   vi.useFakeTimers({ now: new Date(`${DZIS}T12:00:00Z`), toFake: ['Date'] });
 });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(async () => {
+  vi.useRealTimers();
+  cleanup();
+  // Cofnięcie wpisu zamkniętego okna jest asynchroniczne — nie może wpaść do następnego testu.
+  await waitFor(() => expect(window.history.state?.modal).toBeFalsy());
+  await new Promise(r => setTimeout(r, 20));
+});
 
 describe('Pulpit', () => {
   it('kafelki pokazują wynik modelu zwrotu', async () => {
@@ -500,6 +507,23 @@ describe('formularz wpisu', () => {
     await zapisz(okno);
     expect((await okno.findByRole('alert')).textContent).toMatch(tresc);
     expect(okno.getByRole('button', { name: 'Zapisz' })).toBeEnabled();
+  });
+
+  it.each([['udany', null], ['nieudany', { code: '23514', message: 'x' }]])('zmiana konta w trakcie: %s zapis nie pokazuje komunikatu następnej osobie', async (_, wynik) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    ustawBiezacego('A');
+    try {
+      const pusc = wstrzymaj();
+      baza.bladZapisu = wynik;
+      const okno = await otworz('prad-dziennik', EDYTUJ);
+      await zapisz(okno);
+      ustawBiezacego('B');
+      await pusc();
+      expect(screen.queryByText('Zmiany zapisane')).not.toBeInTheDocument();
+      expect(screen.queryByText(/^Baza odrzuciła/)).not.toBeInTheDocument();
+    } finally {
+      ustawBiezacego(undefined);
+    }
   });
 
   it('po powtórzonym numerze lista się odświeża, a okno zostaje', async () => {

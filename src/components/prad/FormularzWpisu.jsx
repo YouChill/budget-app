@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as api from '../../services/energia';
 import { useToast } from '../../contexts/ToastContext';
+import { biezacyUzytkownik } from '../../lib/wlasciciel';
 import { logger } from '../../utils/logger';
 import Button from '../Button';
 import ConfirmDialog from '../ConfirmDialog';
@@ -77,12 +78,14 @@ export default function FormularzWpisu({ tabela, tytul, id = null, poczatkowe, p
   };
 
   const wykonaj = async (operacja, potwierdzenie, wartosci) => {
+    const autor = biezacyUzytkownik(); // przed pierwszym await — wpis jest jego
     setTrwa(true);
     setBlad(null);
     try {
-      await operacja();
+      await operacja(autor);
     } catch (err) {
       logger.warn('Prad', `Nie udało się zapisać: ${tabela}`, err);
+      if (biezacyUzytkownik() !== autor) return; // komunikat zobaczyłby ktoś inny
       if (nieaktualnaLista(err)) onZmiana();
       if (otwartyRef.current) {
         setBlad(komunikat(err, wartosci));
@@ -92,6 +95,7 @@ export default function FormularzWpisu({ tabela, tytul, id = null, poczatkowe, p
       }
       return;
     }
+    if (biezacyUzytkownik() !== autor) return;
     addToast(potwierdzenie);
     onZmiana();
     // Okno zamknięte przyciskiem „wstecz": nie zamykamy tego, które otwarto po nim.
@@ -116,13 +120,13 @@ export default function FormularzWpisu({ tabela, tytul, id = null, poczatkowe, p
     // Przy edycji nietknięte daty zostają w bazie takie, jakie były (np. z sekundami).
     const nietkniete = id ? pola.filter(p => DATY[p.typ] && teksty[p.nazwa] === naStarcie[p.nazwa]).map(p => p.nazwa) : [];
     const rekord = () => Object.fromEntries(Object.entries(doBazy(wartosci)).filter(([nazwa]) => !nietkniete.includes(nazwa)));
-    return wykonaj(() => api.zapiszWpis(tabela, rekord(), id), id ? 'Zmiany zapisane' : 'Wpis dodany', wartosci);
+    return wykonaj((autor) => api.zapiszWpis(tabela, rekord(), id, autor), id ? 'Zmiany zapisane' : 'Wpis dodany', wartosci);
   };
 
   const usun = () => {
     setPytaOUsuniecie(false);
-    wykonaj(async () => {
-      await api.usunWpis(tabela, id);
+    wykonaj(async (autor) => {
+      await api.usunWpis(tabela, id, autor);
       usunietyRef.current = true;
     }, 'Wpis usunięty');
   };

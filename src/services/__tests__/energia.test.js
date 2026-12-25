@@ -12,7 +12,7 @@ vi.mock('../../lib/supabase', async () => {
   };
   return mockSupabase({ from: zapytanie, rpc: async (nazwa) => baza.odpowiedz(nazwa) });
 });
-vi.mock('../api', async (oryginal) => ({ ...(await oryginal()), getUserProfile: vi.fn(async () => ({ household_id: 'h1' })) }));
+vi.mock('../api', async (oryginal) => ({ ...(await oryginal()), getUserProfile: vi.fn(async () => ({ household_id: 'h1' })), getHouseholdId: async () => 'h1' }));
 
 import * as energia from '../energia';
 
