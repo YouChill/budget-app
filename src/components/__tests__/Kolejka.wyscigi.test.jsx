@@ -133,6 +133,23 @@ describe('zatwierdzanie w toku', () => {
     expect(api.zatwierdzKolejke.mock.lastCall[0][0].transakcja).toMatchObject({ osoba: 'Ola', kategoria: 'Transport' });
   });
 
+  it('błąd po częściowym zapisie: zapisane wiersze znikają, reszta wraca do edycji', async () => {
+    const onZmiana = vi.fn();
+    await otworz({ onZmiana });
+    api.zatwierdzKolejke.mockRejectedValue(new Error('sieć'));
+    nowe = nowe.slice(1); // Biedronka zapisana, odpowiedź zginęła
+    const odswiezenie = odroczona();
+    api.getKolejka.mockReturnValue(odswiezenie.obietnica);
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('sieć');
+    zablokowany('BIEDRONKA'); // jeszcze nie wiadomo, czy zapisana
+    await odswiezenie.zwolnij(nowe);
+    niema('BIEDRONKA');
+    odblokowany('ORLEN');
+    expect(screen.getByRole('alert')).toHaveTextContent('1 z 2');
+    expect(onZmiana).toHaveBeenCalled();
+  });
+
   it('zatwierdzone wiersze znikają od razu, bez czekania na odświeżenie listy', async () => {
     api.zatwierdzKolejke.mockResolvedValue(wynikZatwierdzenia('bie', 'orl'));
     await otworz();
