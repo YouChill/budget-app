@@ -18,7 +18,19 @@ class BrakPliku(BladFormatu):
     """Pliku nie ma albo nie da się go odczytać."""
 
 
-def bajty(sciezka: Path | str) -> bytes:
+@dataclass(frozen=True)
+class TrescCsv:
+    """CSV pobrany z sieci — parsery czytają go tak samo jak plik z dysku (#167)."""
+    name: str
+    dane: bytes
+
+    def __str__(self) -> str:
+        return self.name
+
+
+def bajty(sciezka: Path | str | TrescCsv) -> bytes:
+    if isinstance(sciezka, TrescCsv):
+        return sciezka.dane
     try:
         return Path(sciezka).read_bytes()
     except FileNotFoundError as e:
@@ -63,7 +75,7 @@ def miesiac(tekst: str) -> date:
     return date(int(m[1]), int(m[2]), 1)
 
 
-def _tekst(sciezka: Path | str) -> str:
+def _tekst(sciezka: Path | str | TrescCsv) -> str:
     raw = bajty(sciezka)
     for kod in ("utf-8-sig", "cp1250"):
         try:
@@ -99,7 +111,7 @@ class Tabela:
         return None
 
 
-def wczytaj_csv(sciezka: Path | str, pierwsza_kolumna: str | None = None) -> Tabela:
+def wczytaj_csv(sciezka: Path | str | TrescCsv, pierwsza_kolumna: str | None = None) -> Tabela:
     """Wczytuje CSV z separatorem ';' lub ',' (wykrywanym z nagłówka).
 
     `pierwsza_kolumna` — pomija wiersze (tytuł, opis z arkusza) aż do wiersza,

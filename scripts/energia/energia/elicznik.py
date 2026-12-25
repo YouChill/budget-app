@@ -32,7 +32,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from .czas import etykieta, godzin_w_dobie, lokalna_doba, przelicz_dobe
-from .pliki import BladFormatu, BrakPliku, data as parsuj_date, komorka, liczba, wczytaj_csv
+from .pliki import BladFormatu, BrakPliku, TrescCsv, data as parsuj_date, komorka, liczba, wczytaj_csv
 
 # Wartości po bilansowaniu godzinowym są dopiero od tej daty (#166).
 BILANSOWANIE_OD = date(2022, 4, 1)
@@ -57,7 +57,8 @@ class SzacunkiArkusza:
     godzin_w_arkuszu: Decimal = Decimal(0)                            # suma z arkusza (wszystkie doby)
     oznaczone_godziny: int = 0                                        # godzin, którym arkusz nadał szacunek
     pelne: list[date] = field(default_factory=list)                   # liczba ≥ godzin doby w imporcie
-    czesciowe: dict[date, Decimal] = field(default_factory=dict)      # oznaczone z nadmiarem: doba → liczba z arkusza
+    czesciowe: dict[date, Decimal] = field(default_factory=dict)      # mniej niż doba: doba → liczba z arkusza
+    oznaczone_w_dobie: dict[date, int] = field(default_factory=dict)  # doba → godziny faktycznie oznaczone
     z_surowych: list[date] = field(default_factory=list)              # cała doba w surowym eksporcie — arkusz pominięty
     bez_wierszy: list[date] = field(default_factory=list)             # szacunek w arkuszu, brak doby w imporcie
 
@@ -176,6 +177,13 @@ def wczytaj_surowe(sciezki: list[Path | str], semantyka: str = "koniec",
         pliki = sorted((Path(s) for s in sciezki), key=lambda p: (os.path.getmtime(p), str(p)))
     except OSError as e:
         raise BrakPliku(f"{e.filename} — nie ma takiego pliku; bez surowych eksportów pomiń --elicznik-surowe") from e
+    return wczytaj_surowe_kolejno(pliki, semantyka, status_odczytu)
+
+
+def wczytaj_surowe_kolejno(pliki: list[Path | TrescCsv], semantyka: str = "koniec",
+                           status_odczytu: str = STATUS_ODCZYTU) -> WynikElicznika:
+    """Jak `wczytaj_surowe`, ale kolejność (od najstarszego) podaje wywołujący — także
+    dla treści pobranej z sieci (`TrescCsv`)."""
     najlepszy: dict[tuple[datetime, str], tuple[bool, int, Decimal | None]] = {}
     wynik = WynikElicznika(godziny=[])
     konflikty: set[tuple[datetime, str]] = set()
@@ -225,6 +233,31 @@ def wczytaj_surowe(sciezki: list[Path | str], semantyka: str = "koniec",
     wynik.doby_z_surowych = {lokalna_doba(g.od) for g in wynik.godziny}
     _zastosuj_reguly(wynik)
     return wynik
+
+
+def ogranicz(wynik: WynikElicznika, od: date | None, do: date) -> int:
+    """Zostawia doby z zakresu [od, do]; zwraca liczbę odrzuconych godzin (#167)."""
+    def w_zakresie(d: date) -> bool:
+        return (od is None or d >= od) and d <= do
+    przed = len(wynik.godziny)
+    wynik.godziny = [g for g in wynik.godziny if w_zakresie(lokalna_doba(g.od))]
+    wynik.bledne_doby = {d: p for d, p in wynik.bledne_doby.items() if w_zakresie(d)}
+    wynik.doby_bez_odczytu = [d for d in wynik.doby_bez_odczytu if w_zakresie(d)]
+    wynik.doby_same_zera = [d for d in wynik.doby_same_zera if w_zakresie(d)]
+    return przed - len(wynik.godziny)
+
+
+def puste_godziny(wynik: WynikElicznika) -> int:
+    """Godzina z poborem i oddaniem = 0, w której wartości po bilansowaniu są zerem albo ich
+    nie ma, to brak odczytu → wszystkie cztery NULL (#167, #206).
+
+    Tylko dla synchronizacji: świeża doba bywa gotowa częściowo, a zapisane zera
+    wyglądałyby jak odczyt i nikt by ich nie uzupełnił. Import historii zostawia 0.
+    Zwraca liczbę takich godzin."""
+    puste = [g for g in wynik.godziny if g.pobor == 0 and g.oddanie == 0
+             and not g.pobor_bil and not g.oddanie_bil]
+    _wyczysc(puste)
+    return len(puste)
 
 
 def nieznane_statusy(wynik: WynikElicznika, status_odczytu: str = STATUS_ODCZYTU) -> dict[str, int]:
@@ -278,7 +311,7 @@ def oznacz_szacunki_z_arkusza(wynik: WynikElicznika, godzin_szacowanych: dict[da
     """Flaga szacunku dla godzin bez surowego eksportu (decyzja właściciela 2026-12-25).
 
     Arkusz ma tylko liczbę godzin szacowanych na dobę, nie wiadomo których — więc
-    każda liczba > 0 oznacza całą dobę (częściowe osobno w raporcie, „z nadmiarem”).
+    każda liczba > 0 oznacza całą dobę (częściowe osobno w raporcie, z liczbą oznaczonych).
     Godziny z surowego eksportu zachowują status z eksportu.
     Wywoływać po `scal`.
     """
@@ -302,6 +335,8 @@ def oznacz_szacunki_z_arkusza(wynik: WynikElicznika, godzin_szacowanych: dict[da
             s.czesciowe[dzien] = n
         for g in do_oznaczenia:
             g.szacunek = True
+        if do_oznaczenia:
+            s.oznaczone_w_dobie[dzien] = len(do_oznaczenia)
         s.oznaczone_godziny += len(do_oznaczenia)
 
 

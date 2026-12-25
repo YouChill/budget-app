@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
 import * as api from '../services/api';
 import { logger } from '../utils/logger';
+import { useDaneOkresu } from './useDaneOkresu';
 
 const iso = (rok, miesiac, dzien) =>
   `${rok}-${String(miesiac).padStart(2, '0')}-${String(dzien).padStart(2, '0')}`;
@@ -8,28 +8,24 @@ const iso = (rok, miesiac, dzien) =>
 /**
  * Liczniki kolejki importu (#132): wszystkie operacje w statusie 'nowy'
  * (pozycja w pasku) i te z oglądanego miesiąca (baner „sumy są
- * niepełne"). null = baza bez migracji kolejki albo offline.
+ * niepełne"). null = baza bez migracji kolejki, offline albo jeszcze nie
+ * pobrano (licznik miesiąca — dla tego miesiąca).
  */
 export function useKolejkaLicznik({ month, year, enabled = true }) {
-  const [liczniki, setLiczniki] = useState({ wszystkie: null, wMiesiacu: null });
-
-  const refresh = useCallback(async () => {
-    try {
+  const { dane, ostatnie, refresh } = useDaneOkresu({
+    klucz: `${year}-${month}`,
+    pobierz: async () => {
       const ostatni = new Date(Date.UTC(year, month, 0)).getUTCDate();
       const [wszystkie, wMiesiacu] = await Promise.all([
         api.getLicznikKolejki(),
         api.getLicznikKolejki({ od: iso(year, month, 1), do: iso(year, month, ostatni) }),
       ]);
-      setLiczniki({ wszystkie, wMiesiacu });
-    } catch (err) {
-      logger.warn('useKolejkaLicznik', 'Nie udało się pobrać licznika kolejki', err);
-    }
-  }, [month, year]);
+      return { wszystkie, wMiesiacu };
+    },
+    onError: (err) => logger.warn('useKolejkaLicznik', 'Nie udało się pobrać licznika kolejki', err),
+    enabled,
+  });
 
-  useEffect(() => {
-    if (!enabled) return;
-    refresh();
-  }, [enabled, refresh]);
-
-  return { ...liczniki, refresh };
+  // Licznik całej kolejki nie zależy od miesiąca, więc nie znika przy zmianie.
+  return { wszystkie: ostatnie?.wszystkie ?? null, wMiesiacu: dane?.wMiesiacu ?? null, refresh };
 }
