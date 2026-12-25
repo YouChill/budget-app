@@ -8,7 +8,7 @@
  * duplikaty budżetów wspólnych (osoba = NULL) i rocznych (miesiac = NULL).
  *
  * Osobny plik od api.test.js, bo tamtejszy mock zwraca świeży obiekt przy każdym
- * wywołaniu supabase.from() — nie da się na nim asertować argumentów upsert.
+ * wywołaniu from() — nie da się na nim asertować argumentów upsert.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
@@ -40,20 +40,17 @@ function makeChain(table) {
   return chain;
 }
 
-vi.mock('../../lib/supabase', () => ({
-  supabase: {
-    auth: {
-      getSession: vi.fn(() =>
-        Promise.resolve({ data: { session: { user: { id: USER_ID } } }, error: null })
-      ),
-    },
-    from: vi.fn(table => {
+vi.mock('../../lib/supabase', async () => {
+  const { mockSupabase } = await import('../../test/mocks/supabase');
+  return mockSupabase({
+    getSession: () => Promise.resolve({ data: { session: { user: { id: USER_ID } } }, error: null }),
+    from: (table, schemat) => {
       const chain = makeChain(table);
-      state.chains[table] = chain;
+      state.chains[`${schemat}.${table}`] = chain;
       return chain;
-    }),
-  },
-}));
+    },
+  });
+});
 
 let setBudget;
 
@@ -64,8 +61,8 @@ beforeEach(async () => {
 });
 
 function upsertCall() {
-  const call = state.chains.budzety.calls.find(c => c[0] === 'upsert');
-  expect(call, 'setBudget powinien wywołać upsert na tabeli budzety').toBeDefined();
+  const call = state.chains['budzet.budzety'].calls.find(c => c[0] === 'upsert');
+  expect(call, 'setBudget powinien wywołać upsert na budzet.budzety').toBeDefined();
   const [, record, options] = call;
   return { record, options };
 }

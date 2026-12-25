@@ -69,13 +69,21 @@ psql -U postgres -h xxxxxxxxxxxxx.supabase.co -d postgres
 
 ### 4. Sprawdź tabele
 
-Przejdź do **Table Editor** w Supabase — powinieneś zobaczyć tabele:
-- `profiles`
-- `households`
-- `kategorie`
-- `osoby`
-- `transakcje`
-- `budgets`
+Przejdź do **Table Editor** w Supabase (schemat wybierasz z listy nad tabelami).
+Po wykonaniu wszystkich migracji, razem z `supabase/migrations/` (README →
+„Nowa migracja”), powinieneś zobaczyć:
+
+- schemat `public` (część wspólna): `public.profiles`, `public.households`
+- schemat `budzet` (moduł wydatków): `budzet.kategorie`, `budzet.osoby`,
+  `budzet.transakcje`, `budzet.transakcje_dowody`, `budzet.budzety`,
+  `budzet.zobowiazania`, `budzet.kontrahenci_aliasy`,
+  `budzet.reguly_rozpoznawania`, `budzet.category_rules`
+
+Migracje z `migration/` tworzą tabele w `public`; do `budzet` przenosi je
+`supabase/migrations/20261209120000_schemat_budzet.sql`. Aplikacja łączy się
+ze schematem `budzet`, więc musi on być na liście **Project Settings → Data API →
+Exposed schemas** — inaczej zapytania kończą się błędem `PGRST106`
+(README → „Schematy budzet i energia”).
 
 ### 5. Gospodarstwo (household) — tworzone automatycznie
 

@@ -4,7 +4,8 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 // Kreator importu zapisuje wyciąg do kolejki (#131): plik → mapowanie +
 // osoba → kolejka_dodaj → podsumowanie. Bez kategoryzacji i bez localStorage.
 
-vi.mock('../../lib/supabase', () => ({ supabase: { from: vi.fn(), auth: { getSession: vi.fn() } } }));
+vi.mock('../../lib/supabase', async () =>
+  (await import('../../test/mocks/supabase')).mockSupabase());
 const api = vi.hoisted(() => ({
   getAliasyKontrahentow: vi.fn(),
   hmacRachunkow: vi.fn(),

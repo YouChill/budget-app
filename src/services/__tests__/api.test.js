@@ -1,28 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-// Musi być przed importem supabase — vi.mock jest hoistowany przez vitest
-vi.mock('../../lib/supabase', () => ({
-  supabase: {
-    from: vi.fn(() => ({
-      select: vi.fn().mockReturnThis(),
-      insert: vi.fn().mockReturnThis(),
-      update: vi.fn().mockReturnThis(),
-      delete: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      gte: vi.fn().mockReturnThis(),
-      lt: vi.fn().mockReturnThis(),
-      order: vi.fn().mockReturnThis(),
-      is: vi.fn().mockReturnThis(),
-      single: vi.fn(),
-      upsert: vi.fn().mockReturnThis(),
-      limit: vi.fn().mockReturnThis(),
-    })),
-    auth: {
-      getUser: vi.fn(),
-    },
-  },
-}));
-
 describe('API Service - Transakcje', () => {
   beforeEach(() => {
     vi.clearAllMocks();

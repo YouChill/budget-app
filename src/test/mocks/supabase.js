@@ -1,33 +1,46 @@
 import { vi } from 'vitest';
 
-const mockChain = {
-  select: vi.fn().mockReturnThis(),
-  insert: vi.fn().mockReturnThis(),
-  update: vi.fn().mockReturnThis(),
-  delete: vi.fn().mockReturnThis(),
-  eq: vi.fn().mockReturnThis(),
-  gte: vi.fn().mockReturnThis(),
-  lt: vi.fn().mockReturnThis(),
-  order: vi.fn().mockReturnThis(),
-  is: vi.fn().mockReturnThis(),
-  single: vi.fn(),
-  upsert: vi.fn().mockReturnThis(),
-};
-
-export const supabase = {
-  from: vi.fn(() => mockChain),
-  auth: {
-    getSession: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
-    getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: null }),
-    signInWithPassword: vi.fn().mockResolvedValue({ data: { session: null, user: null }, error: null }),
-    signUp: vi.fn().mockResolvedValue({ data: { session: null, user: null }, error: null }),
-    signOut: vi.fn().mockResolvedValue({ error: null }),
-    resetPasswordForEmail: vi.fn().mockResolvedValue({ data: {}, error: null }),
-    onAuthStateChange: vi.fn(() => ({
-      data: { subscription: { unsubscribe: vi.fn() } }
-    })),
+/** Schemat → tabele i RPC, które wolno wołać z frontu. `public` = część wspólna. */
+export const OBIEKTY = {
+  public: { tabele: ['profiles', 'households'], rpc: [] },
+  budzet: {
+    tabele: [
+      'transakcje', 'transakcje_dowody', 'budzety', 'kategorie', 'osoby',
+      'category_rules', 'reguly_rozpoznawania', 'kontrahenci_aliasy', 'zobowiazania',
+    ],
+    rpc: [
+      'importuj_transakcje', 'istniejace_odciski', 'kolejka_dodaj',
+      'kolejka_zatwierdz', 'match_category_rules',
+    ],
   },
 };
 
-vi.mock('../../lib/supabase', () => ({ supabase }));
-
+/**
+ * Atrapa modułu src/lib/supabase.js ({ supabase, db }) znająca schematy.
+ * Tabela albo RPC wołane przez zły schemat rzuca błąd — atrapa nie może
+ * przepuścić `supabase.from('transakcje')`, bo po #164 na produkcji by padło.
+ *
+ *   vi.mock('../../lib/supabase', async () =>
+ *     (await import('../../test/mocks/supabase')).mockSupabase({ from: … }));
+ *
+ * `from(tabela, schemat)` i `rpc(nazwa, argumenty, schemat)` dostają schemat.
+ */
+export function mockSupabase({ from = () => ({}), rpc = async () => ({ data: null, error: null }), getSession } = {}) {
+  const klient = (schemat) => ({
+    from: vi.fn((tabela) => {
+      if (!OBIEKTY[schemat]?.tabele.includes(tabela)) throw new Error(`Tabela ${tabela} wołana przez schemat ${schemat}`);
+      return from(tabela, schemat);
+    }),
+    rpc: vi.fn((nazwa, argumenty) => {
+      if (!OBIEKTY[schemat]?.rpc.includes(nazwa)) throw new Error(`RPC ${nazwa} wołane przez schemat ${schemat}`);
+      return rpc(nazwa, argumenty, schemat);
+    }),
+  });
+  return {
+    supabase: {
+      ...klient('public'),
+      auth: { getSession: getSession ?? vi.fn(async () => ({ data: { session: null }, error: null })) },
+    },
+    db: { budzet: klient('budzet'), energia: klient('energia') },
+  };
+}

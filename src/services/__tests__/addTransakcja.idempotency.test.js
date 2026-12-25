@@ -3,7 +3,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const insert = vi.fn();
 let insertResult;
 
-vi.mock('../../lib/supabase', () => {
+vi.mock('../../lib/supabase', async () => {
+  const { mockSupabase } = await import('../../test/mocks/supabase');
   const profileChain = {
     select: () => profileChain,
     eq: () => profileChain,
@@ -14,12 +15,10 @@ vi.mock('../../lib/supabase', () => {
     select: () => txChain,
     single: () => Promise.resolve(insertResult),
   };
-  return {
-    supabase: {
-      auth: { getSession: () => Promise.resolve({ data: { session: { user: { id: 'u1' } } }, error: null }) },
-      from: (table) => (table === 'profiles' ? profileChain : txChain),
-    },
-  };
+  return mockSupabase({
+    getSession: () => Promise.resolve({ data: { session: { user: { id: 'u1' } } }, error: null }),
+    from: (table) => (table === 'profiles' ? profileChain : txChain),
+  });
 });
 
 import { addTransakcja } from '../api';

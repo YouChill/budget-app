@@ -2,14 +2,12 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const state = { userId: 'u1', profileCalls: 0, fail: false };
 
-vi.mock('../../lib/supabase', () => ({
-  supabase: {
-    auth: {
-      getSession: () => Promise.resolve({
-        data: { session: state.userId ? { user: { id: state.userId } } : null },
-        error: null,
-      }),
-    },
+vi.mock('../../lib/supabase', async () =>
+  (await import('../../test/mocks/supabase')).mockSupabase({
+    getSession: () => Promise.resolve({
+      data: { session: state.userId ? { user: { id: state.userId } } : null },
+      error: null,
+    }),
     from: () => {
       const chain = {
         select: () => chain,
@@ -22,8 +20,7 @@ vi.mock('../../lib/supabase', () => ({
       };
       return chain;
     },
-  },
-}));
+  }));
 
 import { getUserProfile, clearProfileCache } from '../api';
 
