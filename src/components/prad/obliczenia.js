@@ -135,34 +135,45 @@ const wgSezonu = (wiersze, pole) => {
 const iloraz = (a, b) => (b > 0 ? a / b : null);
 const suma = (wiersze, f) => wiersze.reduce((s, w) => s + Number(f(w)), 0);
 
+const MIN_MIESIECY_PV = 3;
+
 /**
  * Produkcja z 1 kWp na nasłonecznienie, sezon do sezonu. Liczona z miesięcy
  * (każdy podzielony przez swoją moc), więc rozbudowa instalacji nie podnosi
  * wyniku. Tylko pełne miesiące pracy, od `poczatek`.
+ * Do wskaźnika i autokonsumpcji nie wchodzą miesiące, w których moc zmieniła się
+ * po 1. dniu, ani te z oddaniem większym niż produkcja (odczyt niewiarygodny).
+ * Poniżej 3 takich miesięcy wynik jest pusty; kWh zostają zawsze.
  */
-export function produkcjaPv(miesieczne, poczatek) {
+export function produkcjaPv(miesieczne, moce, poczatek) {
   if (!poczatek) return [];
+  const zmianaMocy = new Set(moce.filter(m => !m.od.endsWith('-01')).map(m => m.od.slice(0, 7)));
+  const wiarygodny = (m) => !zmianaMocy.has(m.miesiac.slice(0, 7)) && !(Number(m.oddanie_kwh) > Number(m.produkcja_kwh));
   const zProdukcja = miesieczne.filter(m => m.miesiac >= poczatek && m.produkcja_kwh != null);
   return wgSezonu(zProdukcja, 'miesiac').map(([sezon_od, w]) => {
-    const zeSloncem = w.filter(m => m.uzysk_kwh_kwp != null && m.produkcja_na_naslonecznienie != null);
-    const zAuto = w.filter(m => m.autokonsumpcja_kwh != null);
+    const pewne = w.filter(wiarygodny);
+    const zeSloncem = pewne.filter(m => m.uzysk_kwh_kwp != null && m.produkcja_na_naslonecznienie != null);
+    const zAuto = pewne.filter(m => m.autokonsumpcja_kwh != null);
     const produkcjaAuto = suma(zAuto, m => m.produkcja_kwh);
     return {
       sezon_od, sezon: nazwaSezonu(sezon_od), miesiace: w.length, miesiaceAuto: zAuto.length, miesiaceWskaznika: zeSloncem.length,
       produkcja: suma(w, m => m.produkcja_kwh),
       uzysk: w.some(m => m.uzysk_kwh_kwp == null) ? null : suma(w, m => m.uzysk_kwh_kwp),
-      wskaznik: iloraz(suma(zeSloncem, m => m.uzysk_kwh_kwp), suma(zeSloncem, m => m.naslonecznienie_kwh_m2)),
-      autoProc: produkcjaAuto > 0 ? (100 * suma(zAuto, m => m.autokonsumpcja_kwh)) / produkcjaAuto : null,
+      // Miesiące z pełną produkcją, z zapasem na jeden pominięty przy rozbudowie.
+      pelny: w.length === 12 && zeSloncem.length >= 11,
+      wskaznik: zeSloncem.length < MIN_MIESIECY_PV ? null
+        : iloraz(suma(zeSloncem, m => m.uzysk_kwh_kwp), suma(zeSloncem, m => m.naslonecznienie_kwh_m2)),
+      autoProc: zAuto.length >= MIN_MIESIECY_PV && produkcjaAuto > 0 ? (100 * suma(zAuto, m => m.autokonsumpcja_kwh)) / produkcjaAuto : null,
     };
   });
 }
 
-const MIN_DNI_POROWNANIA = 30;
+const MIN_DNI_PV = 30;
 const PELNY_SEZON_DNI = 0.95 * 365;
 
 /**
  * Oddanie z 1 kWp na nasłonecznienie: doby z kompletem godzin, każda podzielona
- * przez moc z tego dnia. Zmiana w % porównuje te same dni roku w obu sezonach.
+ * przez moc z tego dnia; poniżej 30 dób wynik jest pusty. Zmiana w % porównuje te same dni roku w obu sezonach.
  */
 export function oddaniePv(dzienne, moce, poczatek) {
   if (!poczatek) return [];
@@ -177,9 +188,9 @@ export function oddaniePv(dzienne, moce, poczatek) {
       .filter(([, poprzedni]) => poprzedni);
     const [teraz, przed] = [0, 1].map(i => wskaznik(pary.map(p => p[i])));
     return {
-      sezon_od, sezon: nazwaSezonu(sezon_od), wskaznik: wskaznik(w), pelny: w.length >= PELNY_SEZON_DNI,
+      sezon_od, sezon: nazwaSezonu(sezon_od), wskaznik: w.length < MIN_DNI_PV ? null : wskaznik(w), pelny: w.length >= PELNY_SEZON_DNI,
       dniSzacowane: w.filter(d => d.godziny_szacowane > 0).length, dniPorownania: pary.length,
-      zmianaProc: pary.length >= MIN_DNI_POROWNANIA && przed > 0 ? 100 * (teraz / przed - 1) : null,
+      zmianaProc: pary.length >= MIN_DNI_PV && przed > 0 ? 100 * (teraz / przed - 1) : null,
     };
   });
 }

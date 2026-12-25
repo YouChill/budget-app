@@ -32,7 +32,7 @@ const ogrzewaniePrzy = (t, mnoznik) => (KRZYWA.a * t * t + KRZYWA.b * t + KRZYWA
 
 // Rozbudowa w środku sezonu 2022/23: moc rośnie, wydajność z 1 kWp nie.
 const URUCHOMIENIE = '2021-05-15';
-const MOCE = [{ od: URUCHOMIENIE, moc_kw: 4 }, { od: '2022-10-01', moc_kw: 6 }];
+const MOCE = [{ od: URUCHOMIENIE, moc_kw: 4 }, { od: '2022-10-12', moc_kw: 6 }];
 const moc = (data) => MOCE.findLast(m => m.od <= data).moc_kw;
 const WYDAJNOSC_PV = 0.85; // kWh z 1 kWp na kWh/m²
 

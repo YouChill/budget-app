@@ -256,6 +256,7 @@ describe('Wydajność', () => {
     const karta = async (tytul) => (await screen.findByRole('heading', { name: tytul })).closest('section');
     const produkcja = await karta('Fotowoltaika: produkcja na nasłonecznienie');
     expect(within(produkcja).getAllByRole('row').slice(1).map(w => w.cells[0].textContent)).toEqual(['2023/246 z 12 mies.', '2022/23', '2021/228 z 12 mies.', '2020/211 z 12 mies.']);
+    expect(tekst(within(produkcja).getByRole('row', { name: /^2020\/21/ }))).toMatch(/561140—$/);
     // Rozbudowa z 4 do 6 kWp w środku sezonu 2022/23 nie podnosi wskaźnika.
     expect(await kafelek('Produkcja z 1 kWp na nasłonecznienie, sezon 2023/24')).toContain('0,85');
     expect(await karta('Fotowoltaika: oddanie na nasłonecznienie (przybliżone)')).toBeInTheDocument();

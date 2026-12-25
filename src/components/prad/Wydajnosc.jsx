@@ -73,7 +73,6 @@ function Pompa({ dane }) {
   );
 }
 
-const zPelnaProdukcja = (s) => s.miesiaceWskaznika === 12;
 const JEDNOSTKA = 'kWh z 1 kWp na kWh/m²';
 
 /** Sezony z wpisaną produkcją: pełny obraz instalacji. */
@@ -82,11 +81,11 @@ function Produkcja({ dane }) {
   return (
     <>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <Kafelek tytul={`Produkcja z 1 kWp na nasłonecznienie, sezon ${s.sezon}`} wartosc={liczba(s.wskaznik, 2)} opis={s.wskaznik === null ? 'brak danych o nasłonecznieniu' : `miesiące z danymi: ${s.miesiaceWskaznika} z 12`} />
+        <Kafelek tytul={`Produkcja z 1 kWp na nasłonecznienie, sezon ${s.sezon}`} wartosc={liczba(s.wskaznik, 2)} opis={`miesiące w wyniku: ${s.miesiaceWskaznika} z 12${s.wskaznik === null ? ', potrzebne co najmniej 3' : ''}`} />
         <Kafelek tytul={`Autokonsumpcja, sezon ${s.sezon}`} wartosc={s.autoProc === null ? '—' : `${liczba(s.autoProc)}%`} opis="część produkcji zużyta od razu w domu" />
       </div>
       <Karta tytul="Fotowoltaika: produkcja na nasłonecznienie" opis="Ile kWh dał 1 kWp instalacji na każdą kWh/m² słońca. Rozbudowa nie zmienia tej miary">
-        <PorownanieSezonow opis="Produkcja z 1 kWp na nasłonecznienie" dane={dane} pole="wskaznik" pelny={zPelnaProdukcja} kolor={KOLORY.produkcja} jednostka={JEDNOSTKA} />
+        <PorownanieSezonow opis="Produkcja z 1 kWp na nasłonecznienie" dane={dane} pole="wskaznik" pelny={w => w.pelny} kolor={KOLORY.produkcja} jednostka={JEDNOSTKA} />
         <Tabela naglowki={['Sezon', 'Produkcja, kWh', 'kWh z 1 kWp', 'Autokonsumpcja']} wiersze={[...dane].reverse().map(w => ({
           id: w.sezon_od,
           komorki: [
@@ -97,7 +96,7 @@ function Produkcja({ dane }) {
             ),
           ],
         }))} />
-        <p className="mt-2 text-xs text-gray-500">Od pierwszego pełnego miesiąca po uruchomieniu instalacji.</p>
+        <p className="mt-2 text-xs text-gray-500">Od pierwszego pełnego miesiąca po uruchomieniu. Wskaźnik i autokonsumpcja pomijają miesiąc rozbudowy i wymagają co najmniej 3 miesięcy.</p>
       </Karta>
     </>
   );
@@ -133,8 +132,8 @@ const pobierz = async () => {
   const [sezony, miesieczne, instalacja] = await Promise.all([api.getWydajnosc(), api.getMiesieczne(), api.getInstalacjaPv()]);
   const poczatek = poczatekPv(instalacja);
   const dzienne = poczatek ? await api.getDzienne(poczatek) : [];
-  const produkcja = produkcjaPv(miesieczne, poczatek);
-  const zPelna = new Set(produkcja.filter(zPelnaProdukcja).map(s => s.sezon_od));
+  const produkcja = produkcjaPv(miesieczne, instalacja.moce, poczatek);
+  const zPelna = new Set(produkcja.filter(s => s.pelny).map(s => s.sezon_od));
   return {
     pompa: sezony.filter(s => s.ogrzewanie_kwh != null || s.cwu_kwh != null),
     produkcja,
