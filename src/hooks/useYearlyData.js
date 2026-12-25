@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as api from '../services/api';
 import {
   MONTHS_PL_SHORT,
@@ -8,25 +8,33 @@ import {
   calculateYoY,
 } from '../utils/calculations';
 
+const BRAK = [];
+
 // Single hook that owns all data-fetching + derived computations for the
 // yearly summary view. Returning everything as a flat object keeps the
 // rendering component focused on layout and keeps recharts/jsx separate
 // from data logic.
 export function useYearlyData(year) {
-  const [yearData, setYearData] = useState([]);
-  const [prevYearData, setPrevYearData] = useState([]);
-  const [compareYear, setCompareYear] = useState(null);
-  const [compareData, setCompareData] = useState([]);
+  // Dane trzymane razem z rokiem, którego dotyczą — nigdy nie są pokazywane pod
+  // innym, nawet przez jeden render po zmianie roku (#213).
+  const [bazowe, setBazowe] = useState(null); // { rok, dane, poprzednie }
+  const [wybor, setWybor] = useState(null); // { dla: rok bazowy, rok: porównywany }
+  const [porownywane, setPorownywane] = useState(null); // { rok, dane }
   const [availableYears, setAvailableYears] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isLoadingCompare, setIsLoadingCompare] = useState(false);
+
+  const isLoading = bazowe?.rok !== year;
+  const yearData = isLoading ? BRAK : bazowe.dane;
+  const prevYearData = isLoading ? BRAK : bazowe.poprzednie;
+
+  // Zmiana roku bazowego kasuje wybór roku do porównania.
+  const compareYear = wybor?.dla === year ? wybor.rok : null;
+  const setCompareYear = useCallback((rok) => setWybor({ dla: year, rok }), [year]);
+  const isLoadingCompare = compareYear !== null && porownywane?.rok !== compareYear;
+  const compareData = compareYear === null || isLoadingCompare ? BRAK : porownywane.dane;
 
   // Fetch base year + prev year + available years list
   useEffect(() => {
     let cancelled = false;
-    setIsLoading(true);
-    setCompareYear(null);
-    setCompareData([]);
 
     (async () => {
       try {
@@ -36,32 +44,31 @@ export function useYearlyData(year) {
           api.getAvailableYears().catch(() => [year]),
         ]);
         if (cancelled) return;
-        setYearData(data || []);
-        setPrevYearData(prevData || []);
+        setBazowe({ rok: year, dane: data || [], poprzednie: prevData || [] });
         setAvailableYears(years);
       } catch {
-        if (!cancelled) {
-          setYearData([]);
-          setPrevYearData([]);
-        }
-      } finally {
-        if (!cancelled) setIsLoading(false);
+        if (!cancelled) setBazowe({ rok: year, dane: [], poprzednie: [] });
       }
     })();
 
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      setBazowe(null);
+      setWybor(null);
+    };
   }, [year]);
 
   // Fetch compare year on demand
   useEffect(() => {
-    if (!compareYear) { setCompareData([]); return; }
+    if (compareYear === null) return;
     let cancelled = false;
-    setIsLoadingCompare(true);
     api.getTransakcjeForYear(compareYear)
-      .then(data => { if (!cancelled) setCompareData(data || []); })
-      .catch(() => { if (!cancelled) setCompareData([]); })
-      .finally(() => { if (!cancelled) setIsLoadingCompare(false); });
-    return () => { cancelled = true; };
+      .then(data => { if (!cancelled) setPorownywane({ rok: compareYear, dane: data || [] }); })
+      .catch(() => { if (!cancelled) setPorownywane({ rok: compareYear, dane: [] }); });
+    return () => {
+      cancelled = true;
+      setPorownywane(null);
+    };
   }, [compareYear]);
 
   // Derived — base year
