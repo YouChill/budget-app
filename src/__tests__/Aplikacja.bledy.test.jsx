@@ -1,0 +1,126 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { RouterProvider } from 'react-router/dom';
+
+// Nieudane pobranie w widokach Miesiąc i Rok (#219) i odświeżanie Roku (#220).
+const user = vi.hoisted(() => ({ id: 'u1', email: 'a@test' }));
+vi.mock('../contexts/AuthContext', () => ({
+  useAuth: () => ({ user, isAuthenticated: true, isLoading: false, isRecoveringPassword: false, logout: vi.fn() }),
+}));
+const kanal = vi.hoisted(() => ({ zmiana: null }));
+vi.mock('../lib/supabase', () => {
+  const channel = { on: (_z, _k, fn) => { kanal.zmiana = fn; return channel; }, subscribe: () => channel };
+  return { supabase: { channel: () => channel, removeChannel: vi.fn() } };
+});
+vi.mock('../services/api', () => ({
+  getAllData: vi.fn(),
+  getBudgets: vi.fn().mockResolvedValue([]),
+  getAvailableYears: vi.fn().mockResolvedValue([2026, 2025, 2024]),
+  getTransakcjeForYear: vi.fn(),
+  getUserProfile: vi.fn().mockResolvedValue({ household_id: 'h1' }),
+  getLicznikKolejki: vi.fn().mockResolvedValue(0),
+}));
+// Wykresy (recharts) nie są przedmiotem tego testu.
+vi.mock('../components/CategoryCharts', () => ({ default: () => null }));
+vi.mock('../components/yearly/OverviewTab', () => ({ default: ({ totalExpenses }) => <p>wydatki roku: {totalExpenses}</p> }));
+
+import * as api from '../services/api';
+import { ToastProvider } from '../contexts/ToastContext';
+import { trasy } from '../nawigacja/trasy';
+import { utworzRouter } from '../nawigacja/router';
+
+const tx = (data, kwota) => ({ id: data, data, typ: 'Wydatek', kwota, kategoria: 'Jedzenie', podkategoria: null, osoba: 'Osoba A', komentarz: null });
+const miesiac = { transakcje: [tx('2026-11-02', 40)], kategorie: { Wydatek: { Jedzenie: [] }, Przychód: {} }, osoby: ['Osoba A'] };
+const lata = (...zle) => api.getTransakcjeForYear.mockImplementation(rok =>
+  (zle.includes(rok) ? Promise.reject(new Error('500')) : Promise.resolve([tx(`${rok}-01-01`, rok - 2000)])));
+
+let router;
+const otworz = (adres) => {
+  window.history.pushState(null, '', adres);
+  router = utworzRouter(trasy);
+  return render(<ToastProvider><RouterProvider router={router} /></ToastProvider>);
+};
+const klik = (nazwa) => userEvent.click(screen.getByRole('button', { name: nazwa }));
+
+beforeEach(() => {
+  kanal.zmiana = null;
+  vi.clearAllMocks();
+  api.getAllData.mockResolvedValue(miesiac);
+  lata();
+});
+afterEach(() => {
+  cleanup();
+  router?.dispose();
+  vi.restoreAllMocks();
+});
+
+describe('Miesiąc', () => {
+  it('nieudane pobranie: komunikat zamiast zer, ponowienie wczytuje', async () => {
+    api.getAllData.mockRejectedValueOnce(new Error('500'));
+    otworz('/wydatki/miesiac/2026-11');
+    expect(await screen.findByText('Nie udało się wczytać tego miesiąca.')).toBeInTheDocument();
+    expect(screen.queryByText('Bilans')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    await klik('Spróbuj ponownie');
+    expect(await screen.findByText('Transakcje (1)')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('nieudane odświeżenie: dane zostają z ostrzeżeniem', async () => {
+    otworz('/wydatki/miesiac/2026-11');
+    await screen.findByText('Transakcje (1)');
+    await waitFor(() => expect(kanal.zmiana).not.toBeNull());
+    api.getAllData.mockRejectedValue(new Error('500'));
+    await act(async () => kanal.zmiana());
+    expect(await screen.findByText(/Nie udało się odświeżyć danych/)).toBeInTheDocument();
+    expect(screen.getByText('Transakcje (1)')).toBeInTheDocument();
+  });
+
+  it('bez sieci wczytany miesiąc ma dopisek, że może być nieaktualny', async () => {
+    otworz('/wydatki/miesiac/2026-11');
+    await screen.findByText('Transakcje (1)');
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    expect(screen.getByText('Brak połączenia — dane mogą być nieaktualne.')).toBeInTheDocument();
+    expect(screen.getByText('Transakcje (1)')).toBeInTheDocument();
+  });
+});
+
+describe('Rok', () => {
+  it('nieudane pobranie: komunikat zamiast zer, ponowienie wczytuje', async () => {
+    lata(2026);
+    otworz('/wydatki/rok/2026');
+    expect(await screen.findByText('Nie udało się wczytać tego roku.')).toBeInTheDocument();
+    lata();
+    await klik('Spróbuj ponownie');
+    expect(await screen.findByText('wydatki roku: 26')).toBeInTheDocument();
+  });
+
+  it('błąd poprzedniego i porównywanego roku jest nazwany', async () => {
+    lata(2025, 2024);
+    otworz('/wydatki/rok/2026');
+    expect(await screen.findByText('wydatki roku: 26')).toBeInTheDocument();
+    expect(screen.getByText(/Nie udało się wczytać roku 2025/)).toBeInTheDocument();
+    await klik('Porównanie lat');
+    await klik('2024');
+    expect(await screen.findByText('Nie udało się wczytać roku 2024.')).toBeInTheDocument();
+    expect(screen.queryByText('Zmiana wydatków')).not.toBeInTheDocument();
+  });
+
+  it('odświeża się po zmianie z innego urządzenia i po powrocie sieci', async () => {
+    otworz('/wydatki/rok/2026');
+    await screen.findByText('wydatki roku: 26');
+    await waitFor(() => expect(kanal.zmiana).not.toBeNull());
+    api.getTransakcjeForYear.mockResolvedValue([tx('2026-01-01', 77)]);
+    act(() => kanal.zmiana());
+    expect(await screen.findByText('wydatki roku: 77')).toBeInTheDocument();
+
+    const siec = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    api.getTransakcjeForYear.mockResolvedValue([tx('2026-01-01', 88)]);
+    siec.mockReturnValue(true);
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(await screen.findByText('wydatki roku: 88')).toBeInTheDocument();
+  });
+});

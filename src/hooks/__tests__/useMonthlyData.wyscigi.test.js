@@ -155,6 +155,23 @@ describe('useMonthlyData — kolejność odpowiedzi (#213)', () => {
     expect(result.current.kategorie).toEqual(nowsze);
   });
 
+  it('pusta odpowiedź sprzed zasiewu, która przyszła po nim, nie kasuje kategorii (#221)', async () => {
+    let zasiane;
+    api.seedDefaultKategorie.mockReturnValue(new Promise(ok => { zasiane = ok; }));
+    const puste = { Wydatek: {}, Przychód: {} };
+    const { result, rerender } = uruchom();
+    await oddaj('12/2026', dane('gru', puste));
+    rerender(LISTOPAD);
+    await act(async () => zasiane({ success: true, seeded: 1 }));
+    await oddaj('11/2026', dane('lis', puste));
+    expect(result.current.kategorie).toEqual(KATEGORIE);
+    expect(result.current.error).toBeNull();
+    // Pusty słownik z zapytania wysłanego po zasiewie jest prawdziwy.
+    act(() => { result.current.refresh(false); });
+    await oddaj('11/2026', dane('lis', puste));
+    expect(result.current.kategorie).toEqual(puste);
+  });
+
   it('nowe gospodarstwo: zmiana miesiąca w trakcie zasiewu nie gubi kategorii', async () => {
     let zasiane;
     api.seedDefaultKategorie.mockReturnValue(new Promise(ok => { zasiane = ok; }));

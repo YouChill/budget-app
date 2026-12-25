@@ -3,6 +3,7 @@ import {
 } from 'recharts';
 import { formatCurrency, calculateYoY } from '../../utils/calculations';
 import { formatOsKwot } from '../../utils/format';
+import { NieWczytano, Ostrzezenie } from '../BladPobrania';
 import {
   CalendarSearchIcon, LoaderIcon, MonthlyBarTooltip,
 } from './primitives';
@@ -13,6 +14,9 @@ export default function CompareTab({
   compareYear,
   setCompareYear,
   isLoadingCompare,
+  bladPorownania,
+  wczytanePorownanie,
+  onPonow,
   totalIncome,
   totalExpenses,
   compareTotalIncome,
@@ -53,8 +57,15 @@ export default function CompareTab({
             <span>Ładowanie danych porównawczych...</span>
           </div>
         </div>
+      ) : !wczytanePorownanie ? (
+        <NieWczytano czego={`roku ${compareYear}`} onPonow={onPonow} />
       ) : (
         <>
+          {bladPorownania && (
+            <Ostrzezenie onPonow={onPonow}>
+              Nie udało się odświeżyć roku {compareYear} — porównanie może być nieaktualne.
+            </Ostrzezenie>
+          )}
           <ChangeCards
             totalIncome={totalIncome}
             totalExpenses={totalExpenses}

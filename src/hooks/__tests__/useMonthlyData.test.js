@@ -12,6 +12,7 @@ vi.mock('../../utils/logger', () => ({
 
 import * as api from '../../services/api';
 import { logger } from '../../utils/logger';
+import { ustawBiezacego } from '../../lib/wlasciciel';
 import { useMonthlyData } from '../useMonthlyData';
 
 const setOnline = (online) => {
@@ -174,6 +175,70 @@ describe('useMonthlyData', () => {
       expect(result.current.isLoading).toBe(false);
     });
     expect(api.seedDefaultKategorie).not.toHaveBeenCalled();
+  });
+
+  describe('nieudane pobranie (#219, #221)', () => {
+    const KATEGORIE = { Wydatek: { Jedzenie: ['Lidl'] }, Przychód: {} };
+    const pelne = { transakcje: [{ id: '1' }], kategorie: KATEGORIE, osoby: ['Osoba A'] };
+    const uruchom = async () => {
+      const r = renderHook(() => useMonthlyData({ month: 1, year: 2026 }));
+      await waitFor(() => expect(r.result.current.isLoading).toBe(false));
+      return r.result;
+    };
+
+    it('błąd słowników zostawia ostatnio wczytane i jest widoczny', async () => {
+      api.getAllData.mockResolvedValue(pelne);
+      const result = await uruchom();
+      expect(result.current.error).toBeNull();
+      api.getAllData.mockResolvedValue({ transakcje: [{ id: '2' }], kategorie: null, osoby: null });
+      await act(() => result.current.refresh(false));
+      expect(result.current).toMatchObject({ kategorie: KATEGORIE, osoby: ['Osoba A'], zaladowane: true, niepobrany: false });
+      expect(result.current.transakcje).toEqual([{ id: '2' }]);
+      expect(result.current.error).toMatch(/kategorii lub osób/);
+      expect(api.seedDefaultKategorie).not.toHaveBeenCalled();
+    });
+
+    it('słowniki są gotowe dopiero, gdy wczytano oba', async () => {
+      api.getAllData.mockResolvedValue({ ...pelne, osoby: null });
+      const result = await uruchom();
+      expect(result.current).toMatchObject({ zaladowane: false, wczytany: true });
+      api.getAllData.mockResolvedValue({ ...pelne, kategorie: null });
+      await act(() => result.current.refresh(false));
+      expect(result.current).toMatchObject({ zaladowane: true, kategorie: KATEGORIE, osoby: ['Osoba A'] });
+    });
+
+    it('miesiąc bez danych jest niewczytany, także po dopisaniu transakcji offline', async () => {
+      api.getAllData.mockRejectedValue(new Error('500'));
+      const result = await uruchom();
+      expect(result.current).toMatchObject({ wczytany: false, niepobrany: true });
+      act(() => result.current.setTransakcje([{ id: 'offline' }]));
+      expect(result.current.wczytany).toBe(false);
+      api.getAllData.mockResolvedValue(pelne);
+      await act(() => result.current.refresh());
+      expect(result.current).toMatchObject({ wczytany: true, niepobrany: false });
+    });
+
+    it('nieudane odświeżenie zostawia dane i oznacza je jako niepobrane', async () => {
+      api.getAllData.mockResolvedValue(pelne);
+      const result = await uruchom();
+      api.getAllData.mockRejectedValue(new Error('500'));
+      await act(() => result.current.refresh(false));
+      expect(result.current).toMatchObject({ wczytany: true, niepobrany: true, transakcje: [{ id: '1' }] });
+    });
+
+    it('zasiew niesie autora z chwili pobrania, nie z chwili odpowiedzi (#230)', async () => {
+      ustawBiezacego('u1');
+      try {
+        let oddaj;
+        api.getAllData.mockReturnValue(new Promise(ok => { oddaj = ok; }));
+        renderHook(() => useMonthlyData({ month: 1, year: 2026 }));
+        ustawBiezacego('u2');
+        await act(async () => oddaj({ ...pelne, kategorie: { Wydatek: {}, Przychód: {} } }));
+        expect(api.seedDefaultKategorie).toHaveBeenCalledWith('u1');
+      } finally {
+        ustawBiezacego(undefined);
+      }
+    });
   });
 
   it('setTransakcje pozwala na optimistic update', async () => {

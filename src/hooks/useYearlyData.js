@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as api from '../services/api';
+import { poUniewaznieniu } from '../lib/pamiecRoku';
+import { logger } from '../utils/logger';
+import { useDaneOkresu } from './useDaneOkresu';
 import {
   MONTHS_PL_SHORT,
   aggregateByMonth,
@@ -9,67 +12,64 @@ import {
 } from '../utils/calculations';
 
 const BRAK = [];
+// Import albo zatwierdzenie kolejki to wiele zmian naraz — jedno odświeżenie.
+const ZWLOKA_ODSWIEZENIA_MS = 300;
+
+const onError = (err) => logger.warn('useYearlyData', 'Nie udało się pobrać danych rocznych', err);
+const wczytywane = ({ dane, isLoading }) => dane === undefined && isLoading;
 
 // Single hook that owns all data-fetching + derived computations for the
 // yearly summary view. Returning everything as a flat object keeps the
 // rendering component focused on layout and keeps recharts/jsx separate
 // from data logic.
 export function useYearlyData(year) {
-  // Dane trzymane razem z rokiem, którego dotyczą — nigdy nie są pokazywane pod
-  // innym, nawet przez jeden render po zmianie roku (#213).
-  const [bazowe, setBazowe] = useState(null); // { rok, dane, poprzednie }
   const [wybor, setWybor] = useState(null); // { dla: rok bazowy, rok: porównywany }
-  const [porownywane, setPorownywane] = useState(null); // { rok, dane }
-  const [availableYears, setAvailableYears] = useState([]);
-
-  const isLoading = bazowe?.rok !== year;
-  const yearData = isLoading ? BRAK : bazowe.dane;
-  const prevYearData = isLoading ? BRAK : bazowe.poprzednie;
-
   // Zmiana roku bazowego kasuje wybór roku do porównania.
+  if (wybor && wybor.dla !== year) setWybor(null);
   const compareYear = wybor?.dla === year ? wybor.rok : null;
   const setCompareYear = useCallback((rok) => setWybor({ dla: year, rok }), [year]);
-  const isLoadingCompare = compareYear !== null && porownywane?.rok !== compareYear;
-  const compareData = compareYear === null || isLoadingCompare ? BRAK : porownywane.dane;
 
-  // Fetch base year + prev year + available years list
+  // Każdy rok osobno: błąd jednego nie zabiera pozostałych (#219).
+  const bazowy = useDaneOkresu({ klucz: year, pobierz: () => api.getTransakcjeForYear(year), onError });
+  const poprzedni = useDaneOkresu({ klucz: year - 1, pobierz: () => api.getTransakcjeForYear(year - 1), onError });
+  const porownywany = useDaneOkresu({
+    klucz: compareYear,
+    pobierz: () => api.getTransakcjeForYear(compareYear),
+    onError,
+    enabled: compareYear !== null,
+  });
+  const lata = useDaneOkresu({ klucz: 'lata', pobierz: () => api.getAvailableYears(), onError });
+
+  const isLoading = [bazowy, poprzedni, lata].some(wczytywane);
+  const isLoadingCompare = compareYear !== null && wczytywane(porownywany);
+  const yearData = bazowy.dane ?? BRAK;
+  const prevYearData = poprzedni.dane ?? BRAK;
+  const compareData = (compareYear !== null && porownywany.dane) || BRAK;
+  const availableYears = useMemo(() => lata.dane ?? [year], [lata.dane, year]);
+
+  const odswiezBazowy = bazowy.refresh;
+  const odswiezPoprzedni = poprzedni.refresh;
+  const odswiezPorownywany = porownywany.refresh;
+  const odswiezLata = lata.refresh;
+  const odswiez = useCallback(() => {
+    odswiezBazowy();
+    odswiezPoprzedni();
+    odswiezLata();
+    if (compareYear !== null) odswiezPorownywany();
+  }, [odswiezBazowy, odswiezPoprzedni, odswiezLata, odswiezPorownywany, compareYear]);
+
+  // Zapis, zmiana z innego urządzenia, powrót sieci (#220).
   useEffect(() => {
-    let cancelled = false;
-
-    (async () => {
-      try {
-        const [data, prevData, years] = await Promise.all([
-          api.getTransakcjeForYear(year),
-          api.getTransakcjeForYear(year - 1).catch(() => []),
-          api.getAvailableYears().catch(() => [year]),
-        ]);
-        if (cancelled) return;
-        setBazowe({ rok: year, dane: data || [], poprzednie: prevData || [] });
-        setAvailableYears(years);
-      } catch {
-        if (!cancelled) setBazowe({ rok: year, dane: [], poprzednie: [] });
-      }
-    })();
-
+    let zegar;
+    const wypisz = poUniewaznieniu(() => {
+      clearTimeout(zegar);
+      zegar = setTimeout(odswiez, ZWLOKA_ODSWIEZENIA_MS);
+    });
     return () => {
-      cancelled = true;
-      setBazowe(null);
-      setWybor(null);
+      wypisz();
+      clearTimeout(zegar);
     };
-  }, [year]);
-
-  // Fetch compare year on demand
-  useEffect(() => {
-    if (compareYear === null) return;
-    let cancelled = false;
-    api.getTransakcjeForYear(compareYear)
-      .then(data => { if (!cancelled) setPorownywane({ rok: compareYear, dane: data || [] }); })
-      .catch(() => { if (!cancelled) setPorownywane({ rok: compareYear, dane: [] }); });
-    return () => {
-      cancelled = true;
-      setPorownywane(null);
-    };
-  }, [compareYear]);
+  }, [odswiez]);
 
   // Derived — base year
   const monthlyData = useMemo(() => aggregateByMonth(yearData), [yearData]);
@@ -144,6 +144,16 @@ export function useYearlyData(year) {
     setCompareYear,
     isLoading,
     isLoadingCompare,
+
+    // błędy: `wczytany*` = są dane tego roku (przy błędzie mogą być nieaktualne)
+    blad: bazowy.blad,
+    wczytany: bazowy.dane !== undefined,
+    bladPoprzedniego: poprzedni.blad,
+    wczytanyPoprzedni: poprzedni.dane !== undefined,
+    bladPorownania: compareYear !== null && porownywany.blad,
+    wczytanePorownanie: compareYear !== null && porownywany.dane !== undefined,
+    bladLat: lata.blad,
+    odswiez,
 
     // base year totals + aggregations
     monthlyData,

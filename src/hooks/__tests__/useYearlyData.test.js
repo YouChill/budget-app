@@ -7,6 +7,7 @@ vi.mock('../../services/api', () => ({
 }));
 
 import * as api from '../../services/api';
+import { uniewaznij } from '../../lib/pamiecRoku';
 import { useYearlyData } from '../useYearlyData';
 
 const mkTx = (id, month, typ, kwota, kategoria = 'Jedzenie', osoba = 'Jan') => ({
@@ -168,6 +169,53 @@ describe('useYearlyData', () => {
     expect(result.current.cumulativeSavings[0].savings).toBe(600);
     expect(result.current.cumulativeSavings[1].savings).toBe(900);
     expect(result.current.cumulativeSavings[11].savings).toBe(900);
+  });
+
+  describe('błędy i odświeżanie (#219, #220)', () => {
+    const lata = (zle) => api.getTransakcjeForYear.mockImplementation(rok => (
+      zle.includes(rok) ? Promise.reject(new Error('500')) : Promise.resolve([mkTx(rok, 1, 'Wydatek', rok - 2000)])));
+    const uruchom = async () => {
+      const { result } = renderHook(() => useYearlyData(2026));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      return result;
+    };
+
+    it('błąd roku bazowego: niewczytany; ponowienie go pobiera', async () => {
+      lata([2026]);
+      const result = await uruchom();
+      expect(result.current).toMatchObject({ wczytany: false, blad: true, bladPoprzedniego: false });
+      lata([]);
+      act(() => result.current.odswiez());
+      expect(result.current.isLoading).toBe(true);
+      await waitFor(() => expect(result.current).toMatchObject({ wczytany: true, blad: false, totalExpenses: 26 }));
+    });
+
+    it('błąd poprzedniego i porównywanego roku jest oznaczony, a rok bazowy zostaje', async () => {
+      lata([2025, 2024]);
+      const result = await uruchom();
+      expect(result.current).toMatchObject({ wczytany: true, blad: false, bladPoprzedniego: true, wczytanyPoprzedni: false, totalExpenses: 26 });
+      act(() => result.current.setCompareYear(2024));
+      await waitFor(() => expect(result.current.bladPorownania).toBe(true));
+      expect(result.current).toMatchObject({ wczytanePorownanie: false, isLoadingCompare: false });
+    });
+
+    it('zmiany danych odświeżają otwarty rok raz, w tle; błąd zostawia dane', async () => {
+      lata([]);
+      const result = await uruchom();
+      act(() => result.current.setCompareYear(2024));
+      await waitFor(() => expect(result.current.compareTotalExpenses).toBe(24));
+      api.getTransakcjeForYear.mockClear();
+      api.getTransakcjeForYear.mockResolvedValue([mkTx(1, 1, 'Wydatek', 500)]);
+      act(() => { uniewaznij(); uniewaznij(); uniewaznij(); });
+      expect(result.current.isLoading).toBe(false);
+      await waitFor(() => expect(result.current).toMatchObject({ totalExpenses: 500, compareTotalExpenses: 500 }));
+      expect(api.getTransakcjeForYear.mock.calls.map(([r]) => r)).toEqual([2026, 2025, 2024]);
+
+      api.getTransakcjeForYear.mockRejectedValue(new Error('500'));
+      act(() => uniewaznij());
+      await waitFor(() => expect(result.current.blad).toBe(true));
+      expect(result.current).toMatchObject({ wczytany: true, isLoading: false, totalExpenses: 500 });
+    });
   });
 
   it('resetuje compareYear przy zmianie roku bazowego', async () => {
