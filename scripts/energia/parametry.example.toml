@@ -4,9 +4,14 @@
 #
 # Wypełnij kopię w dane/ (katalog jest w .gitignore — repo jest publiczne).
 # Liczby przepisz z arkusza, nie przeliczaj. Daty: RRRR-MM-DD bez cudzysłowu.
-# Pole pominięte = NULL w bazie (dla inwestycji: wartość domyślna kolumny).
+# Pole pominięte = NULL w nowym wierszu (dla inwestycji: wartość domyślna kolumny),
+# a w istniejącym zostaje bez zmian.
 # Import: python import_historii.py --parametry dane/parametry.toml [--dry-run]
-# Ponowne uruchomienie aktualizuje wiersze po kluczu naturalnym (podanym przy sekcji).
+#
+# Ponowne uruchomienie (klucz wiersza jest podany przy sekcji):
+#   inwestycja, ceny_wegla, instalacja — źródłem jest ten plik, wiersze są aktualizowane;
+#   taryfy, faktury, zmiany_ustawien  — edytuje się je W APLIKACJI: import dodaje tylko
+#     brakujące, a różnice wypisuje i pomija. Nadpisanie: --nadpisz-parametry.
 
 # ── 1 wiersz na gospodarstwo ─────────────────────────────────────────────
 [inwestycja]
