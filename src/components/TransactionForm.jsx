@@ -203,7 +203,7 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
                   }`}
                 >
                   {osoba}
-                  {usunieta && osoba === dawnaOsoba && <span className="block text-xs font-normal">spoza listy</span>}
+                  {usunieta && osoba === dawnaOsoba && <>{' '}<span className="block text-xs font-normal">spoza listy</span></>}
                 </button>
               ))}
             </div>
