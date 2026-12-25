@@ -1,6 +1,6 @@
 -- Testy widoków energia (#168). Wartości wyłącznie syntetyczne, dobrane tak, żeby
 -- oczekiwane liczby dało się policzyć ręcznie (rachunki w komentarzach).
--- Gospodarstwo C: licznik, taryfy, pompa, pogoda; D: efekt zmian ustawień.
+-- Gospodarstwo C: licznik, pompa, pogoda, PV; D: efekt zmian ustawień.
 \set ON_ERROR_STOP on
 
 -- ── struktura i uprawnienia ─────────────────────────────────────────────────
@@ -79,13 +79,6 @@ INSERT INTO energia.odczyty_miesieczne (household_id, miesiac, pobor_kwh, produk
 INSERT INTO energia.instalacja (household_id, od, typ, moc_kw) VALUES
   (:hc, '2020-01-01', 'pv', 4), (:hc, '2022-03-11', 'pv', 10), (:hc, '2022-06-01', 'pompa', 9);
 
--- Taryfy: zmiana w połowie marca 2022, mrożenie w 2023 (limit 1000), luka od 16.05.2024
-INSERT INTO energia.taryfy (household_id, od, "do", taryfa, cena_kwh_brutto, cena_ponad_limit_brutto, limit_kwh) VALUES
-  (:hc, '2019-01-01', '2022-03-10', 'G11', 0.4, NULL, NULL),
-  (:hc, '2022-03-11', '2022-12-31', 'G11', 0.5, NULL, NULL),
-  (:hc, '2023-01-01', '2023-12-31', 'G11', 0.6, 1.0, 1000),
-  (:hc, '2024-01-01', '2024-05-15', 'G11', 0.7, NULL, NULL);
-
 -- Pompa C od 25.01.2023: zimą ogrzewanie = 12 − 0,5·t (4°C → 10, −2°C → 13), październik 1,
 -- reszta 0; CWU 3. Sezon 2022/23: ogrzewanie × 1,25 i CWU 4. Przerwa chmury 27.01–03.02.2024.
 INSERT INTO energia.pompa_dzienna (household_id, data, ogrzewanie_kwh, cwu_kwh, temp_zewn_c)
@@ -137,11 +130,6 @@ FROM (VALUES (DATE '2021-11-14', 'm-kwadrat'), (DATE '2019-11-14', 'm-wierzchole
 INSERT INTO energia.pompa_dzienna (household_id, data, ogrzewanie_kwh, temp_zewn_c)
 SELECT :hd, DATE '2020-11-01' + n, CASE WHEN n % 3 = 0 THEN 9.87 ELSE 9.43 END, CASE WHEN n % 3 = 0 THEN -3.6 ELSE 8.3 END
 FROM generate_series(0, 29) n;
--- zmiana taryfy w środku miesiąca: 15.09 saldo +5 (limit 1), 16.09 saldo −4 → miesiąc 1 kWh
-INSERT INTO energia.licznik_godzinowy (household_id, od, pobor_bil_kwh, oddanie_bil_kwh) VALUES
-  (:hd, '2022-09-15 10:00+00', 5, 0), (:hd, '2022-09-16 10:00+00', 0, 5);
-INSERT INTO energia.taryfy (household_id, od, "do", taryfa, cena_kwh_brutto, cena_ponad_limit_brutto, limit_kwh) VALUES
-  (:hd, '2022-01-01', '2022-09-15', 'G11', 1, 2, 1), (:hd, '2022-09-16', NULL, 'G11', 1, NULL, NULL);
 INSERT INTO energia.pogoda_dzienna (household_id, data, naslonecznienie_kwh_m2) VALUES (:hd, '2024-06-30', 1), (:hd, '2024-07-01', 1);
 -- pogoda bez temperatury: stopniodni NULL, nie 0
 INSERT INTO energia.pogoda_dzienna (household_id, data, naslonecznienie_kwh_m2) VALUES (:hd, '2022-10-01', 1);
@@ -202,17 +190,15 @@ END $$;
 DO $$
 DECLARE r record;
 BEGIN
-  -- 02.2022: oddanie NULL → brak rozliczenia (GREATEST(0, NULL) dałby 0)
   SELECT * INTO r FROM energia.v_miesieczne WHERE miesiac = '2022-02-01';
   ASSERT r.zrodlo = 'odczyty_miesieczne' AND r.pobor_kwh = 300 AND r.produkcja_kwh = 100, 'odczyty miesięczne';
-  ASSERT r.rozliczenie_kwh IS NULL AND r.saldo_rozliczenia_kwh IS NULL AND r.koszt_zl IS NULL
-     AND r.ponad_limit_kwh IS NULL, 'NULL w oddaniu → rozliczenie NULL';
+  ASSERT r.saldo_rozliczenia_kwh IS NULL, 'NULL w oddaniu → saldo NULL';
   ASSERT r.autokonsumpcja_kwh IS NULL AND r.zuzycie_domu_kwh IS NULL AND r.uzysk_kwh_kwp = 25 AND r.moc_pv_kwp = 4, 'NULL w oddaniu → bez zużycia domu';
-  -- 03.2022: z odczytów, nie z 13 dni licznika; cena (10×0,4 + 21×0,5)/31 = 0,4677; saldo 200 − 40 = 160
+  -- 03.2022: z odczytów, nie z 13 dni licznika; saldo 200 − 40 = 160
   SELECT * INTO r FROM energia.v_miesieczne WHERE miesiac = '2022-03-01';
   ASSERT r.zrodlo = 'odczyty_miesieczne' AND r.pobor_kwh = 200 AND r.oddanie_kwh = 50, 'marzec 2022 z odczytów';
   ASSERT r.pobor_bil_kwh IS NULL AND r.godziny_miesiaca IS NULL AND r.kompletnosc_bil_proc IS NULL, 'odczyty bez godzin';
-  ASSERT r.saldo_rozliczenia_kwh = 160 AND r.cena_kwh_sr = 0.4677 AND r.koszt_zl = 74.84, 'rozliczenie z odczytów';
+  ASSERT r.saldo_rozliczenia_kwh = 160, 'saldo z odczytów';
   -- moc (10×4 + 21×10)/31 = 8,065 kWp; zużycie 200 + 80 − 50
   ASSERT r.moc_pv_kwp = 8.065 AND r.uzysk_kwh_kwp = 9.9, 'zmiana mocy w środku miesiąca';
   ASSERT r.autokonsumpcja_kwh = 30 AND r.zuzycie_domu_kwh = 230, 'zużycie domu z odczytów';
@@ -220,13 +206,13 @@ BEGIN
   -- 04.2022: z licznika mimo wiersza w odczytach
   SELECT * INTO r FROM energia.v_miesieczne WHERE miesiac = '2022-04-01';
   ASSERT r.zrodlo = 'licznik_godzinowy' AND r.pobor_kwh = 720 AND r.oddanie_kwh = 360 AND r.pobor_bil_kwh = 576, 'od 04.2022 pobór i oddanie tylko z licznika';
-  ASSERT r.cena_kwh_sr = 0.5 AND r.koszt_zl = 216, 'od 04.2022 rozliczenie z licznika'; -- (576 − 144) × 0,5
+  ASSERT r.saldo_rozliczenia_kwh = 432, 'od 04.2022 saldo z licznika'; -- 576 − 144
   ASSERT r.produkcja_kwh = 1000 AND r.autokonsumpcja_kwh = 640 AND r.zuzycie_domu_kwh = 1360, 'produkcja z odczytów';
   ASSERT (SELECT count(*) = count(DISTINCT miesiac) FROM energia.v_miesieczne), 'jeden wiersz na miesiąc';
-  -- 01.2023: 744 h; bil 595,2 − 0,8×186 = 446,4 kWh × 0,6 = 267,84 zł
+  -- 01.2023: 744 h; bil 595,2 − 0,8×186 = 446,4 kWh
   SELECT * INTO r FROM energia.v_miesieczne WHERE miesiac = '2023-01-01';
   ASSERT r.pobor_kwh = 744 AND r.pobor_bil_kwh = 595.2 AND r.oddanie_bil_kwh = 186, 'sumy stycznia';
-  ASSERT r.rozliczenie_kwh = 446.4 AND r.cena_kwh_sr = 0.6 AND r.koszt_zl = 267.84 AND r.ponad_limit_kwh = 0, 'rozliczenie po bilansowaniu';
+  ASSERT r.saldo_rozliczenia_kwh = 446.4, 'saldo po bilansowaniu';
   ASSERT r.autokonsumpcja_kwh = 128 AND r.zuzycie_domu_kwh = 872, 'zużycie domu: 744 + 500 − 372';
   ASSERT r.udzial_pompy_w_zuzyciu_proc IS NULL, 'pompa tylko 7 dni → bez udziału w zużyciu całego miesiąca';
   -- pompa od 25.01: 4 dni × 14 + 3 × 20 = 116 stopniodni (cały miesiąc: 524); (4×10 + 3×13)×1,25 = 98,75 kWh
@@ -235,28 +221,24 @@ BEGIN
   -- (98,75 + 28) / (7×24) = 75,4%
   ASSERT r.udzial_pompy_w_poborze_proc = 75.4 AND r.dni_udzialu_pompy = 7, 'udział pompy z tych samych dni';
   ASSERT r.oddanie_na_naslonecznienie = 6 AND r.dni_pv = 31, 'PV: 12 kWh / 2 kWh/m²';
-  -- 02.2023: 667 h bil → 533,6 − 0,8×166,75 = 400,2 kWh; saldo od stycznia 846,6 < 1000
-  -- (sam pobór narastająco to już 1128,8 — limit nie dotyczy poboru brutto)
+  -- 02.2023: 667 h bil → 533,6 − 0,8×166,75 = 400,2 kWh
   SELECT * INTO r FROM energia.v_miesieczne WHERE miesiac = '2023-02-01';
   ASSERT r.godziny_miesiaca = 672 AND r.godziny_bil = 667 AND r.godziny_brak_bil = 5
      AND r.godziny_z_odczytem = 643 AND r.godziny_brak_odczytu = 29, 'kompletność lutego';
   ASSERT r.kompletnosc_bil_proc = 99.3 AND r.kompletnosc_odczytu_proc = 95.7, 'kompletność w %';
-  ASSERT r.ponad_limit_kwh = 0 AND r.cena_kwh_sr = 0.6 AND r.koszt_zl = 240.12, 'limit mrożenia od salda, nie od poboru';
+  ASSERT r.saldo_rozliczenia_kwh = 400.2, 'saldo lutego';
   ASSERT r.dni_pv = 26 AND r.oddanie_na_naslonecznienie = 6, 'PV bez dób z brakami';
   ASSERT r.dni_udzialu_pompy = 26, 'udział pompy bez dób z brakami';
   ASSERT r.autokonsumpcja_kwh IS NULL, 'luka w surowym oddaniu → bez autokonsumpcji';
   ASSERT r.zuzycie_domu_kwh = 966.9, 'zużycie domu z bilansu: 600 + 533,6 − 166,75';
-  -- 03.2023: 743 h, saldo 445,8; narastająco 1292,4 → 292,4 ponad limit
   SELECT * INTO r FROM energia.v_miesieczne WHERE miesiac = '2023-03-01';
   ASSERT r.godziny_miesiaca = 743 AND r.godziny_brak_odczytu = 0 AND r.pobor_kwh = 743, 'marzec: zmiana czasu';
-  ASSERT r.rozliczenie_kwh = 445.8 AND r.ponad_limit_kwh = 292.4 AND r.cena_kwh_sr = 0.6 AND r.koszt_zl = 384.44, 'limit przekroczony w ciągu miesiąca';
   -- pompa 200 + 243,75 + 124 = 567,75; dom 743 + 700 − 371,5 = 1071,5
   ASSERT r.zuzycie_domu_kwh = 1071.5 AND r.udzial_pompy_w_zuzyciu_proc = 53.0, 'udział pompy w zużyciu domu';
   ASSERT r.uzysk_kwh_kwp = 70 AND r.moc_pv_kwp = 10 AND r.produkcja_na_naslonecznienie = 11.290, 'uzysk i produkcja / nasłonecznienie';
-  ASSERT (SELECT ponad_limit_kwh = 432 AND koszt_zl = 432 FROM energia.v_miesieczne WHERE miesiac = '2023-04-01'), 'cały miesiąc ponad limit';
   -- 07.2023: nadwyżka 595,2 − 0,8×1488 = −595,2
   SELECT * INTO r FROM energia.v_miesieczne WHERE miesiac = '2023-07-01';
-  ASSERT r.saldo_rozliczenia_kwh = -595.2 AND r.rozliczenie_kwh = 0 AND r.koszt_zl = 0 AND r.ponad_limit_kwh = 0, 'nadwyżka: saldo ze znakiem, rozliczenie 0';
+  ASSERT r.saldo_rozliczenia_kwh = -595.2, 'nadwyżka: saldo ze znakiem';
   ASSERT r.produkcja_kwh IS NULL AND r.autokonsumpcja_kwh IS NULL AND r.zuzycie_domu_kwh IS NULL AND r.uzysk_kwh_kwp IS NULL
      AND r.udzial_pompy_w_zuzyciu_proc IS NULL AND r.produkcja_na_naslonecznienie IS NULL, 'miesiąc bez produkcji → NULL';
   ASSERT r.udzial_pompy_w_poborze_proc = 12.5, 'udział w poborze działa bez produkcji'; -- 93 / 744
@@ -264,10 +246,8 @@ BEGIN
   SELECT * INTO r FROM energia.v_miesieczne WHERE miesiac = '2023-10-01';
   ASSERT r.godziny_miesiaca = 745 AND r.pobor_kwh = 745, 'październik: 745 h';
   ASSERT r.stopniodni_pompa = 31 AND r.ogrzewanie_kwh = 31 AND r.kwh_na_stopniodzien IS NULL, 'mało stopniodni → bez wskaźnika';
-  -- 01.2024: nowy okres taryfy bez limitu
-  ASSERT (SELECT cena_kwh_sr FROM energia.v_miesieczne WHERE miesiac = '2024-01-01') = 0.7, 'nowa taryfa';
-  SELECT * INTO r FROM energia.v_miesieczne WHERE miesiac = '2024-05-01';
-  ASSERT r.cena_kwh_sr IS NULL AND r.koszt_zl IS NULL AND r.rozliczenie_kwh IS NOT NULL, 'dzień bez taryfy → koszt NULL';
+  ASSERT NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'energia' AND table_name LIKE 'v\_%'
+                     AND column_name ~ '(koszt|cena|zl$)'), 'widoki bez kwot — koszt pochodzi z faktur';
 END $$;
 
 -- v_sezony
@@ -356,9 +336,6 @@ BEGIN
   ASSERT r.stopniodni IS NULL AND r.kwh_na_stopniodzien IS NULL AND r.dni_ogrzewanie = 30 AND r.dni_wskaznika = 0, 'sezon bez pogody';
   SELECT * INTO r FROM energia.v_sezony WHERE sezon = '2022/23';
   ASSERT r.liniowa_wyraz_wolny = 12.5 AND r.regresja_dni = 61, 'regresja od czujnika pompy, nie ERA5';
-  -- 1 kWh × 1 zł + 1 kWh dopłaty (4 kWh ponad limit w I połowie, ale miesiąc rozlicza tylko 1)
-  ASSERT (SELECT rozliczenie_kwh = 1 AND ponad_limit_kwh = 1 AND koszt_zl = 2 FROM energia.v_miesieczne WHERE miesiac = '2022-09-01'),
-    'ponad limit nie więcej niż rozliczenie';
   SELECT * INTO r FROM energia.v_wydajnosc WHERE sezon = '2024/25';
   ASSERT r.pompa_dni_porown = 10 AND r.kwh_na_stopniodzien_zmiana_proc IS NULL
      AND r.cwu_dni_porown = 10 AND r.cwu_zmiana_proc IS NULL, 'za mało wspólnych dni → bez porównania';
@@ -430,7 +407,7 @@ END $$;
 -- ── stan bez pogody i bez produkcji: NULL zamiast błędu, reszta bez zmian ───
 BEGIN;
 CREATE TEMP TABLE przed ON COMMIT DROP AS
-  SELECT miesiac, pobor_kwh, oddanie_kwh, saldo_rozliczenia_kwh, koszt_zl, godziny_bil, ogrzewanie_kwh, udzial_pompy_w_poborze_proc
+  SELECT miesiac, pobor_kwh, oddanie_kwh, saldo_rozliczenia_kwh, godziny_bil, ogrzewanie_kwh, udzial_pompy_w_poborze_proc
   FROM energia.v_miesieczne WHERE household_id = :hc AND miesiac >= '2022-04-01';
 CREATE TEMP TABLE przed_efekt ON COMMIT DROP AS SELECT * FROM energia.v_zmiany_efekt;
 DELETE FROM energia.pogoda_dzienna;
@@ -441,8 +418,8 @@ SELECT set_config('request.jwt.claim.sub', 'cccccccc-0000-0000-0000-00000000000c
 DO $$
 DECLARE r record;
 BEGIN
-  ASSERT NOT EXISTS (TABLE przed EXCEPT SELECT miesiac, pobor_kwh, oddanie_kwh, saldo_rozliczenia_kwh, koszt_zl, godziny_bil, ogrzewanie_kwh,
-                     udzial_pompy_w_poborze_proc FROM energia.v_miesieczne), 'licznik i rozliczenie nie zależą od pogody i produkcji';
+  ASSERT NOT EXISTS (TABLE przed EXCEPT SELECT miesiac, pobor_kwh, oddanie_kwh, saldo_rozliczenia_kwh, godziny_bil, ogrzewanie_kwh,
+                     udzial_pompy_w_poborze_proc FROM energia.v_miesieczne), 'licznik i saldo nie zależą od pogody i produkcji';
   SELECT * INTO r FROM energia.v_miesieczne WHERE miesiac = '2023-03-01';
   ASSERT r.stopniodni IS NULL AND r.kwh_na_stopniodzien IS NULL AND r.temp_sr_c IS NULL AND r.dni_pogoda = 0
      AND r.oddanie_na_naslonecznienie IS NULL AND r.dni_pv = 0, 'bez pogody wskaźniki NULL';

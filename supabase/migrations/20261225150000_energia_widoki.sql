@@ -103,15 +103,12 @@ COMMENT ON COLUMN energia.v_dzienne.aktywne_zmiany_ustawien IS 'id wszystkich zm
 COMMENT ON COLUMN energia.v_dzienne.aktywna_zmiana_ustawien IS 'Pierwszy element aktywne_zmiany_ustawien (najpóźniej rozpoczęta) albo NULL';
 
 -- ═══════════════════════════════════════════
--- 2. v_miesieczne — miesiąc z rozliczeniem
+-- 2. v_miesieczne — jeden miesiąc
 -- ═══════════════════════════════════════════
--- Cena miesiąca = cena_kwh_brutto (gdy taryfa zmienia się w środku miesiąca —
--- średnia ważona poborem). Limit mrożenia odnosi się do salda netto po
--- net-meteringu, narastająco od początku okresu taryfy; tylko część rozliczenia
--- ponad limit_kwh ma cenę cena_ponad_limit_brutto. (Cena roku w #169 dotyczy
--- hipotetycznego domu bez instalacji — celowo inna zasada.)
--- rozliczenie_kwh nie sumuje się do roku (MAX na granicy miesiąca gubi nadwyżki) —
--- do sum rocznych służy saldo_rozliczenia_kwh.
+-- Bez kwot w zł (decyzja właściciela 2026-12-25): miesięczny koszt to kwoty
+-- z energia.faktury. Wyliczany osobno na miesiąc wprowadza w błąd, bo nadwyżki
+-- z net-meteringu przechodzą na kolejne miesiące. saldo_rozliczenia_kwh to
+-- informacja w kWh, ze znakiem — można ją sumować do roku.
 -- Zużycie domu = pobór + (produkcja − oddanie). Różnica pobór − oddanie jest taka
 -- sama przed i po bilansowaniu, więc przy lukach w surowych liczona jest z bilansu.
 CREATE OR REPLACE VIEW energia.v_miesieczne WITH (security_invoker = true) AS
@@ -155,56 +152,6 @@ WITH d AS MATERIALIZED (
          count(*) FILTER (WHERE godziny_brak_odczytu = 0 AND naslonecznienie_kwh_m2 IS NOT NULL)::int AS dni_pv
   FROM d
   GROUP BY 1, 2
-), ceny_dni AS (
-  SELECT x.*,
-         -- przyrost części salda ponad limit w tej dobie (ze znakiem; sumuje się teleskopowo)
-         CASE WHEN x.limit_kwh IS NOT NULL
-              THEN greatest(0, x.narast - x.limit_kwh) - greatest(0, x.narast - x.saldo - x.limit_kwh)
-              ELSE 0 END AS ponad
-  FROM (
-    SELECT d.household_id, d.miesiac, d.pobor_bil_kwh AS pobor, t.id AS taryfa_id,
-           t.cena_kwh_brutto AS cena, t.cena_ponad_limit_brutto AS cena_ponad, t.limit_kwh, k.saldo,
-           sum(k.saldo) OVER (PARTITION BY d.household_id, t.id ORDER BY d.data) AS narast
-    FROM d
-    LEFT JOIN energia.inwestycja i ON i.household_id = d.household_id
-    LEFT JOIN energia.taryfy t
-      ON t.household_id = d.household_id AND d.data >= t.od AND (t."do" IS NULL OR d.data <= t."do")
-    CROSS JOIN LATERAL (
-      SELECT coalesce(d.pobor_bil_kwh - coalesce(i.wspolczynnik_netmetering, 0.8) * d.oddanie_bil_kwh, 0) AS saldo) k
-    WHERE d.data >= DATE '2022-04-01' AND d.pobor_bil_kwh IS NOT NULL
-  ) x
-), ceny_licznik AS (
-  -- choć jeden dzień z poborem bez taryfy → cena NULL (nie zaniżamy kosztu)
-  SELECT household_id, miesiac,
-         CASE WHEN count(*) = count(cena) THEN
-           CASE WHEN sum(pobor) > 0 THEN sum(pobor * cena) / sum(pobor) ELSE avg(cena) END
-         END AS cena_kwh,
-         sum(greatest(0, ponad)) AS ponad_kwh,
-         sum(greatest(0, ponad) * doplata) AS doplata_zl
-  FROM (
-    SELECT household_id, miesiac, pobor, cena,
-           -- część ponad limit na poziomie (miesiąc, taryfa), zapisana przy jednym wierszu
-           CASE WHEN row_number() OVER w = 1 THEN sum(ponad) OVER w ELSE 0 END AS ponad,
-           coalesce(cena_ponad - cena, 0) AS doplata
-    FROM ceny_dni
-    WINDOW w AS (PARTITION BY household_id, miesiac, taryfa_id)
-  ) y
-  GROUP BY 1, 2
-), odczyty AS (
-  SELECT o.household_id, o.miesiac, o.pobor_kwh, o.oddanie_kwh, o.produkcja_kwh, c.cena_kwh
-  FROM energia.odczyty_miesieczne o
-  -- brak dni w odczytach miesięcznych → cena ważona liczbą dni obowiązywania taryfy
-  LEFT JOIN LATERAL (
-    SELECT CASE WHEN sum(x.dni) = (o.miesiac + interval '1 month')::date - o.miesiac
-                THEN sum(x.dni * x.cena_kwh_brutto) / sum(x.dni) END AS cena_kwh
-    FROM (SELECT t.cena_kwh_brutto,
-                 least(coalesce(t."do", DATE 'infinity'), (o.miesiac + interval '1 month')::date - 1)
-                   - greatest(t.od, o.miesiac) + 1 AS dni
-          FROM energia.taryfy t
-          WHERE t.household_id = o.household_id
-            AND t.od < (o.miesiac + interval '1 month')::date
-            AND (t."do" IS NULL OR t."do" >= o.miesiac)) x
-  ) c ON o.miesiac < DATE '2022-04-01'
 ), pv AS (
   -- instalacja.moc_kw = łączna moc od daty `od`; okres trwa do następnego wpisu
   SELECT household_id, od, moc_kw,
@@ -226,8 +173,6 @@ WITH d AS MATERIALIZED (
          CASE WHEN miesiac >= DATE '2022-04-01' THEN n.oddanie_bil_kwh END AS oddanie_bil_kwh,
          CASE WHEN miesiac >= DATE '2022-04-01' THEN n.pobor_bil_kwh   ELSE o.pobor_kwh   END AS pobor_rozl,
          CASE WHEN miesiac >= DATE '2022-04-01' THEN n.oddanie_bil_kwh ELSE o.oddanie_kwh END AS oddanie_rozl,
-         coalesce(c.cena_kwh, o.cena_kwh) AS cena_kwh,
-         coalesce(c.ponad_kwh, 0) AS ponad_kwh, coalesce(c.doplata_zl, 0) AS doplata_zl,
          n.godziny_z_odczytem, n.godziny_bil, n.godziny_szacowane,
          n.ogrzewanie_kwh, n.cwu_kwh, n.chlodzenie_kwh, n.dni_ogrzewanie, n.dni_cwu, n.dni_pogoda,
          n.temp_sr_c, n.stopniodni, n.stopniodni_pompa, n.ogrzewanie_wsk,
@@ -235,8 +180,7 @@ WITH d AS MATERIALIZED (
          n.pompa_kwh, n.dni_pompa, n.dni_naslonecznienia,
          n.naslonecznienie_kwh_m2, n.oddanie_wsk, n.naslonecznienie_wsk, n.dni_pv
   FROM dni n
-  FULL JOIN odczyty o USING (household_id, miesiac)
-  LEFT JOIN ceny_licznik c USING (household_id, miesiac)
+  FULL JOIN energia.odczyty_miesieczne o USING (household_id, miesiac)
 ), r AS (
   SELECT m.*,
          m.pobor_rozl - coalesce(i.wspolczynnik_netmetering, 0.8) * m.oddanie_rozl AS saldo,
@@ -258,12 +202,6 @@ SELECT household_id,
        CASE WHEN z_licznika THEN 'licznik_godzinowy' WHEN jest_odczyt THEN 'odczyty_miesieczne' END AS zrodlo,
        pobor_kwh, oddanie_kwh, produkcja_kwh, pobor_bil_kwh, oddanie_bil_kwh,
        round(saldo, 3) AS saldo_rozliczenia_kwh,
-       CASE WHEN saldo IS NOT NULL THEN round(greatest(0, saldo), 3) END AS rozliczenie_kwh,
-       round(cena_kwh, 4) AS cena_kwh_sr,
-       CASE WHEN saldo IS NOT NULL THEN round(least(ponad_kwh, greatest(0, saldo)), 3) END AS ponad_limit_kwh,
-       CASE WHEN saldo IS NOT NULL
-            THEN round(greatest(0, saldo) * cena_kwh
-                       + doplata_zl * least(1, greatest(0, saldo) / coalesce(nullif(ponad_kwh, 0), 1)), 2) END AS koszt_zl,
        -- kompletność licznika; miesiące z odczytów miesięcznych nie mają godzin → NULL
        CASE WHEN z_licznika THEN godziny_miesiaca END AS godziny_miesiaca,
        CASE WHEN z_licznika THEN coalesce(godziny_z_odczytem, 0) END AS godziny_z_odczytem,
@@ -298,12 +236,8 @@ SELECT household_id,
             THEN round(produkcja_kwh / nullif(naslonecznienie_kwh_m2, 0), 3) END AS produkcja_na_naslonecznienie
 FROM r;
 
-COMMENT ON VIEW energia.v_miesieczne IS 'Miesiąc: licznik (do 2022-03 z odczyty_miesieczne), rozliczenie, pompa, PV i kompletność';
+COMMENT ON VIEW energia.v_miesieczne IS 'Miesiąc: licznik (do 2022-03 z odczyty_miesieczne), saldo net-meteringu, pompa, PV i kompletność';
 COMMENT ON COLUMN energia.v_miesieczne.saldo_rozliczenia_kwh IS 'pobór − współczynnik × oddanie, ze znakiem; można sumować do roku. Od 2022-04 po bilansowaniu, wcześniej z odczytów';
-COMMENT ON COLUMN energia.v_miesieczne.rozliczenie_kwh IS 'max(0, saldo) — nie sumować do roku (gubi nadwyżki)';
-COMMENT ON COLUMN energia.v_miesieczne.cena_kwh_sr IS 'zł/kWh brutto do limitu, ważona poborem przy zmianie taryfy w miesiącu; NULL, gdy jakiś dzień nie ma taryfy';
-COMMENT ON COLUMN energia.v_miesieczne.ponad_limit_kwh IS 'Część rozliczenie_kwh ponad limit mrożenia (saldo netto narastająco w okresie taryfy)';
-COMMENT ON COLUMN energia.v_miesieczne.koszt_zl IS 'rozliczenie_kwh × cena, część ponad limit po cena_ponad_limit_brutto';
 COMMENT ON COLUMN energia.v_miesieczne.zrodlo IS 'Źródło poboru i oddania; produkcja PV zawsze z odczyty_miesieczne';
 COMMENT ON COLUMN energia.v_miesieczne.autokonsumpcja_kwh IS 'produkcja − surowe oddanie; NULL bez produkcji albo poniżej 99% godzin z odczytem';
 COMMENT ON COLUMN energia.v_miesieczne.zuzycie_domu_kwh IS 'pobór + autokonsumpcja; NULL bez produkcji albo poniżej 99% godzin';
