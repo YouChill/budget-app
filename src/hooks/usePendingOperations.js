@@ -56,10 +56,8 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
             'error'
           );
         }
-        // Operacje, które się nie powiodły (i nie zostały porzucone), zostają
-        // w kolejce do ponowienia — odzwierciedlamy to w liczniku.
-        const stillPending = Math.max(0, (result.failed || 0) - (result.dropped || 0));
-        setPendingCount(stillPending);
+        // Zostają operacje do ponowienia i te, których nie zdążono wysłać.
+        setPendingCount(getQueuedOperations(userId).length);
         await onSyncedRef.current?.();
       } finally {
         setIsSyncing(false);

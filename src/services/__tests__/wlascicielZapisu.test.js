@@ -39,13 +39,14 @@ const wyloguj = () => {
   ustawBiezacego(null);
 };
 
-let zapisy, dokonczOdswiezenie;
+let zapisy, dokonczOdswiezenie, poZapisie;
 beforeEach(() => {
   localStorage.clear();
   api.clearProfileCache();
   zapisy = [];
   dokonczOdswiezenie = null;
-  vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET', body } = {}) => {
+  poZapisie = null;
+  vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET', body, headers } = {}) => {
     const adres = new URL(url);
     if (adres.pathname.endsWith('/token')) {
       return new Promise(ok => { dokonczOdswiezenie = () => ok(json(sesja('A'))); });
@@ -54,7 +55,11 @@ beforeEach(() => {
       const id = adres.searchParams.get('id').replace('eq.', '');
       return json({ id, household_id: `dom-${id}` });
     }
-    if (method !== 'GET') zapisy.push({ sciezka: adres.pathname.split('/').pop(), tresc: JSON.parse(body ?? 'null') });
+    if (method !== 'GET') {
+      const token = new Headers(headers).get('authorization')?.split(' ')[1];
+      zapisy.push({ sciezka: adres.pathname.split('/').pop(), tresc: JSON.parse(body ?? 'null'), kto: JSON.parse(atob(token.split('.')[1])).sub });
+      poZapisie?.();
+    }
     return json(adres.pathname.includes('/rpc/') ? { dodane: 1, wyniki: [] } : { id: 'x' });
   }));
 });
@@ -138,8 +143,64 @@ it('keepalive tylko dla wylogowania', () => {
   expect(siec.mock.calls.map(([, o]) => o)).toEqual([{ method: 'POST', keepalive: true }, { method: 'POST' }]);
 });
 
+describe('kolejka offline: zmiana konta i brak sesji między operacjami', () => {
+  const dodaj = (id, userId) => addToQueue({ action: 'addTransakcja', userId, payload: { transakcja: { ...transakcja, id } } });
+  const kolejka = () => getQueuedOperations().map(op => [op.payload.transakcja.id, op.attempts]);
+
+  it.each([['z autorem', 'A'], ['stare wpisy bez autora', undefined]])('konto zmienia się po pierwszej operacji (%s): druga czeka', async (_, userId) => {
+    dodaj('a1', userId);
+    dodaj('a2', userId);
+    zaloguj('A');
+    poZapisie = () => { wyloguj(); zaloguj('B'); };
+    await processQueue('A');
+    expect(zapisy.map(z => [z.tresc.id, z.kto])).toEqual([['a1', 'A']]);
+    expect(kolejka()).toEqual([['a2', undefined]]);
+  });
+
+  it('brak sesji nie zużywa prób, więc wpis nie zostanie porzucony', async () => {
+    dodaj('a1', 'A');
+    wyloguj();
+    for (let i = 0; i < 4; i++) await processQueue('A');
+    expect(kolejka()).toEqual([['a1', undefined]]);
+  });
+
+  it('sesja wygasła (401) też nie zużywa prób', async () => {
+    dodaj('a1', 'A');
+    dodaj('a2', 'A');
+    zaloguj('A');
+    const zwykly = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn((url, o) => (o?.method === 'POST' ? Promise.resolve(json({ code: 'PGRST301', message: 'JWT expired' }, 401)) : zwykly(url, o))));
+    await processQueue('A');
+    expect(kolejka()).toEqual([['a1', undefined], ['a2', undefined]]);
+  });
+});
+
+it('RPC idzie z tokenem sprawdzonej sesji, nawet gdy konto zmieni się tuż po sprawdzeniu', async () => {
+  zaloguj('A');
+  const { supabase } = await import('../../lib/supabase');
+  const getSession = supabase.auth.getSession.bind(supabase.auth);
+  vi.spyOn(supabase.auth, 'getSession').mockImplementationOnce(async () => {
+    const wynik = await getSession();
+    localStorage.setItem(KLUCZ, JSON.stringify(sesja('B')));
+    return wynik;
+  });
+  await api.dodajDoKolejki([{ opis: 'x' }]);
+  expect(zapisy.map(z => z.kto)).toEqual(['A']);
+});
+
 it('bez zmiany konta zapis idzie do gospodarstwa autora', async () => {
   zaloguj('A');
   await api.addTransakcja(transakcja);
   expect(zapisy).toEqual([expect.objectContaining({ sciezka: 'transakcje', tresc: expect.objectContaining({ household_id: 'dom-A' }) })]);
+});
+
+it('klient aplikacji wysyła /logout z keepalive', async () => {
+  vi.stubEnv('VITE_SUPABASE_URL', 'https://atrapa.supabase.co');
+  vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'atrapa');
+  const { supabase } = await vi.importActual('../../lib/supabase');
+  await supabase.auth.admin.signOut(sesja('A').access_token, 'global');
+  const [adres, opcje] = globalThis.fetch.mock.lastCall;
+  expect(adres).toContain('/logout');
+  expect(opcje.keepalive).toBe(true);
+  vi.unstubAllEnvs();
 });

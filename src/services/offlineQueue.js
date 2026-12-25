@@ -1,5 +1,4 @@
 import { processOfflineOperation } from './api';
-import { ZmianaKonta } from '../lib/wlasciciel';
 import { logger } from '../utils/logger';
 
 const QUEUE_KEY = 'budget_offline_queue';
@@ -114,8 +113,9 @@ export async function processQueue(userId, { przerwij = () => false } = {}) {
       succeeded++;
       wyslane.add(op.id);
     } catch (err) {
-      // Nic nie poszło: wpis zostaje bez zmian i bez zużytej próby.
-      if (err instanceof ZmianaKonta) break;
+      // Autor nie jest zalogowany (wylogowanie, inne konto, wygasła sesja): to
+      // nie wina operacji, więc czeka na jego powrót bez zużytej próby.
+      if (err.brakSesji) break;
       failed++;
       errors.push(err.message || `Operacja ${op.action} nie powiodla sie`);
       const attempts = (op.attempts || 0) + 1;

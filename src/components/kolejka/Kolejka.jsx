@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import * as api from '../../services/api';
 import * as categoryAI from '../../services/categoryAI';
 import { useToast } from '../../contexts/ToastContext';
+import { biezacyUzytkownik } from '../../lib/wlasciciel';
 import { logger } from '../../utils/logger';
 import { zastosujRegule } from '../../lib/csvImport/kategoryzacja';
 import { bezKategorii, edytujPole, liczStatusy, przesunDate } from '../../lib/csvImport/przygotowanie';
@@ -221,6 +222,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
   const handleAddRule = async ({ keyword, kategoria, podkategoria, typ }) => {
     if (keyword.trim().length < MIN_KEYWORD) { setError(`Warunek musi mieć co najmniej ${MIN_KEYWORD} znaki`); return false; }
     if (!kategoria) { setError('Wybierz kategorię'); return false; }
+    const autor = biezacyUzytkownik();
     const regula = { keyword: keyword.trim(), kategoria, podkategoria: podkategoria || '', typ };
     nowaProba();
     try {
@@ -232,7 +234,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       return false;
     }
     if (aiEnabled && czySesjaTrwa()) {
-      categoryAI.saveCategoryRule(regula.keyword, kategoria, podkategoria, 'manual')
+      categoryAI.saveCategoryRule(regula.keyword, kategoria, podkategoria, 'manual', autor)
         .catch(err => logger.error('Kolejka', 'saveCategoryRule failed:', err));
     }
     const biezaca = listaRef.current;
@@ -309,11 +311,12 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
 
     const ids = doZatwierdzenia.map(tx => tx.dowodId);
     nowaProba();
+    const autor = biezacyUzytkownik();
     setIsSaving(true);
     ustawZapis(ids, 'zatwierdzanie');
     let wynik;
     try {
-      wynik = await api.zatwierdzKolejke(pozycjeZatwierdzenia(doZatwierdzenia));
+      wynik = await api.zatwierdzKolejke(pozycjeZatwierdzenia(doZatwierdzenia), autor);
     } catch (err) {
       logger.error('Kolejka', 'zatwierdzanie nie powiodło się:', err);
       setError(opisBledu(err));
@@ -345,7 +348,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       addToast(`${wynik.pominiete} ${wynik.pominiete === 1 ? 'operacja była' : 'operacji było'} już rozliczonych na innym urządzeniu — lista odświeżona`, 'info');
     }
     if (aiEnabled) {
-      categoryAI.saveCategoryRulesBatch(doZatwierdzenia.filter(tx => tx._dedup?.akcja !== 'dolacz'))
+      categoryAI.saveCategoryRulesBatch(doZatwierdzenia.filter(tx => tx._dedup?.akcja !== 'dolacz'), autor)
         .catch(err => logger.error('Kolejka', 'saveCategoryRulesBatch failed:', err));
     }
     await odswiez();

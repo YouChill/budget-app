@@ -35,7 +35,10 @@ describe('usePendingOperations', () => {
 
   it('uruchamia processQueue po zmianie offline→online z niepustą kolejką', async () => {
     getQueuedOperations.mockReturnValue([{ id: 1 }, { id: 2 }]);
-    processQueue.mockResolvedValue({ succeeded: 2, failed: 0 });
+    processQueue.mockImplementation(async () => {
+      getQueuedOperations.mockReturnValue([]); // wysłane znikają z kolejki
+      return { succeeded: 2, failed: 0 };
+    });
     const onSynced = vi.fn().mockResolvedValue();
     const addToast = vi.fn();
 

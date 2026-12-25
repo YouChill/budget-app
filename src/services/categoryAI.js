@@ -45,11 +45,10 @@ async function generateEmbedding(text) {
 /**
  * Zapisuje pojedynczą regułę kategorii z embeddingiem do Supabase.
  */
-export async function saveCategoryRule(description, kategoria, podkategoria, source = 'manual') {
+export async function saveCategoryRule(description, kategoria, podkategoria, source = 'manual', autor = biezacyUzytkownik()) {
   if (!isAIEnabled() || !description?.trim() || !kategoria) return null;
 
   try {
-    const autor = biezacyUzytkownik();
     const profile = await getUserProfile();
     sprawdzAutora(autor, profile.id);
     const embedding = await generateEmbedding(description);
@@ -78,7 +77,7 @@ export async function saveCategoryRule(description, kategoria, podkategoria, sou
 /**
  * Batch-zapis reguł po imporcie. Pomija nieprzypisane transakcje.
  */
-export async function saveCategoryRulesBatch(transactions) {
+export async function saveCategoryRulesBatch(transactions, autor = biezacyUzytkownik()) {
   if (!isAIEnabled()) return;
 
   const toSave = transactions.filter(
@@ -87,7 +86,6 @@ export async function saveCategoryRulesBatch(transactions) {
   if (toSave.length === 0) return;
 
   try {
-    const autor = biezacyUzytkownik();
     const profile = await getUserProfile();
 
     const CHUNK = 20;
