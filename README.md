@@ -253,6 +253,7 @@ budget-app/
 ## Nawigacja i adresy
 
 Pozycje obu pasków, menu „Więcej” i trasy powstają z `src/nawigacja/konfiguracja.js`.
+Moduł Prąd i docelowy układ telefonu są tam przygotowane (`prad: false` do czasu #170).
 
 | Adres | Widok |
 |---|---|
@@ -260,7 +261,6 @@ Pozycje obu pasków, menu „Więcej” i trasy powstają z `src/nawigacja/konfi
 | `/wydatki/miesiac/2026-12` | Miesiąc |
 | `/wydatki/rok/2026` | Rok |
 | `/wydatki/do-rozliczenia`, `/wydatki/budzety`, `/wydatki/import` | Do rozliczenia, Budżety, Import CSV |
-| `/prad/…` | moduł Prąd (treść: #170) |
 | `/ustawienia` | kategorie i osoby |
 
 - Zmiana miesiąca lub roku strzałkami podmienia adres, więc „wstecz” wraca do

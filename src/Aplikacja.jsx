@@ -59,14 +59,6 @@ const Wczytywanie = () => (
   </div>
 );
 
-// Widoki modułu Prąd dostarczy #170 — do tego czasu pozycje pokazują zapowiedź.
-const Zapowiedz = () => (
-  <div className="rounded-3xl bg-white/80 border border-gray-100 shadow-sm px-6 py-16 text-center">
-    <p className="font-semibold text-gray-800">Widok w przygotowaniu</p>
-    <p className="mt-1 text-sm text-gray-500">Moduł Prąd pojawi się w jednej z następnych wersji.</p>
-  </div>
-);
-
 // ============================================
 // GŁÓWNA APLIKACJA
 // ============================================
@@ -383,9 +375,6 @@ export default function Aplikacja({ user, onLogout }) {
                   />
                 )}
               />
-              {MODULY.find(m => m.id === 'prad').pozycje.map(({ id, sciezka }) => (
-                <Route key={id} path={sciezka} element={<Zapowiedz />} />
-              ))}
               {/* „/" (start PWA, link z e-maila) i nieznane adresy */}
               <Route path="*" element={doMiesiaca} />
             </Routes>

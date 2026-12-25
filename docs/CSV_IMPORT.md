@@ -68,7 +68,7 @@ Kreator niczego nie trzyma w `localStorage`. Autozapis postępu sprzed #131
 
 ## Rozliczanie kolejki
 
-Widok **„Do rozliczenia”** (pozycja z licznikiem w lewym pasku, na telefonie pod „Więcej”, kod:
+Widok **„Do rozliczenia”** (pozycja z licznikiem w lewym pasku, na telefonie w dolnym, kod:
 `src/components/kolejka/`, logika: `src/lib/csvImport/rozliczenie.js`).
 Niedostępny offline. Gdy w kolejce są operacje z oglądanego miesiąca, widok
 miesięczny pokazuje baner „N operacji z tego miesiąca czeka na rozliczenie —

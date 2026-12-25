@@ -155,7 +155,7 @@ describe('App — złożenie po podziale', () => {
     await screen.findByText('Transakcje (3)');
     expect(await screen.findByText(/2 operacji z tego miesiąca czeka na rozliczenie — sumy są niepełne/)).toBeInTheDocument();
     expect(pasek().getByRole('link', { name: 'Do rozliczenia (5)' })).toBeInTheDocument();
-    expect(dolny().getByRole('button', { name: 'Więcej (do rozliczenia: 5)' })).toBeInTheDocument();
+    expect(dolny().getByRole('link', { name: 'Do rozliczenia (5)' })).toBeInTheDocument();
   });
 });
 
@@ -168,7 +168,7 @@ describe('App — adresy i historia', () => {
     api.getLicznikKolejki.mockResolvedValue(0);
   });
 
-  it.each(['/', '/nieznany', '/wydatki/miesiac', '/wydatki/miesiac/2026-13', '/wydatki/miesiac/abc'])(
+  it.each(['/', '/nieznany', '/prad/pulpit', '/wydatki/miesiac', '/wydatki/miesiac/2026-13', '/wydatki/miesiac/abc'])(
     '%s → bieżący miesiąc', async (start) => {
       renderApp(start);
       await screen.findByText('Transakcje (3)');
@@ -284,7 +284,7 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
   it('menu „Więcej" na telefonie: pyta po zamknięciu menu', async () => {
     const user = await otworzZeZmianami();
     await user.click(dolny().getByRole('button', { name: 'Więcej' }));
-    await user.click(within(screen.getByRole('dialog', { name: 'Więcej' })).getByRole('link', { name: 'Budżety' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Więcej' })).getByRole('link', { name: 'Ustawienia' }));
     await waitFor(() => expect(pytanie()).toBeInTheDocument());
     expect(screen.queryByRole('dialog', { name: 'Więcej' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Zostań' }));

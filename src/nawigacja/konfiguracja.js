@@ -11,7 +11,7 @@ import { getCurrentMonth } from '../utils/calculations';
 //   offline   – false: niedostępna bez sieci (wyszarzona z opisem)
 //   licznik   – true: pokazuje liczbę operacji „Do rozliczenia"
 //   wPasku    – false: jest trasa, ale nie ma pozycji w lewym pasku
-export const MODULY = [
+const WSZYSTKIE_MODULY = [
   {
     id: 'wydatki',
     etykieta: 'Wydatki',
@@ -24,7 +24,6 @@ export const MODULY = [
     ],
   },
   {
-    // Treść widoków: #170. Do tego czasu każda pozycja otwiera zapowiedź.
     id: 'prad',
     etykieta: 'Prąd',
     pozycje: [
@@ -40,19 +39,30 @@ export const MODULY = [
 
 export const USTAWIENIA = { id: 'ustawienia', etykieta: 'Ustawienia', sciezka: '/ustawienia', offline: false };
 
-export const POZYCJE = [...MODULY.flatMap(m => m.pozycje), USTAWIENIA];
+// Dolny pasek na telefonie i menu „Więcej" (decyzje z 2026-12-09 i 2026-12-25
+// w #173). `krotka` zastępuje etykietę tam, gdzie brakuje kontekstu modułu.
+const UKLAD_BEZ_PRADU = {
+  dolny: [{ id: 'miesiac' }, { id: 'rok' }, { id: 'kolejka' }, { id: 'budzety' }],
+  wiecej: [{ id: 'import' }, { id: 'ustawienia' }],
+};
+const UKLAD_Z_PRADEM = {
+  dolny: [{ id: 'miesiac' }, { id: 'rok' }, { id: 'prad-pulpit', krotka: 'Energia' }, { id: 'prad-wydajnosc' }],
+  wiecej: [{ id: 'kolejka' }, { id: 'budzety' }, { id: 'import' }, { id: 'ustawienia' }],
+};
 
-const pozycja = (id) => POZYCJE.find(p => p.id === id);
+/** Cała nawigacja dla wariantu bez modułu Prąd albo z nim. */
+export function zbudujNawigacje({ prad }) {
+  const moduly = WSZYSTKIE_MODULY.filter(m => prad || m.id !== 'prad');
+  const pozycje = [...moduly.flatMap(m => m.pozycje), USTAWIENIA];
+  const uklad = prad ? UKLAD_Z_PRADEM : UKLAD_BEZ_PRADU;
+  const uzupelnij = (wpis) => ({ ...pozycje.find(p => p.id === wpis.id), ...wpis });
+  return { moduly, pozycje, dolny: uklad.dolny.map(uzupelnij), wiecej: uklad.wiecej.map(uzupelnij) };
+}
 
-// Telefon: 4 pozycje na dole + „Więcej" (decyzja z 2026-12-09 w #173).
-// `krotka` zastępuje etykietę tam, gdzie brakuje kontekstu modułu.
-export const DOLNY_PASEK = [
-  pozycja('miesiac'),
-  pozycja('rok'),
-  { ...pozycja('prad-pulpit'), krotka: 'Energia' },
-  pozycja('prad-wydajnosc'),
-];
-export const WIECEJ = ['kolejka', 'budzety', 'import', 'ustawienia'].map(pozycja);
+// #170 dodaje widoki modułu Prąd i zmienia to na true. Do tego czasu /prad/*
+// jest nieznanym adresem (przekierowanie do Miesiąca).
+export const NAWIGACJA = zbudujNawigacje({ prad: false });
+export const { moduly: MODULY, pozycje: POZYCJE } = NAWIGACJA;
 
 // ── Okres w adresie ──────────────────────────────────────────────────────────
 
