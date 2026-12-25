@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
 
 const ToastContext = createContext();
 
@@ -6,15 +6,27 @@ let toastId = 0;
 
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
+  // Odliczania kasujemy przy odmontowaniu — w testach kończyły się już po
+  // zamknięciu środowiska i dawały błąd mimo zaliczonych testów.
+  const zegaryRef = useRef(new Set());
+  useEffect(() => {
+    const zegary = zegaryRef.current;
+    return () => {
+      zegary.forEach(clearTimeout);
+      zegary.clear();
+    };
+  }, []);
 
   const addToast = useCallback((message, type = 'success') => {
     const id = ++toastId;
     setToasts(prev => [...prev, { id, message, type }]);
     // Błędy zostają dłużej — 3 s to za mało na przeczytanie komunikatu o błędzie.
     const duration = type === 'error' ? 8000 : 3000;
-    setTimeout(() => {
+    const zegar = setTimeout(() => {
+      zegaryRef.current.delete(zegar);
       setToasts(prev => prev.filter(t => t.id !== id));
     }, duration);
+    zegaryRef.current.add(zegar);
   }, []);
 
   const removeToast = useCallback((id) => {

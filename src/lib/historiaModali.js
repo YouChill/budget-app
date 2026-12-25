@@ -28,11 +28,15 @@ function onPopState() {
 // history.back() jest asynchroniczne: dopóki bieżący wpis należy do modala,
 // cofnięcie jeszcze trwa i zmiana widoku zostałaby cofnięta razem z nim.
 const LIMIT_MS = 500;
+let bezpiecznik;
 
 function sprawdzOczekujace(wymus = false) {
   if (oczekujace.length === 0) return;
   if (!wymus && (stos.length > 0 || window.history.state?.modal)) return;
   window.removeEventListener('popstate', poPopstate);
+  // Bezpiecznik należy do tych akcji — nieodwołany wymusiłby następne, zanim
+  // ich modal zniknie z historii.
+  clearTimeout(bezpiecznik);
   const doWykonania = oczekujace;
   oczekujace = [];
   doWykonania.forEach(fn => fn());
@@ -45,16 +49,19 @@ function poPopstate() {
 
 /** Odkłada wpis modala; zwraca funkcję sprzątającą przy odmontowaniu. */
 export function otworzWpisModala(zamknij) {
+  const idx = (window.history.state?.idx ?? 0) + 1;
   const wpis = { zamknij, zamknietyWstecz: false };
   stos.push(wpis);
   if (stos.length === 1) window.addEventListener('popstate', onPopState);
-  const stan = window.history.state;
-  window.history.pushState({ ...stan, idx: (stan?.idx ?? 0) + 1, modal: true }, '');
+  window.history.pushState({ ...window.history.state, idx, modal: true }, '');
 
   return () => {
     stos.splice(stos.indexOf(wpis), 1);
     if (stos.length === 0) window.removeEventListener('popstate', onPopState);
-    if (!wpis.zamknietyWstecz) {
+    // Skok o kilka wpisów mógł już opuścić wpis modala, zanim modal się o tym
+    // dowiedział — kolejne back() zmieniłoby cel tego skoku (#204).
+    const opuszczony = (window.history.state?.idx ?? 0) < idx;
+    if (!wpis.zamknietyWstecz && !opuszczony) {
       // Tłumienie potrzebne tylko, gdy pod spodem został inny modal —
       // przy pustym stosie popstate i tak nic nie zamknie.
       if (stos.length > 0) doSkonsumowania++;
@@ -71,7 +78,7 @@ export function poZamknieciuModali(fn) {
   if (oczekujace.length === 0) {
     window.addEventListener('popstate', poPopstate);
     // Bezpiecznik: gdyby popstate nie nadszedł, nawigacja i tak ma zadziałać.
-    setTimeout(() => sprawdzOczekujace(true), LIMIT_MS);
+    bezpiecznik = setTimeout(() => sprawdzOczekujace(true), LIMIT_MS);
   }
   oczekujace.push(fn);
   setTimeout(() => sprawdzOczekujace(), 0);

@@ -5,7 +5,7 @@ vi.mock('../api', () => ({
   processOfflineOperation: vi.fn(),
 }));
 
-import { addToQueue, getQueuedOperations, clearQueue, removeFromQueue, processQueue } from '../offlineQueue';
+import { addToQueue, getQueuedOperations, clearQueue, removeFromQueue, processQueue, usunOperacjeUzytkownika } from '../offlineQueue';
 import { processOfflineOperation } from '../api';
 
 describe('offlineQueue', () => {
@@ -297,6 +297,29 @@ describe('offlineQueue', () => {
       expect(left).toHaveLength(1);
       expect(left[0].userId).toBe('A');
       expect(left[0].attempts).toBeUndefined();
+    });
+
+    it('wylogowanie w trakcie wysyłki: reszta nie jest wysyłana ani przywracana do kolejki (#200)', async () => {
+      const dodaj = (userId) => addToQueue({ action: 'deleteTransakcja', userId, payload: { id: userId } });
+      dodaj('A'); dodaj('A'); dodaj('B');
+      let wylogowany = false;
+      processOfflineOperation.mockImplementation(async () => {
+        usunOperacjeUzytkownika('A');
+        wylogowany = true;
+        throw new Error('sesja zniknęła');
+      });
+      await processQueue('A', { przerwij: () => wylogowany });
+      expect(processOfflineOperation).toHaveBeenCalledTimes(1);
+      expect(getQueuedOperations().map(op => op.userId)).toEqual(['B']);
+    });
+
+    it('przerwana bez wylogowania zostawia niewysłane operacje', async () => {
+      const dodaj = (id) => addToQueue({ action: 'deleteTransakcja', userId: 'A', payload: { id } });
+      dodaj('1'); dodaj('2');
+      let stop = false;
+      processOfflineOperation.mockImplementation(async () => { stop = true; });
+      await processQueue('A', { przerwij: () => stop });
+      expect(getQueuedOperations('A').map(op => op.payload.id)).toEqual(['2']);
     });
 
     it('nie gubi operacji dodanych w trakcie synchronizacji', async () => {

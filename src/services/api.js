@@ -2,6 +2,7 @@ import { supabase, db } from '../lib/supabase';
 import { DEFAULT_KATEGORIE } from '../data/defaultKategorie';
 import { pozycjaZRekordu, brakMigracji014, brakMigracji } from '../lib/importPozycje';
 import { fetchAll } from '../lib/fetchAll';
+import { biezacyUzytkownik, sprawdzAutora } from '../lib/wlasciciel';
 import { kanonicznyRachunek } from '../lib/odciski';
 
 // ═══════════════════════════════════════════
@@ -55,7 +56,7 @@ export async function getUserProfile() {
 
   if (authError || !user) {
     clearProfileCache();
-    throw new Error('Użytkownik nie zalogowany');
+    throw Object.assign(new Error('Użytkownik nie zalogowany'), { brakSesji: true });
   }
 
   if (profileCache.userId === user.id && profileCache.promise) {
@@ -73,11 +74,31 @@ export async function getUserProfile() {
 
 /**
  * Pobiera household_id zalogowanego użytkownika z jego profilu.
+ *
+ * Autorem operacji jest zalogowany w chwili wywołania (domyślna wartość liczy
+ * się przed pierwszym `await`), a w kolejce offline — właściciel wpisu. Jeśli
+ * w trakcie zmieniło się konto, rzuca zamiast oddać cudze gospodarstwo.
  */
-async function getHouseholdId() {
+async function getHouseholdId(autor = biezacyUzytkownik()) {
   const profile = await getUserProfile();
+  sprawdzAutora(autor, profile.id);
   return profile.household_id;
 }
+
+/**
+ * To samo dla RPC, w których gospodarstwo wyznacza baza z tokenu. Zwraca token
+ * sprawdzonej sesji — supabase-js sam zapytałby o sesję jeszcze raz i mógłby
+ * dostać już inną.
+ */
+export async function potwierdzAutora(autor) {
+  if (autor === undefined) return null;
+  const { data } = await supabase.auth.getSession();
+  sprawdzAutora(autor, data?.session?.user?.id);
+  return data.session.access_token;
+}
+
+const zTokenem = (zapytanie, token) =>
+  (token ? zapytanie.setHeader('Authorization', `Bearer ${token}`) : zapytanie);
 
 /**
  * Wykrywa błędy wygasłej/nieważnej sesji. PostgREST zwraca obiekt błędu bez
@@ -99,6 +120,7 @@ export function handleAuthError(error) {
   if (isSessionError(error)) {
     // Notify AuthContext to handle logout with session-expired reason
     window.dispatchEvent(new CustomEvent('auth:session-expired'));
+    error.brakSesji = true;
   }
   throw error;
 }
@@ -157,8 +179,8 @@ export async function getTransakcje(miesiac, rok) {
  * udanym INSERT — konflikt klucza głównego oznacza wtedy „już zapisane",
  * a nie duplikat.
  */
-export async function addTransakcja(transakcja) {
-  const householdId = await getHouseholdId();
+export async function addTransakcja(transakcja, autor) {
+  const householdId = await getHouseholdId(autor);
   const { data, error } = await db.budzet
     .from('transakcje')
     .insert({
@@ -185,8 +207,8 @@ export async function addTransakcja(transakcja) {
   return { success: true, id: data.id };
 }
 
-export async function updateTransakcja(id, transakcja) {
-  const householdId = await getHouseholdId();
+export async function updateTransakcja(id, transakcja, autor) {
+  const householdId = await getHouseholdId(autor);
   const { error } = await db.budzet
     .from('transakcje')
     .update({
@@ -208,8 +230,8 @@ export async function updateTransakcja(id, transakcja) {
   return { success: true };
 }
 
-export async function deleteTransakcja(id) {
-  const householdId = await getHouseholdId();
+export async function deleteTransakcja(id, autor) {
+  const householdId = await getHouseholdId(autor);
   const { error } = await db.budzet
     .from('transakcje')
     .delete()
@@ -268,11 +290,12 @@ const ODCISKI_CHUNK = 500;
  * Zwraca { success, dodane, pominiete, polaczone, dolaczone, do_weryfikacji, wyniki }.
  * Błąd z kodem brakującej funkcji/tabeli ma ustawione `brakMigracji = true`.
  */
-export async function importujTransakcje(rekordy) {
+export async function importujTransakcje(rekordy, autor = biezacyUzytkownik()) {
   const suma = { dodane: 0, pominiete: 0, polaczone: 0, dolaczone: 0, do_weryfikacji: 0, wyniki: [] };
   for (let i = 0; i < rekordy.length; i += IMPORT_CHUNK) {
     const pozycje = rekordy.slice(i, i + IMPORT_CHUNK).map(pozycjaZRekordu);
-    const { data, error } = await db.budzet.rpc('importuj_transakcje', { p: { pozycje } });
+    const token = await potwierdzAutora(autor);
+    const { data, error } = await zTokenem(db.budzet.rpc('importuj_transakcje', { p: { pozycje } }), token);
     if (error) {
       if (brakMigracji014(error)) {
         const err = new Error('Baza nie ma jeszcze migracji 014 (odciski importu)');
@@ -374,10 +397,11 @@ function bladKolejki(error, nazwa) {
  * Zwraca { dodane, pominiete } — pominięte = już w kolejce, zaksięgowane
  * albo wykluczone. Bez migracji: błąd z `brakMigracji = true`, bez fallbacku.
  */
-export async function dodajDoKolejki(pozycje) {
+export async function dodajDoKolejki(pozycje, autor = biezacyUzytkownik()) {
   const suma = { dodane: 0, pominiete: 0 };
   for (let i = 0; i < pozycje.length; i += KOLEJKA_CHUNK) {
-    const { data, error } = await db.budzet.rpc('kolejka_dodaj', { p: { pozycje: pozycje.slice(i, i + KOLEJKA_CHUNK) } });
+    const token = await potwierdzAutora(autor);
+    const { data, error } = await zTokenem(db.budzet.rpc('kolejka_dodaj', { p: { pozycje: pozycje.slice(i, i + KOLEJKA_CHUNK) } }), token);
     if (error) bladKolejki(error, 'kolejka_dodaj');
     suma.dodane += data.dodane || 0;
     suma.pominiete += data.pominiete || 0;
@@ -431,10 +455,11 @@ export async function getLicznikKolejki({ od, do: doDaty } = {}) {
  * Zatwierdzenie pozycji kolejki (RPC kolejka_zatwierdz), partiami po 1000.
  * Zwraca { zatwierdzone, dolaczone, pominiete, polaczone, wyniki }.
  */
-export async function zatwierdzKolejke(pozycje) {
+export async function zatwierdzKolejke(pozycje, autor = biezacyUzytkownik()) {
   const suma = { zatwierdzone: 0, dolaczone: 0, pominiete: 0, polaczone: 0, wyniki: [] };
   for (let i = 0; i < pozycje.length; i += KOLEJKA_CHUNK) {
-    const { data, error } = await db.budzet.rpc('kolejka_zatwierdz', { p: { pozycje: pozycje.slice(i, i + KOLEJKA_CHUNK) } });
+    const token = await potwierdzAutora(autor);
+    const { data, error } = await zTokenem(db.budzet.rpc('kolejka_zatwierdz', { p: { pozycje: pozycje.slice(i, i + KOLEJKA_CHUNK) } }), token);
     if (error) bladKolejki(error, 'kolejka_zatwierdz');
     for (const k of ['zatwierdzone', 'dolaczone', 'pominiete', 'polaczone']) suma[k] += data[k] || 0;
     suma.wyniki.push(...(data.wyniki || []));
@@ -560,8 +585,8 @@ export async function getReguly() {
  * Dodaje regułę. Ta sama fraza (bez względu na wielkość liter) dla tego
  * samego typu już istnieje → { duplikat: true } zamiast błędu.
  */
-export async function addRegula({ keyword, typ, kategoria, podkategoria }) {
-  const householdId = await getHouseholdId();
+export async function addRegula({ keyword, typ, kategoria, podkategoria }, autor) {
+  const householdId = await getHouseholdId(autor);
   const { data, error } = await db.budzet
     .from('reguly_rozpoznawania')
     .insert({
@@ -914,6 +939,7 @@ export async function getTransakcjeForYear(rok) {
   }
 
   const householdId = await getHouseholdId();
+  const { userId } = profileCache;
   // Rok łatwo przekracza 1000 wierszy (limit PostgREST) — stronicujemy.
   const { data, error } = await fetchAll(() => db.budzet
     .from('transakcje')
@@ -925,6 +951,9 @@ export async function getTransakcjeForYear(rok) {
     .order('id', { ascending: false }));
 
   if (error) handleAuthError(error);
+
+  // Odpowiedź po wylogowaniu: danych poprzedniego użytkownika nie zapisujemy.
+  if (profileCache.userId !== userId) return data;
 
   // Cache in sessionStorage
   try {
@@ -982,16 +1011,17 @@ export async function getAllData(miesiac, rok) {
 // OFFLINE QUEUE OPERATION PROCESSOR
 // ═══════════════════════════════════════════
 
-export async function processOfflineOperation(operation) {
+/** `autor` — użytkownik, który zapisał operację; tylko w jego sesji ją wysyłamy. */
+export async function processOfflineOperation(operation, autor) {
   const { action, payload } = operation;
 
   switch (action) {
     case 'addTransakcja':
-      return addTransakcja(payload.transakcja);
+      return addTransakcja(payload.transakcja, autor);
     case 'updateTransakcja':
-      return updateTransakcja(payload.id, payload.transakcja);
+      return updateTransakcja(payload.id, payload.transakcja, autor);
     case 'deleteTransakcja':
-      return deleteTransakcja(payload.id);
+      return deleteTransakcja(payload.id, autor);
     default:
       throw new Error(`Nieznana operacja offline: ${action}`);
   }

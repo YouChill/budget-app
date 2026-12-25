@@ -1,6 +1,9 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { clearProfileCache } from '../services/api';
+import { usunOperacjeUzytkownika } from '../services/offlineQueue';
 import { supabase } from '../lib/supabase';
+import { ustawBiezacego } from '../lib/wlasciciel';
+import { uniewaznijNaSerwerze, usunSesjeZUrzadzenia } from '../lib/wylogowanie';
 
 const AuthContext = createContext(null);
 
@@ -15,6 +18,12 @@ function translateAuthError(err) {
   return msg || 'Wystąpił błąd logowania.';
 }
 
+// Dane poprzedniego użytkownika trzymane w tej karcie.
+function wyczyscDaneKarty() {
+  sessionStorage.clear();
+  clearProfileCache();
+}
+
 function normalizeUser(supabaseUser) {
   if (!supabaseUser) return null;
   const meta = supabaseUser.user_metadata || {};
@@ -26,7 +35,12 @@ function normalizeUser(supabaseUser) {
 }
 
 export function AuthProvider({ children }) {
-  const [session, setSession] = useState(null);
+  const [session, ustawSesje] = useState(null);
+  // Zapisy w toku muszą wiedzieć o zmianie konta od razu, nie po renderze.
+  const setSession = useCallback((nowa) => {
+    ustawBiezacego(nowa?.user?.id ?? null);
+    ustawSesje(nowa);
+  }, []);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [sessionExpired, setSessionExpired] = useState(false);
@@ -54,10 +68,13 @@ export function AuthProvider({ children }) {
       } else if (event === 'SIGNED_IN') {
         setError(null);
         setSessionExpired(false);
+      } else if (event === 'SIGNED_OUT') {
+        // Także wylogowanie w innej karcie.
+        wyczyscDaneKarty();
       }
     });
     return () => sub.subscription.unsubscribe();
-  }, []);
+  }, [setSession]);
 
   const signIn = useCallback(async (email, password) => {
     setError(null);
@@ -132,20 +149,32 @@ export function AuthProvider({ children }) {
     await supabase.auth.signOut();
   }, []);
 
-  const logout = useCallback(async (reason = null) => {
-    if (reason === 'expired') setSessionExpired(true);
-    await supabase.auth.signOut();
-    sessionStorage.clear();
-    clearProfileCache();
-  }, []);
+  const user = useMemo(() => normalizeUser(session?.user), [session]);
 
+  // „Wyloguj" od razu wylogowuje to urządzenie (#200): wszystko, co jest na nim,
+  // znika przed pierwszym `await`. Serwer dowiaduje się w tle. O tym, co
+  // przepadnie, uprzedza wcześniej Aplikacja.
+  const userId = user?.id;
+  const token = session?.access_token;
+  const logout = useCallback(async () => {
+    if (userId) usunOperacjeUzytkownika(userId);
+    wyczyscDaneKarty();
+    setSession(null);
+    const lokalnie = usunSesjeZUrzadzenia();
+    uniewaznijNaSerwerze(token);
+    await lokalnie;
+  }, [userId, token, setSession]);
+
+  // Wygaśnięcie sesji: niewysłane zmiany offline zostają do ponownego zalogowania.
   useEffect(() => {
-    const handler = () => logout('expired');
+    const handler = async () => {
+      setSessionExpired(true);
+      await supabase.auth.signOut();
+      wyczyscDaneKarty();
+    };
     window.addEventListener('auth:session-expired', handler);
     return () => window.removeEventListener('auth:session-expired', handler);
-  }, [logout]);
-
-  const user = useMemo(() => normalizeUser(session?.user), [session]);
+  }, []);
 
   const value = {
     user,

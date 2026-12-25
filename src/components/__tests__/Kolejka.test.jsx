@@ -174,7 +174,8 @@ describe('Kolejka — ostrzeżenie o niezatwierdzonych zmianach', () => {
     fireEvent.click(screen.getByText('Zatwierdź 2'));
     await waitFor(() => expect(screen.queryByDisplayValue('BIEDRONKA 123')).not.toBeInTheDocument());
     expect(screen.getByDisplayValue(/XYZ/)).toBeInTheDocument();
-    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+    // Efekt zgłaszający zmianę przychodzi chwilę po zniknięciu wiersza.
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
     expect(ostrzega()).toBe(false);
   });
 
@@ -189,6 +190,32 @@ describe('Kolejka — ostrzeżenie o niezatwierdzonych zmianach', () => {
     expect(within(wiersz(/XYZ/)).getByLabelText('Osoba')).toHaveValue('Teresa');
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
     expect(ostrzega()).toBe(true);
+  });
+
+  it('kolejność edycji nie ma znaczenia: wcześniej zmieniony wiersz też jest pamiętany', async () => {
+    zatwierdzaj();
+    const onDirtyChange = vi.fn();
+    await otworz({ onDirtyChange });
+    zmienOsobe(/XYZ/);
+    zmienOsobe('BIEDRONKA 123'); // ostatnia zmiana — i to ona idzie do zatwierdzenia
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    await waitFor(() => expect(screen.queryByDisplayValue('BIEDRONKA 123')).not.toBeInTheDocument());
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    expect(ostrzega()).toBe(true);
+  });
+
+  it('zatwierdzony wiersz, który baza nadal zwraca jako nowy, znika i przestaje się liczyć', async () => {
+    api.zatwierdzKolejke.mockImplementation(async (p) => ({
+      zatwierdzone: p.length, dolaczone: 0, pominiete: 0, polaczone: 0, wyniki: p.map(x => ({ status: 'dodana', dowod_id: x.dowod_id })),
+    })); // wBazie bez zmian
+    const onDirtyChange = vi.fn();
+    await otworz({ onDirtyChange });
+    zmienOsobe('BIEDRONKA 123');
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    await waitFor(() => expect(api.getKolejka).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+    expect(screen.queryByDisplayValue('BIEDRONKA 123')).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue(/XYZ/)).toBeInTheDocument();
   });
 
   it('nieudane zatwierdzenie zostawia ostrzeżenie', async () => {
@@ -209,23 +236,37 @@ describe('Kolejka — ostrzeżenie o niezatwierdzonych zmianach', () => {
     wBazie = [D.play]; // Biedronkę rozliczono gdzie indziej
     fireEvent.click(screen.getByRole('button', { name: 'Wyklucz operację z 2026-10-05' }));
     await waitFor(() => expect(screen.queryByDisplayValue('BIEDRONKA 123')).not.toBeInTheDocument());
-    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
   });
 
-  it('nowa reguła, która zmieniła wiersz, włącza ostrzeżenie do jego zatwierdzenia', async () => {
-    zatwierdzaj();
-    api.addRegula.mockResolvedValue({ id: 'r1', keyword: 'xyz', kategoria: 'Jedzenie', podkategoria: 'Zakupy domowe', typ: 'Wydatek' });
-    const onDirtyChange = vi.fn();
-    await otworz({ onDirtyChange });
+  const dodajRegule = (fraza) => {
+    api.addRegula.mockResolvedValue({ regula: { id: 'r1', keyword: fraza, kategoria: 'Jedzenie', podkategoria: '', typ: 'Wydatek' } });
     fireEvent.click(screen.getByRole('button', { name: '+ Dodaj regułę' }));
     const tekst = screen.getByPlaceholderText(/Biedronka, Allegro/);
-    fireEvent.change(tekst, { target: { value: 'xyz' } });
+    fireEvent.change(tekst, { target: { value: fraza } });
     const [, kategoria] = within(tekst.closest('.grid')).getAllByRole('combobox');
     fireEvent.change(kategoria, { target: { value: 'Jedzenie' } });
     fireEvent.click(screen.getByRole('button', { name: 'Dodaj i zastosuj' }));
+  };
+
+  it('nowa reguła oznacza tylko wiersze, które zmieniła', async () => {
+    zatwierdzaj();
+    wBazie = [...wBazie, { ...D.xyz, id: 'd-abc', opis: 'ABC' }]; // bez kategorii, reguła go nie dotyczy
+    const onDirtyChange = vi.fn();
+    await otworz({ onDirtyChange });
+    dodajRegule('xyz');
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
     fireEvent.click(screen.getByText('Zatwierdź 3'));
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+    expect(screen.getByDisplayValue('ABC')).toBeInTheDocument();
+  });
+
+  it('reguła bez trafień nie włącza ostrzeżenia', async () => {
+    const onDirtyChange = vi.fn();
+    await otworz({ onDirtyChange });
+    dodajRegule('nieistnieje');
+    expect(await screen.findByText(/Brak pasujących/)).toBeInTheDocument();
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
   });
 });
 

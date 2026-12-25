@@ -20,7 +20,10 @@ def pliki(tmp_path, fixtures):
     return g, aq
 
 
-def test_dry_run_zgodny_z_arkuszem(tmp_path, fixtures, parametry_wypelnione, capsys):
+def test_dry_run_zgodny_z_arkuszem(tmp_path, fixtures, parametry_wypelnione, monkeypatch, capsys):
+    def brak():
+        raise SystemExit("Brak adresu Supabase")
+    monkeypatch.setattr(konfiguracja, "adres_i_klucz", brak)
     g, aq = pliki(tmp_path, fixtures)
     surowy = tmp_path / "s.csv"
     surowy.write_text("Data; Strefa; Wartość ;Rodzaj;Status;\n" +
@@ -37,6 +40,8 @@ def test_dry_run_zgodny_z_arkuszem(tmp_path, fixtures, parametry_wypelnione, cap
     assert "2023-01  | 48,0 | 4,8 | 43,2 | 0,0 | 48 | 0 | 24" in out
     assert "Miesięcy do zapisu: 5" in out and "DRY-RUN" in out
     assert "taryfy: 1 wiersz(y)\n  od 2021-01-01" in out and "  numer TEST/1" in out  # klucze w raporcie (#197)
+    assert "UWAGA: nie porównano taryf, faktur i dziennika ustawień z bazą. Brak adresu" in out
+    assert out.splitlines()[-1] == "WYNIK: OK (parametrów nie porównano z bazą)"
     assert kod == 0
 
 
@@ -333,6 +338,7 @@ def test_porownanie_bil_null_od_kwietnia_2022_to_rozbieznosc(tmp_path):
 @pytest.mark.parametrize("argv,blad", [
     (["--elicznik", "x.csv", "--elicznik-godzina", "srodek"], "invalid choice"),
     ([], "co najmniej jedno źródło"),
+    (["--aquarea", "a.csv", "--nadpisz-parametry"], "--nadpisz-parametry wymaga --parametry"),
     (["--aquarea", "a.csv", "--szacunki-z-arkusza", "x.csv"], "--szacunki-z-arkusza wymaga"),
     (["--aquarea", "a.csv", "--porownaj-elicznik-dziennie", "x.csv"], "wymaga --elicznik-surowe"),
 ])
@@ -360,7 +366,7 @@ class KlientAtrapa:
     pada_na, blad, zalogowany = None, BladSieci("zapis: brak połączenia z Supabase"), False
 
     def __init__(self):
-        self.upserty, self.faktury = [], []
+        self.upserty, self.dodane = [], []
 
     def zaloguj(self, email, haslo):
         self.zalogowany = True
@@ -376,9 +382,13 @@ class KlientAtrapa:
         postep(tabela, len(wiersze), len(wiersze))
         return len(wiersze)
 
-    def zapisz_fakture_bez_numeru(self, w):
-        self.faktury.append(w)
-        return "dodano"
+    def pobierz(self, tabela, kolumny, filtry=None, sortuj=None, limit=None):
+        return []
+
+    def dodaj(self, tabela, wiersze, on_conflict, postep=None):
+        self.dodane.append((tabela, on_conflict, wiersze))
+        postep(len(wiersze))
+        return len(wiersze)
 
 
 def test_niewypelniony_szablon_odrzucony(capsys):
@@ -398,14 +408,14 @@ def test_zapis_klucze_naturalne(tmp_path, fixtures, parametry_wypelnione, capsys
     klucze = {t: oc for t, oc, _ in k.upserty}
     assert klucze == {"licznik_godzinowy": "household_id,od", "pompa_dzienna": "household_id,data",
                       "odczyty_miesieczne": "household_id,miesiac", "inwestycja": "household_id",
-                      "taryfy": "household_id,od", "ceny_wegla": "household_id,rok",
-                      "instalacja": "household_id,od,typ", "zmiany_ustawien": "household_id,od,kategoria",
-                      "faktury": "household_id,numer"}
-    assert all(w["household_id"] == "hh-1" for _, _, ws in k.upserty for w in ws)
-    assert not k.faktury  # szablon ma fakturę z numerem
+                      "ceny_wegla": "household_id,rok", "instalacja": "household_id,od,typ"}
+    # edytowane w aplikacji (#228): tylko dodanie brakujących, nigdy upsert
+    assert {t: oc for t, oc, _ in k.dodane} == {"taryfy": "household_id,od", "faktury": "household_id,numer",
+                                                "zmiany_ustawien": "household_id,od,kategoria"}
+    assert all(w["household_id"] == "hh-1" for _, _, ws in k.upserty + k.dodane for w in ws)
     out = capsys.readouterr().out
-    assert "faktury: z numerem 1" in out and "licznik_godzinowy: 48/48" in out
-    assert zapisane["licznik_godzinowy"] == 48 and zapisane["pompa_dzienna"] == 2
+    assert "faktury: dodano 1, nadpisano 0" in out and "licznik_godzinowy: 48/48" in out
+    assert zapisane["taryfy"] == 1 and zapisane["licznik_godzinowy"] == 48 and zapisane["pompa_dzienna"] == 2
 
 
 @pytest.fixture
