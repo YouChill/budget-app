@@ -1,7 +1,7 @@
 # Moduł Prąd — import historii (#166) i synchronizacja (#167)
 
 - **Co tydzień lub miesiąc:** [synchronizacja](#moduł-prąd-synchronizacja) (`python -m energia sync`).
-- **Raz, na początku:** [import historii](#instrukcja-krok-po-kroku-mac).
+- **Tylko przy pustej bazie:** [import historii](#instrukcja-krok-po-kroku-mac).
 
 Jednorazowe załadowanie historii do schematu `energia`: licznik godzinowy
 (eLicznik od 03.2022), pompa ciepła (Aquarea od 01.2023), odczyty miesięczne
@@ -15,21 +15,18 @@ zmiany ustawień). Tych samych parserów używa `energia sync`.
 ## Moduł Prąd: synchronizacja
 
 Jedno polecenie dociąga nowe dane z eLicznika Tauron, Aquarea Smart Cloud i Open-Meteo. Uruchamiasz je
-ręcznie na Macu, np. raz w tygodniu lub miesiącu. Najpierw musi być zrobiony [import historii](#instrukcja-krok-po-kroku-mac).
+ręcznie na Macu, np. raz w tygodniu lub miesiącu. W bazie musi już być historia licznika i pompy.
 
 ### Pierwsze uruchomienie
 
 Idź po kolei i przejdź dalej dopiero, gdy krok się powiedzie. Kroki 4–6 łączą się z usługami, ale **niczego nie zapisują**.
 
-1. **Import historii.** Zrób go [według instrukcji](#instrukcja-krok-po-kroku-mac) do końca. W `dane/parametry.toml`,
-   w sekcji `[inwestycja]`, usuń znak `#` przed `szer_geo` i `dl_geo` i wpisz współrzędne domu (potrzebne do pogody; do
-   Open-Meteo trafiają zaokrąglone do ok. 1 km). Jeśli import jest już zrobiony, a współrzędnych brakuje, uzupełnij plik i wykonaj:
+1. **Przygotowanie Maca.** Zrób kroki [1. Repozytorium](#1-repozytorium), [2. Python](#2-python) i
+   [3. Adres bazy i logowanie](#3-adres-bazy-i-logowanie) z instrukcji niżej. **Importu (kroki 4–7) nie rób**: historia
+   licznika i pompy oraz pogoda od 2019 r. są już w bazie. Import jest potrzebny tylko przy pustej bazie.
 
-   ```bash
-   python import_historii.py --parametry dane/parametry.toml
-   ```
-
-2. **Biblioteki.** W katalogu skryptu, z włączonym środowiskiem (ramka w [kroku 2](#2-python)):
+2. **Biblioteki.** Jeśli środowisko masz z wcześniej, zaktualizuj je. W katalogu skryptu, z włączonym środowiskiem
+   (ramka w [kroku 2](#2-python)):
 
    ```bash
    pip install -r requirements-lock.txt
@@ -52,6 +49,10 @@ Idź po kolei i przejdź dalej dopiero, gdy krok się powiedzie. Kroki 4–6 ł�
    python -m energia sync --dry-run --zrodlo pogoda
    ```
 
+   W linii „Zakres” początek powinien być 14 dni przed ostatnim dniem pogody w bazie. Kilka zmienionych dni jest w porządku.
+   Jeśli zmieniona jest większość z pobranych dni, nie przechodź do pełnej synchronizacji (krok 7), tylko to zgłoś.
+   Jeśli zobaczysz `brak współrzędnych domu`, [uzupełnij je](#współrzędne-domu) i powtórz ten krok.
+
 5. **Próba: eLicznik. Tylko jedna.** Przy błędzie logowania **nie powtarzaj polecenia**: najpierw zaloguj się na stronie
    eLicznika w przeglądarce, bo Tauron może zablokować konto po kilku nieudanych próbach.
 
@@ -67,8 +68,11 @@ Idź po kolei i przejdź dalej dopiero, gdy krok się powiedzie. Kroki 4–6 ł�
    python -m energia sync --dry-run --zrodlo aquarea
    ```
 
-   W linii „Do zapisu (dry-run)” powinno być **`zmienione 0`**: dni pobrane ponownie zgadzają się z importem.
-   Jeśli jest inna liczba, nie przechodź do kroku 7, tylko zgłoś to razem z raportem (doby mogą być przesunięte).
+   Sprawdź linię „Do zapisu (dry-run)”, a pod nią „zmienione dni pompy”:
+
+   - `zmienione 0` albo zmieniony **tylko ostatni dzień z danymi** (jego datę podaje linia „Zakres”): w porządku. Ten dzień
+     mógł być w imporcie niepełny.
+   - zmienione są też wcześniejsze dni: nie przechodź do kroku 7, tylko zgłoś to razem z raportem (doby mogą być przesunięte).
 
 7. **Pełna synchronizacja:**
 
@@ -81,6 +85,30 @@ Idź po kolei i przejdź dalej dopiero, gdy krok się powiedzie. Kroki 4–6 ł�
    ```bash
    python -m energia sync
    ```
+
+### Współrzędne domu
+
+Potrzebne do pogody; do Open-Meteo trafiają zaokrąglone do ok. 1 km. Utwórz folder na dane i plik z parametrami (istniejącego
+polecenie nie nadpisze), a potem go otwórz:
+
+```bash
+mkdir -p dane
+```
+
+```bash
+cp -n parametry.example.toml dane/parametry.toml
+```
+
+```bash
+open -e dane/parametry.toml
+```
+
+W sekcji `[inwestycja]` usuń znak `#` przed `szer_geo` i `dl_geo` i wpisz współrzędne. Jeśli plik jest świeżo skopiowany z szablonu,
+usuń z niego wszystko poza linią `[inwestycja]` i tymi dwoma polami: pominięte pola nie zmienią się w bazie. Zapisz plik i wykonaj:
+
+```bash
+python import_historii.py --parametry dane/parametry.toml
+```
 
 ### Synchronizacja
 
@@ -123,7 +151,8 @@ Tauron i Panasonic nie udostępniają oficjalnego API, więc po zmianach na ich 
 | `konto Panasonic widzi 0 pomp` | udostępnij pompę temu kontu w aplikacji |
 | `Brak danych logowania w pęku kluczy` | `python -m energia setup` |
 | `brak biblioteki …` | `pip install -r requirements-lock.txt` |
-| `brak współrzędnych domu` | krok 1 pierwszego uruchomienia |
+| `Open-Meteo: limit zapytań (HTTP 429)` | spróbuj później, najdalej jutro; pozostałe źródła się zapisały |
+| `brak współrzędnych domu` | [Współrzędne domu](#współrzędne-domu) |
 | `nie oddał żadnych odczytów za: …` | reszta zakresu się zapisała; spróbuj później z `--od` i pierwszą z podanych dat |
 | `wierszy z pustym statusem` | nic się nie zapisało; wyeksportuj dane ponownie albo zgłoś błąd |
 | `CSV z innymi kolumnami` / `zamiast CSV` | użyj ręcznego pliku (niżej) i zgłoś błąd |
@@ -152,20 +181,24 @@ folder. Dla pompy zadziała plik w formacie `aquarea_dzienne.csv`.
 |---|---|
 | `--dry-run` | loguje się i pobiera, ale nic nie zapisuje i nie przenosi plików |
 | `--zrodlo` | jedno lub kilka z: `csv`, `elicznik`, `aquarea`, `pogoda` |
-| `--od`, `--do` | własny zakres (RRRR-MM-DD); domyślnie ostatni dzień z danymi minus 3 dni (wyjątki niżej) … wczoraj |
+| `--od`, `--do` | własny zakres (RRRR-MM-DD); domyślnie ostatni dzień z danymi minus 3 dni, dla pogody 14 (wyjątki niżej) … wczoraj |
 | `--raport` | raport także do pliku (nadpisuje poprzedni) |
 
 - Reguły danych są te same co w imporcie ([niżej](#reguły-danych-166)); eLicznik i ręczny CSV czyta ten sam parser.
 - **Lepsze dane zostają:** NULL i same zera nie nadpisują wartości w bazie, a szacunek nie nadpisuje odczytu.
   Prawdziwy odczyt nadpisuje szacunek i zdejmuje jego flagę, także nadaną z arkusza.
-- Godzina, w której wszystkie cztery wartości eLicznika są zerem, to brak odczytu (NULL): świeża doba bywa gotowa tylko
-  częściowo. Import historii takie pojedyncze zera zostawia.
+- Godzina, w której pobór i oddanie są zerem, a wartości po bilansowaniu są zerem albo ich nie ma, to brak odczytu (NULL):
+  świeża doba bywa gotowa tylko częściowo. Import historii takie pojedyncze zera zostawia.
 - Wiersze bez odczytu nie przesuwają początku zakresu, więc spóźnione dane dociągną się same.
 - **Szacunki i braki w eLiczniku:** pobieranie cofa się do najstarszego szacunku lub brakującej godziny z ostatnich
   60 dni, żeby podmienić je na odczyt. Starsze tylko przez `--od`. Raport podaje w linii „Zakres”, skąd wynika data początku.
 - eLicznik: jedno logowanie, okna po 31 dni. Brak kolumny lub wartości „Status” = błąd źródła, bez zapisu.
-- Pogoda: ERA5 z kilkudniowym opóźnieniem, od 1 stycznia roku z pola `data_uruchomienia` w `[inwestycja]` (bez niego: od
-  początku danych licznika). Brakujący początek uzupełnia się sam, także gdy nowsze dni są już w bazie.
+- Pogoda: domyślny model Open-Meteo, ten sam co w arkuszu (zapytanie bez parametru `models`). Ostatnie 14 dni jest
+  pobierane ponownie, więc późniejsze korekty modelu i spóźnione dni wchodzą same; `zmienione` większe od zera przy pogodzie
+  jest wtedy prawidłowe.
+- Zakres pogody: od 1 stycznia roku z pola `data_uruchomienia` w `[inwestycja]` (bez niego: od
+  początku danych licznika). Brakujący początek i luki w środku (np. po przerwanym
+  uruchomieniu) uzupełniają się same: pobieranie cofa się do pierwszego brakującego dnia.
 - Hasła, loginy i współrzędne są w raporcie zasłaniane. Raport zawiera Twoje zużycie, więc trzymaj go w `dane/`.
 
 ## Instrukcja krok po kroku (Mac)
