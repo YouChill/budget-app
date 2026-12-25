@@ -20,7 +20,7 @@ def pliki(tmp_path, fixtures):
     return g, aq
 
 
-def test_dry_run_zgodny_z_arkuszem(tmp_path, fixtures, capsys):
+def test_dry_run_zgodny_z_arkuszem(tmp_path, fixtures, parametry_wypelnione, capsys):
     g, aq = pliki(tmp_path, fixtures)
     surowy = tmp_path / "s.csv"
     surowy.write_text("Data; Strefa; Wartość ;Rodzaj;Status;\n" +
@@ -29,13 +29,14 @@ def test_dry_run_zgodny_z_arkuszem(tmp_path, fixtures, capsys):
     kod = import_historii.main([
         "--elicznik", str(g), "--elicznik-godzina", "koniec", "--elicznik-surowe", str(surowy),
         "--aquarea", str(aq), "--arkusz-odczyty", str(fixtures / "arkusz_odczyty.csv"),
-        "--parametry", str(SZABLON),
+        "--parametry", str(parametry_wypelnione),
         "--porownaj-elicznik-dziennie", str(fixtures / "arkusz_elicznik_dziennie.csv"), "--dry-run"])
     out = capsys.readouterr().out
     assert "rozbieżności: 0" in out, out
     assert "Godzin do zapisu: 48; szacunek: 24" in out
     assert "2023-01  | 48,0 | 4,8 | 43,2 | 0,0 | 48 | 0 | 24" in out
     assert "Miesięcy do zapisu: 5" in out and "DRY-RUN" in out
+    assert "taryfy: 1 wiersz(y)\n  od 2021-01-01" in out and "  numer TEST/1" in out  # klucze w raporcie (#197)
     assert kod == 0
 
 
@@ -241,7 +242,7 @@ def test_szacunki_z_arkusza_cli(tmp_path, capsys):
     assert kod == 0, out  # flagi nadanej z arkusza (2.07: 23 ≠ 7) nie liczymy jako rozbieżności
     assert "Godzin do zapisu: 72; szacunek: 47" in out
     assert "dób pełnych 1, częściowych 1; godzin według arkusza: 31, godzin oznaczonych: 47" in out
-    assert "Oznaczone z nadmiarem (cała doba, w arkuszu część godzin): 2023-07-02 (7 h)" in out
+    assert "oznaczono wszystkie spoza surowego eksportu): 2023-07-02 (arkusz 7 h, oznaczono 23 h)" in out
     assert "(godzin szacunku nie porównano): 3" in out
     ark.write_text(ark.read_text(encoding="utf-8") + "2023-07-09;1;1;1;1;24\n", encoding="utf-8")
     import_historii.main(argi)
@@ -380,11 +381,17 @@ class KlientAtrapa:
         return "dodano"
 
 
-def test_zapis_klucze_naturalne(tmp_path, fixtures, capsys):
+def test_niewypelniony_szablon_odrzucony(capsys):
+    assert import_historii.main(["--parametry", str(SZABLON), "--dry-run"]) == 2
+    io = capsys.readouterr()
+    assert "wartości z szablonu" in io.err and io.out.splitlines()[-1] == "WYNIK: BŁĄD"
+
+
+def test_zapis_klucze_naturalne(tmp_path, fixtures, parametry_wypelnione, capsys):
     g, aq = pliki(tmp_path, fixtures)
     a = import_historii.argumenty(["--elicznik", str(g), "--elicznik-godzina", "koniec", "--aquarea", str(aq),
                                    "--arkusz-odczyty", str(fixtures / "arkusz_odczyty.csv"), "--parametry",
-                                   str(SZABLON)])
+                                   str(parametry_wypelnione)])
     k = KlientAtrapa()
     zapisane = {}
     import_historii.zapisz(k, import_historii.wczytaj(a), import_historii.Wyjscie(), zapisane)
@@ -432,7 +439,7 @@ def test_import_rozbieznosci_blokuja_przed_logowaniem(import_z_atrapa, fixtures)
     assert kod == 1 and not k.zalogowany and not k.upserty
     assert "PRZERWANO przed logowaniem" in raport_txt and raport_txt.splitlines()[-1] == "WYNIK: ROZBIEŻNOŚCI: 2"
     kod, raport_txt, k = import_z_atrapa(*ark, "--dopusc-rozbieznosci")
-    assert kod == 0 and k.upserty and raport_txt.splitlines()[-1] == "WYNIK: ROZBIEŻNOŚCI: 2"
+    assert kod == 0 and k.upserty and raport_txt.splitlines()[-1] == "WYNIK: ZAPISANO MIMO ROZBIEŻNOŚCI: 2"
 
 
 @pytest.mark.parametrize("blad,tekst", [(BladSieci("zapis: brak połączenia z Supabase"), "BŁĄD SUPABASE: zapis: brak"),
@@ -501,7 +508,7 @@ def test_readme_polecenia_do_wklejenia():
 
 
 def test_readme_dry_run_i_import_to_te_same_dane():
-    polecenia = [shlex.split(b.replace("\\\n", " "))[2:] for b in bloki_readme() if b.startswith("python import_historii.py")]
+    polecenia = [shlex.split(b.replace("\\\n", " "))[2:] for b in bloki_readme() if "--elicznik " in b]
     a, b = (import_historii.argumenty(p) for p in polecenia)
     assert a.dry_run and not b.dry_run and a.raport != b.raport
     pomin = {"dry_run", "raport"}

@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 from pathlib import Path
 
@@ -9,15 +10,24 @@ from energia.pliki import BladFormatu
 SZABLON = Path(__file__).resolve().parents[1] / "parametry.example.toml"
 
 
-def test_szablon_jest_poprawny():
-    d = parametry.wczytaj(SZABLON)
+def test_wypelniony_szablon_jest_poprawny(parametry_wypelnione):
+    d = parametry.wczytaj(parametry_wypelnione)
     assert set(d) == set(parametry.TABELE)
     inw = d["inwestycja"][0]
-    assert inw["wspolczynnik_netmetering"] == Decimal("0.8") and inw["data_uruchomienia"] == "2000-01-01"
+    assert inw["wspolczynnik_netmetering"] == Decimal("0.8") and inw["data_uruchomienia"] == "2021-01-01"
     assert "szer_geo" not in inw  # zakomentowane — nie wysyłane (domyślna wartość / NULL)
-    assert d["taryfy"][0]["do"] == "2000-12-31"
-    assert d["zmiany_ustawien"][0]["od"] == "2000-01-01T12:00:00+01:00"  # czas lokalny → Europe/Warsaw
+    assert d["taryfy"][0]["do"] == "2021-12-31"
+    assert d["zmiany_ustawien"][0]["od"] == "2021-01-01T12:00:00+01:00"  # czas lokalny → Europe/Warsaw
     assert d["zmiany_ustawien"][0]["parametry"] == {"obnizenie_k": 0, "godziny": "22-5"}
+
+
+@pytest.mark.parametrize("sekcja", list(parametry.TABELE))
+def test_kazda_sekcja_szablonu_odrzucona(tmp_path, sekcja):
+    """#197: niewypełniona sekcja nie może trafić do bazy, nawet gdy reszta jest wypełniona."""
+    czesci = re.split(r"(?m)^(?=\[)", SZABLON.read_text(encoding="utf-8"))
+    tekst = next(c for c in czesci if c.strip("[").startswith(sekcja))
+    with pytest.raises(BladFormatu, match="wartości z szablonu"):
+        parametry.wczytaj(zapisz(tmp_path, tekst))
 
 
 def zapisz(tmp_path, tekst: str) -> Path:

@@ -2,3 +2,9 @@
 httpx==0.29.0
 keyring==25.7.0
 tzdata==2026.6
+# Nieoficjalne API (#167) — wersje na sztywno, razem z bibliotekami HTTP, na których stoją.
+elicznik==2.4.0
+requests==2.34.2
+aioaquarea==1.0.7
+aiohttp==3.14.5
+beautifulsoup4==4.15.0

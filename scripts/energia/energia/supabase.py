@@ -97,6 +97,25 @@ class Klient:
             h["Prefer"] = prefer
         return h
 
+    def pobierz(self, tabela: str, kolumny: str, filtry: list[tuple[str, str]] | None = None,
+                sortuj: str | None = None, limit: int | None = None) -> list[dict]:
+        """Wiersze jako słowniki (liczby jako Decimal). Bez `limit` — wszystkie strony:
+        PostgREST obcina odpowiedź do max_rows, więc czytamy aż do pustej strony."""
+        wynik: list[dict] = []
+        while True:
+            parametry = [("select", kolumny), *(filtry or []), ("limit", str(limit or PACZKA)), ("offset", str(len(wynik)))]
+            if sortuj:
+                parametry.append(("order", sortuj))
+            r = _sprawdz(self._wyslij("GET", f"/rest/v1/{tabela}", f"odczyt {tabela}", params=parametry,
+                                      headers=self._naglowki()), f"odczyt {tabela}")
+            try:
+                strona = json.loads(r.text, parse_float=Decimal)
+            except ValueError as e:
+                raise BladSupabase(f"odczyt {tabela}: odpowiedź to nie JSON") from e
+            wynik += strona
+            if limit or not strona:
+                return wynik
+
     def policz(self, tabela: str) -> int:
         r = _sprawdz(self._wyslij("GET", f"/rest/v1/{tabela}", f"liczenie {tabela}",
                                    params={"select": "household_id", "limit": "1"},
