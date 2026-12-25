@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { clearProfileCache } from '../services/api';
 import { usunLokalneReguly } from '../lib/lokalneReguly';
 import { usunOperacjeUzytkownika } from '../services/offlineQueue';
@@ -178,7 +178,8 @@ export function AuthProvider({ children }) {
   }, [userId, zakonczSesje]);
 
   // Wygaśnięcie sesji: niewysłane zmiany offline zostają do ponownego zalogowania.
-  useEffect(() => {
+  // Layout effect: słuchacz od razu zna token tej sesji.
+  useLayoutEffect(() => {
     const handler = () => {
       setSessionExpired(true);
       zakonczSesje();
