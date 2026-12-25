@@ -7,14 +7,14 @@ import { RouterProvider } from 'react-router/dom';
 // Test dymny złożenia App z hooków i komponentów: zalogowany użytkownik,
 // API zamockowane, offline wyłączony.
 
-const auth = vi.hoisted(() => ({ user: null, powiadom: null }));
+const auth = vi.hoisted(() => ({ user: null, powiadom: null, logout: vi.fn() }));
 vi.mock('../contexts/AuthContext', () => ({
   useAuth: () => ({
     user: useSyncExternalStore((fn) => { auth.powiadom = fn; return () => {}; }, () => auth.user),
     isAuthenticated: true,
     isLoading: false,
     isRecoveringPassword: false,
-    logout: vi.fn(),
+    logout: auth.logout,
   }),
 }));
 
@@ -386,6 +386,54 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
     await act(() => new Promise(r => setTimeout(r, 30)));
     expect(pytanie()).not.toBeInTheDocument();
     nietkniete();
+  });
+
+  const wylogujZPaska = (user) => user.click(screen.getByRole('button', { name: 'Wyloguj się' }));
+  const wylogujZMenu = async (user) => {
+    await user.click(dolny().getByRole('button', { name: 'Więcej' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Więcej' })).getByRole('button', { name: 'Wyloguj się' }));
+  };
+
+  describe.each([['pasek boczny', wylogujZPaska], ['menu „Więcej"', wylogujZMenu]])('wylogowanie: %s', (_, wyloguj) => {
+    it('„Zostań" anuluje i zachowuje zmiany, „Porzuć" wylogowuje', async () => {
+      const user = await otworzZeZmianami();
+      await wyloguj(user);
+      await waitFor(() => expect(pytanie()).toBeInTheDocument());
+      expect(screen.queryByRole('dialog', { name: 'Więcej' })).not.toBeInTheDocument();
+      expect(auth.logout).not.toHaveBeenCalled();
+      await user.click(screen.getByRole('button', { name: 'Zostań' }));
+      expect(pytanie()).not.toBeInTheDocument();
+      expect(auth.logout).not.toHaveBeenCalled();
+      nietkniete();
+
+      await waitFor(() => expect(window.history.state?.modal).toBeUndefined());
+      await wyloguj(user);
+      await waitFor(() => expect(pytanie()).toBeInTheDocument());
+      await user.click(screen.getByRole('button', { name: 'Porzuć' }));
+      expect(auth.logout).toHaveBeenCalledTimes(1);
+      expect(pytanie()).not.toBeInTheDocument();
+    });
+
+    it('„wstecz" przy pytaniu działa jak „Zostań"', async () => {
+      const user = await otworzZeZmianami();
+      await wyloguj(user);
+      await waitFor(() => expect(pytanie()).toBeInTheDocument());
+      act(() => window.history.back());
+      await waitFor(() => expect(pytanie()).not.toBeInTheDocument());
+      await act(() => new Promise(r => setTimeout(r, 30)));
+      expect(pytanie()).not.toBeInTheDocument();
+      expect(auth.logout).not.toHaveBeenCalled();
+      nietkniete();
+    });
+
+    it('bez zmian wylogowuje od razu', async () => {
+      const user = userEvent.setup();
+      renderApp(KOLEJKA);
+      await screen.findByText('edytuj kolejkę');
+      await wyloguj(user);
+      await waitFor(() => expect(auth.logout).toHaveBeenCalledTimes(1));
+      expect(pytanie()).not.toBeInTheDocument();
+    });
   });
 
   it('chwilowy brak sieci nie zamyka kolejki ze zmianami', async () => {

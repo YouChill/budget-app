@@ -58,6 +58,13 @@ export default function PasekDolny({ user, onLogout, isOffline, kolejkaLiczba, a
     poZamknieciuModali(() => navigate(adres));
   };
 
+  // Tak samo wylogowanie: pytanie o niezatwierdzone zmiany pojawia się już po
+  // zamknięciu menu.
+  const wyloguj = () => {
+    zamknij();
+    poZamknieciuModali(() => onLogout());
+  };
+
   return (
     <>
       <nav
@@ -126,7 +133,7 @@ export default function PasekDolny({ user, onLogout, isOffline, kolejkaLiczba, a
               <span className="text-indigo-600"><Icons.User /></span>
               <span className="flex-1 min-w-0 truncate text-sm text-gray-600">{user?.email}</span>
               <button
-                onClick={() => onLogout()}
+                onClick={wyloguj}
                 className="rounded-xl min-h-11 px-3 flex items-center gap-2 text-sm font-medium text-rose-600 hover:bg-rose-50"
               >
                 <Ikona nazwa="wyloguj" />
