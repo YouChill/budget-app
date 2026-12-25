@@ -14,6 +14,7 @@ vi.mock('../../utils/logger', () => ({
 
 import * as api from '../../services/api';
 import { odroczone } from '../../test/odroczone';
+import { useDaneOkresu } from '../useDaneOkresu';
 import { useBudgets } from '../useBudgets';
 import { useBudzetyRoku } from '../useBudzetyRoku';
 import { useKolejkaLicznik } from '../useKolejkaLicznik';
@@ -24,6 +25,60 @@ const GRUDZIEN = { month: 12, year: 2026 };
 const LISTOPAD = { month: 11, year: 2026 };
 
 beforeEach(() => vi.clearAllMocks());
+
+describe('useDaneOkresu', () => {
+  let zapytania;
+  const uruchom = () => {
+    const pobierz = vi.fn();
+    zapytania = odroczone(pobierz);
+    return renderHook((klucz) => useDaneOkresu({ klucz, pobierz: () => pobierz(klucz) }), { initialProps: 'A' });
+  };
+  const oddaj = (...a) => act(async () => zapytania.oddaj(...a));
+  const odrzuc = (...a) => act(async () => zapytania.odrzuc(...a));
+
+  it('spóźniony błąd A w trakcie ładowania B nie kończy ładowania', async () => {
+    const { result, rerender } = uruchom();
+    rerender('B');
+    await odrzuc('A');
+    expect(result.current).toMatchObject({ dane: undefined, isLoading: true, blad: false });
+    await oddaj('B', 'b');
+    expect(result.current).toMatchObject({ dane: 'b', isLoading: false, blad: false });
+  });
+
+  it('błąd B zostaje, gdy potem przyjdzie odpowiedź albo błąd A', async () => {
+    for (const spozniona of [() => oddaj('A', 'a'), () => odrzuc('A')]) {
+      const { result, rerender, unmount } = uruchom();
+      rerender('B');
+      await odrzuc('B');
+      await spozniona();
+      expect(result.current).toMatchObject({ dane: undefined, isLoading: false, blad: true });
+      unmount();
+    }
+  });
+
+  it('A → B → A: odpowiedź B nie zabiera widocznych danych A', async () => {
+    const { result, rerender } = uruchom();
+    await oddaj('A', 'a');
+    rerender('B');
+    rerender('A');
+    await oddaj('B', 'b');
+    expect(result.current).toMatchObject({ dane: 'a', ostatnie: 'b', isLoading: true });
+    await oddaj('A', 'a2');
+    expect(result.current).toMatchObject({ dane: 'a2', isLoading: false });
+  });
+
+  it('ten sam okres: starsze żądanie nie kończy ładowania ani nie zgłasza błędu za nowsze', async () => {
+    const { result } = uruchom();
+    act(() => { result.current.refresh(); });
+    act(() => { result.current.refresh(); });
+    await oddaj('A', 'a1');
+    expect(result.current).toMatchObject({ dane: 'a1', isLoading: true });
+    await odrzuc('A');
+    expect(result.current).toMatchObject({ dane: 'a1', isLoading: true, blad: false });
+    await oddaj('A', 'a3');
+    expect(result.current).toMatchObject({ dane: 'a3', isLoading: false, blad: false });
+  });
+});
 
 describe('useBudgets', () => {
   let zapytania;
@@ -65,6 +120,14 @@ describe('useBudzetyRoku', () => {
     expect(result.current).toMatchObject({ budzety: [], isLoading: true });
     await act(async () => zapytania.oddaj('2025', ['2025']));
     expect(result.current).toMatchObject({ budzety: ['2025'], isLoading: false, blad: false });
+  });
+
+  it('błąd wybranego roku zostaje, gdy potem przyjdzie odpowiedź poprzedniego', async () => {
+    const { result, rerender } = renderHook(useBudzetyRoku, { initialProps: 2026 });
+    rerender(2025);
+    await act(async () => zapytania.odrzuc('2025'));
+    await act(async () => zapytania.oddaj('2026', ['2026']));
+    expect(result.current).toMatchObject({ budzety: [], isLoading: false, blad: true });
   });
 
   it('błąd pobrania jest zgłaszany, a ponowienie go kasuje', async () => {

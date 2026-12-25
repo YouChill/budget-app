@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  */
 export function useDaneOkresu({ klucz, pobierz, onError, enabled = true }) {
   const [wynik, setWynik] = useState(null); // { klucz, dane }
+  const [ostatnie, setOstatnie] = useState();
   const [bladDla, setBladDla] = useState(null);
   const [trwa, setTrwa] = useState(false);
   const biezaceRef = useRef({ klucz, pobierz, onError });
@@ -28,6 +29,10 @@ export function useDaneOkresu({ klucz, pobierz, onError, enabled = true }) {
       const dane = await zadanie.pobierz();
       if (nr < pokazanyRef.current) return;
       pokazanyRef.current = nr;
+      setOstatnie(dane);
+      // Odpowiedź dla okresu, który nie jest już wybrany, nie rusza ani danych,
+      // ani błędu wybranego.
+      if (zadanie.klucz !== biezaceRef.current.klucz) return;
       setWynik({ klucz: zadanie.klucz, dane });
       setBladDla(null);
     } catch (err) {
@@ -47,7 +52,7 @@ export function useDaneOkresu({ klucz, pobierz, onError, enabled = true }) {
   const blad = bladDla === klucz;
   return {
     dane: saDane ? wynik.dane : undefined,
-    ostatnie: wynik?.dane,
+    ostatnie,
     isLoading: trwa || (!saDane && !blad),
     blad,
     refresh,

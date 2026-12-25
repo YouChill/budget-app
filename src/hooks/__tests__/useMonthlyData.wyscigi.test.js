@@ -75,6 +75,16 @@ describe('useMonthlyData — kolejność odpowiedzi (#213)', () => {
     expect(ids(result)).toEqual(['lis']);
   });
 
+  it('błąd wybranego miesiąca zostaje, gdy potem przyjdzie odpowiedź poprzedniego', async () => {
+    const { result, rerender } = uruchom();
+    rerender(LISTOPAD);
+    await odrzuc('11/2026');
+    await oddaj('12/2026', dane('gru'));
+    expect(result.current.error).toMatch(/Nie udało się/);
+    expect(result.current.isLoading).toBe(false);
+    expect(ids(result)).toEqual([]);
+  });
+
   it('nieudane pobranie nie zostawia pod nowym miesiącem danych poprzedniego', async () => {
     const { result, rerender } = uruchom();
     await oddaj('12/2026', dane('gru'));
