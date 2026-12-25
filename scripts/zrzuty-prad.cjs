@@ -1,7 +1,7 @@
-// Zrzuty projektu ekranów modułu Prąd (#170), bez połączenia z jakąkolwiek bazą.
+// Zrzuty ekranów modułu Prąd (#170) na zmyślonych danych, bez połączenia z jakąkolwiek bazą.
 //
 //   node scripts/zrzuty-prad.cjs            → zrzuty-prad/*.png (katalog poza gitem)
-//   node scripts/zrzuty-prad.cjs pulpit     → tylko pliki z „pulpit" w nazwie
+//   node scripts/zrzuty-prad.cjs energia    → tylko pliki z „energia" w nazwie
 //
 // Uruchamia aplikację lokalnie z fikcyjnym adresem Supabase (*.invalid) i fikcyjną
 // sesją. Każde żądanie poza localhost dostaje pustą odpowiedź albo jest blokowane.
@@ -15,20 +15,18 @@ const BAZA = 'https://przyklad.invalid';
 const SZEROKOSCI = [1280, 380];
 const ROWNOLEGLE = 4;
 
+// [nazwa, adres, { dane: scenariusz z src/test/atrapaEnergii.js | 'blad', szerokosci, akcja, offline }]
 const EKRANY = [
-  ['energia-A', '/prad/pulpit'],
-  ['energia-B-naglowek', '/prad/pulpit?b=naglowek'],
-  ['energia-B-wykres', '/prad/pulpit?b=wykres'],
-  ['energia-B-przejscia', '/prad/pulpit?b=przejscia', [380]],
-  ['wydajnosc-A', '/prad/wydajnosc'],
-  ['wydajnosc-B', '/prad/wydajnosc?b=wydajnosc'],
+  ['energia', '/prad/pulpit'],
+  ['energia-po-zwrocie', '/prad/pulpit', { dane: 'po-zwrocie' }],
+  ['energia-pusta', '/prad/pulpit', { dane: 'pusto' }],
+  ['energia-blad', '/prad/pulpit', { dane: 'blad', szerokosci: [380] }],
+  ['energia-liczby', '/prad/pulpit', { szerokosci: [380], akcja: (s) => s.getByText('Pokaż liczby').click() }],
+  ['wydajnosc', '/prad/wydajnosc'],
   ['zuzycie', '/prad/zuzycie'],
-  ['pompa', '/prad/pompa'],
-  ['dziennik', '/prad/dziennik'],
-  ['dziennik-dodawanie', '/prad/dziennik', [380], (s) => s.getByRole('button', { name: 'Dodaj' }).click()],
-  ['taryfy-i-faktury', '/prad/taryfy', SZEROKOSCI, (s) => s.locator('summary', { hasText: 'dokumenty: 3' }).click()],
-  ['blad-pobrania', '/prad/pulpit?atrapa=blad', [380]],
-  ['menu-wiecej', '/prad/pulpit', [380], (s) => s.getByRole('button', { name: /^Więcej/ }).click()],
+  ['zuzycie-2025', '/prad/zuzycie?rok=2025', { szerokosci: [380] }],
+  ['menu-wiecej', '/prad/pulpit', { szerokosci: [380], akcja: (s) => s.getByRole('button', { name: /^Więcej/ }).click() }],
+  ['bez-sieci', '/wydatki/rok/2026', { offline: true }],
 ];
 
 const uzytkownik = { id: '00000000-0000-4000-8000-000000000001', aud: 'authenticated', role: 'authenticated', email: 'demo@example.com', user_metadata: { name: 'Demo' }, app_metadata: {} };
@@ -37,7 +35,7 @@ const sesja = () => ({
   expires_at: Math.floor(Date.now() / 1000) + 86400, user: uzytkownik,
 });
 
-async function odpowiedz(route) {
+const odpowiedz = (energia) => async (route) => {
   const zadanie = route.request();
   const adres = new URL(zadanie.url());
   if (adres.hostname === 'localhost') return route.continue();
@@ -46,25 +44,35 @@ async function odpowiedz(route) {
     'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*',
     'access-control-expose-headers': 'content-range', 'content-range': '0-0/3', 'content-type': 'application/json',
   };
+  if (zadanie.method() !== 'OPTIONS' && zadanie.headers()['accept-profile'] === 'energia' || zadanie.headers()['content-profile'] === 'energia') {
+    if (!energia) return route.fulfill({ status: 500, headers: naglowki, body: '{"message":"atrapa: błąd"}' });
+    const wiersze = energia[adres.pathname.split('/').pop()] ?? [];
+    return route.fulfill({ status: 200, headers: { ...naglowki, 'content-range': `0-${wiersze.length}/${wiersze.length}` }, body: JSON.stringify(wiersze) });
+  }
   const jeden = (zadanie.headers().accept ?? '').includes('vnd.pgrst.object');
   const tresc = adres.pathname.startsWith('/auth/') ? uzytkownik
     : jeden ? { id: uzytkownik.id, email: uzytkownik.email, display_name: 'Demo', household_id: uzytkownik.id } : [];
   return route.fulfill({ status: 200, headers: naglowki, body: JSON.stringify(tresc) });
-}
+};
 
-async function zrzut(przegladarka, port, [nazwa, adres, , akcja], szerokosc) {
+async function zrzut(przegladarka, port, atrapa, [nazwa, adres, { dane = 'dane', akcja, offline } = {}], szerokosc) {
   const kontekst = await przegladarka.newContext({
     viewport: { width: szerokosc, height: 800 }, deviceScaleFactor: 2, locale: 'pl-PL', timezoneId: 'Europe/Warsaw',
     serviceWorkers: 'block', reducedMotion: 'reduce',
   });
   try {
-    await kontekst.route('**/*', odpowiedz);
+    await kontekst.route('**/*', odpowiedz(dane === 'blad' ? null : atrapa.odpowiedziBazy(dane)));
     await kontekst.addInitScript((s) => localStorage.setItem('sb-przyklad-auth-token', JSON.stringify(s)), sesja());
     const strona = await kontekst.newPage();
+    await strona.clock.setFixedTime(new Date(`${atrapa.DZIS}T12:00:00+01:00`));
     const bledy = [];
     strona.on('pageerror', (e) => bledy.push(e.message));
     await strona.goto(`http://localhost:${port}${adres}`);
-    await strona.locator('main h2, main [role=alert]').first().waitFor({ timeout: 60000 });
+    await strona.locator('main h2, main h3, main [role=alert]').first().waitFor({ timeout: 60000 });
+    if (offline) {
+      await kontekst.setOffline(true);
+      await strona.locator('a[aria-disabled=true]').first().waitFor({ state: 'attached' });
+    }
     if (akcja) await akcja(strona);
     if (await strona.getByRole('dialog').count() === 0) {
       // Pełna wysokość okna zamiast fullPage: przyklejone paski zostają na brzegach.
@@ -95,13 +103,14 @@ async function zrzut(przegladarka, port, [nazwa, adres, , akcja], szerokosc) {
   await build({ root: KORZEN, logLevel: 'error', build: { outDir, emptyOutDir: true } });
   const serwer = await preview({ root: KORZEN, logLevel: 'error', build: { outDir }, preview: { port: 5199, host: 'localhost' } });
   const port = serwer.httpServer.address().port;
+  const atrapa = await import('../src/test/atrapaEnergii.js');
   const przegladarka = await chromium.launch();
   const filtr = process.argv[2] ?? '';
-  const zadania = EKRANY.filter(([n]) => n.includes(filtr)).flatMap(e => (e[2] ?? SZEROKOSCI).map(s => [e, s]));
+  const zadania = EKRANY.filter(([n]) => n.includes(filtr)).flatMap(e => (e[2]?.szerokosci ?? SZEROKOSCI).map(s => [e, s]));
   let bylBlad = false;
   const pracownik = async () => {
     for (let z = zadania.shift(); z; z = zadania.shift()) {
-      const { plik, bledy } = await zrzut(przegladarka, port, ...z);
+      const { plik, bledy } = await zrzut(przegladarka, port, atrapa, ...z);
       if (bledy.length) bylBlad = true;
       console.log(path.relative(KORZEN, plik), bledy.length ? `✗ ${bledy.join('; ')}` : '✓');
     }

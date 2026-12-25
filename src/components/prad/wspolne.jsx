@@ -23,7 +23,7 @@ export function Karta({ tytul, opis, akcja, children }) {
 }
 
 export function Kafelek({ tytul, wartosc, opis, dobrze, className = '' }) {
-  const kolor = dobrze === undefined ? 'text-gray-500' : dobrze ? 'text-emerald-700' : 'text-rose-700';
+  const kolor = dobrze == null ? 'text-gray-500' : dobrze ? 'text-emerald-700' : 'text-rose-700';
   return (
     <div className={`rounded-2xl bg-white/80 border border-gray-100 shadow-sm p-4 ${className}`}>
       <p className="text-sm text-gray-500">{tytul}</p>
@@ -72,23 +72,35 @@ export function Dymek({ active, payload, tytul, wiersze }) {
   );
 }
 
-/** Ładowanie albo błąd z ponowieniem; treść dopiero, gdy są dane — nigdy zera (#219). */
+/** Dane, ładowanie albo błąd z ponowieniem — nigdy zera zamiast błędu (#219). */
 export function Stan({ zapytanie, children }) {
-  if (zapytanie.blad) {
-    return (
-      <div role="alert" className="rounded-3xl bg-white/80 border border-gray-100 shadow-sm px-6 py-16 text-center space-y-4">
-        <p className="text-sm text-gray-600">Nie udało się wczytać danych o prądzie.</p>
-        <Button onClick={zapytanie.refresh}>Spróbuj ponownie</Button>
-      </div>
-    );
-  }
-  if (zapytanie.dane === undefined) {
+  if (zapytanie.dane !== undefined) return children(zapytanie.dane);
+  if (zapytanie.isLoading) {
     return <div role="status" className="flex items-center justify-center gap-3 py-20 text-gray-500"><Icons.Loader /><span>Ładowanie danych...</span></div>;
   }
-  return children(zapytanie.dane);
+  return (
+    <div role="alert" className="rounded-3xl bg-white/80 border border-gray-100 shadow-sm px-6 py-16 text-center space-y-4">
+      <p className="text-sm text-gray-600">Nie udało się wczytać danych o prądzie.</p>
+      <Button onClick={zapytanie.refresh}>Spróbuj ponownie</Button>
+    </div>
+  );
 }
 
-/** Przełącznik jednokrotnego wyboru (rok, sezon, zakładka). */
+/** Nowe gospodarstwo: skąd wziąć dane. */
+export const PustyStan = () => (
+  <Karta tytul="Nie ma jeszcze danych o prądzie">
+    <ol className="list-decimal pl-5 space-y-2 text-sm text-gray-600">
+      <li>Na Macu zaimportuj historię licznika i pompy oraz parametry: taryfy, faktury i koszt inwestycji.</li>
+      <li>Potem co tydzień lub miesiąc uruchamiaj <code>python -m energia sync</code>.</li>
+    </ol>
+    <a href="https://github.com/YouChill/budget-app/blob/main/scripts/energia/README.md" target="_blank" rel="noreferrer"
+      className="mt-3 inline-flex items-center min-h-11 text-sm font-medium text-indigo-700 hover:underline">
+      Instrukcja krok po kroku
+    </a>
+  </Karta>
+);
+
+/** Przełącznik jednokrotnego wyboru (np. rok). */
 export function Przelacznik({ etykieta, opcje, wybrana, onZmiana }) {
   return (
     <div role="group" aria-label={etykieta} className="flex gap-1 bg-white rounded-2xl shadow-sm border border-gray-100 p-1 overflow-x-auto">

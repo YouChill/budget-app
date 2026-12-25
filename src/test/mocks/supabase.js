@@ -13,6 +13,10 @@ export const OBIEKTY = {
       'kolejka_zatwierdz', 'match_category_rules',
     ],
   },
+  energia: {
+    tabele: ['v_miesieczne', 'v_wydajnosc', 'faktury', 'licznik_godzinowy', 'pompa_dzienna', 'pogoda_dzienna'],
+    rpc: ['model_zwrotu', 'model_zwrotu_podsumowanie'],
+  },
 };
 
 /**

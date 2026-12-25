@@ -1,7 +1,7 @@
-// ATRAPA na etap projektowania ekranów (#170): zmyślone gospodarstwo, wyliczone
+// Zmyślone gospodarstwo do testów i zrzutów ekranu modułu Prąd (#170), wyliczone
 // z prostych wzorów i generatora liczb pseudolosowych. Żadna wartość nie pochodzi
 // z prawdziwych odczytów, faktur ani parametrów inwestycji. Kształt wierszy jest
-// taki jak w widokach z #168 i funkcjach z #169. Znika w etapie 2.
+// taki jak w widokach z #168 i funkcjach z #169. Nie importować w kodzie aplikacji.
 
 export const DZIS = '2026-12-20';
 const OSTATNI_ODCZYT = '2026-12-18';
@@ -52,7 +52,7 @@ function zbudujDni() {
       oddanie_bil_kwh: brak ? null : produkcja - wlasne,
       godziny_bil: brak ? 0 : 24,
       godziny_szacowane: data >= '2026-02-08' && data <= '2026-02-13' ? 24 : 0,
-      ogrzewanie_kwh: ogrzewanie, cwu_kwh: cwu,
+      ogrzewanie_kwh: ogrzewanie, cwu_kwh: cwu, produkcja_kwh: produkcja,
       temp_sr_c: temp, stopniodni: Math.max(0, 18 - temp), naslonecznienie_kwh_m2: slonce,
     });
   }
@@ -71,28 +71,40 @@ const miesieczne = grupuj(d => d.data.slice(0, 7)).map(([m, w]) => {
   const pobor = suma(w, 'pobor_bil_kwh');
   const oddanie = suma(w, 'oddanie_bil_kwh');
   return {
-    miesiac: `${m}-01`, pobor_bil_kwh: pobor, oddanie_bil_kwh: oddanie, saldo_rozliczenia_kwh: pobor - 0.8 * oddanie,
+    miesiac: `${m}-01`, zrodlo: 'licznik_godzinowy', pobor_kwh: pobor * 1.02, oddanie_kwh: oddanie * 1.02, pobor_bil_kwh: pobor, oddanie_bil_kwh: oddanie, saldo_rozliczenia_kwh: pobor - 0.8 * oddanie,
     godziny_miesiaca: dniMiesiaca * 24, godziny_szacowane: suma(w, 'godziny_szacowane'),
     kompletnosc_bil_proc: (100 * suma(w, 'godziny_bil')) / (dniMiesiaca * 24),
     ogrzewanie_kwh: suma(w, 'ogrzewanie_kwh'), cwu_kwh: suma(w, 'cwu_kwh'),
+    dni_miesiaca: dniMiesiaca, dni_ogrzewanie: w.length, dni_cwu: w.length,
   };
 });
+// Miesiąc sprzed licznika godzinowego i miesiąc z samą pogodą, jak w v_miesieczne.
+miesieczne.unshift(
+  { miesiac: '2022-02-01', zrodlo: null, pobor_kwh: null, oddanie_kwh: null, pobor_bil_kwh: null, oddanie_bil_kwh: null, saldo_rozliczenia_kwh: null, kompletnosc_bil_proc: null, godziny_szacowane: null },
+  { miesiac: '2022-03-01', zrodlo: 'odczyty_miesieczne', pobor_kwh: 500, oddanie_kwh: 300, pobor_bil_kwh: null, oddanie_bil_kwh: null, saldo_rozliczenia_kwh: 260, kompletnosc_bil_proc: null, godziny_szacowane: null },
+);
 
 const sezony = grupuj(d => d.sezon_od).map(([od, w]) => {
-  const { pompa } = SEZONY[od];
-  const chlodne = w.filter(d => d.temp_sr_c < 12).map(d => d.temp_sr_c);
   const pelny = w.length >= 365;
   return {
     sezon_od: od, sezon: nazwaSezonu(od), wskaznik_pelny_sezon: pelny,
     ogrzewanie_kwh: suma(w, 'ogrzewanie_kwh'), cwu_kwh: suma(w, 'cwu_kwh'), cwu_kwh_dobe: suma(w, 'cwu_kwh') / w.length,
     kwh_na_stopniodzien: suma(w, 'ogrzewanie_kwh') / suma(w, 'stopniodni'),
-    regresja_dni: chlodne.length, regresja_temp_min_c: Math.min(...chlodne), regresja_temp_max_c: Math.max(...chlodne),
-    kwadratowa_a: KRZYWA.a * pompa, kwadratowa_b: KRZYWA.b * pompa, kwadratowa_c: KRZYWA.c * pompa,
-    kwadratowa_kwh_przy_0c: ogrzewaniePrzy(0, pompa), kwadratowa_kwh_przy_minus_5c: ogrzewaniePrzy(-5, pompa),
   };
 });
 
 const zmiana = (teraz, przed) => (100 * (teraz - przed)) / przed;
+const MOC_KWP = 6;
+const produkcjaSezonu = (w, miesiace) => {
+  if (!miesiace) return { produkcja_kwh: null, miesiace_z_produkcja: 0, miesiace_z_autokonsumpcja: 0, uzysk_kwh_kwp: null, autokonsumpcja_proc: null, produkcja_na_naslonecznienie: null };
+  const x = w.slice(0, Math.round((w.length * miesiace) / 12));
+  const produkcja = suma(x, 'produkcja_kwh');
+  return {
+    produkcja_kwh: produkcja, miesiace_z_produkcja: miesiace, miesiace_z_autokonsumpcja: miesiace, uzysk_kwh_kwp: produkcja / MOC_KWP,
+    autokonsumpcja_proc: (100 * (produkcja - suma(x, 'oddanie_bil_kwh'))) / produkcja,
+    produkcja_na_naslonecznienie: produkcja / suma(x, 'naslonecznienie_kwh_m2'),
+  };
+};
 const wydajnosc = sezony.map((s, i) => {
   const w = dni.filter(d => d.sezon_od === s.sezon_od);
   const daty = new Set(w.map(d => d.data.slice(5)));
@@ -103,7 +115,9 @@ const wydajnosc = sezony.map((s, i) => {
   const jest = poprz.length > 0;
   return {
     sezon_od: s.sezon_od, sezon: s.sezon, wskaznik_pelny_sezon: s.wskaznik_pelny_sezon, pv_pelny_sezon: s.wskaznik_pelny_sezon,
-    ogrzewanie_kwh: s.ogrzewanie_kwh, cwu_kwh: s.cwu_kwh, udzial_cwu_proc: (100 * s.cwu_kwh) / (s.cwu_kwh + s.ogrzewanie_kwh),
+    // Produkcja wpisana: pełny sezon 2022/23, połowa 2023/24, dalej wcale.
+    ...produkcjaSezonu(w, i === 0 ? 12 : i === 1 ? 6 : 0),
+    ogrzewanie_kwh: s.ogrzewanie_kwh, cwu_kwh: s.cwu_kwh, cwu_dni_porown: poprz.length, udzial_cwu_proc: (100 * s.cwu_kwh) / (s.cwu_kwh + s.ogrzewanie_kwh),
     kwh_na_stopniodzien: hdd(w), kwh_na_stopniodzien_porown: jest ? hdd(w) : null, kwh_na_stopniodzien_poprz: jest ? hdd(poprz) : null,
     kwh_na_stopniodzien_zmiana_proc: jest ? zmiana(hdd(w), hdd(poprz)) : null, pompa_dni_porown: poprz.length,
     cwu_kwh_dobe: cwu(w), cwu_kwh_dobe_poprz: jest ? cwu(poprz) : null, cwu_zmiana_proc: jest ? zmiana(cwu(w), cwu(poprz)) : null,
@@ -113,36 +127,30 @@ const wydajnosc = sezony.map((s, i) => {
   };
 });
 
-const profil = sezony.flatMap((s, i) => Array.from({ length: 24 }, (_, godzina) => {
-  const noc = godzina < 5 || godzina > 21;
-  const szczyt = Math.exp(-((godzina - 7) ** 2) / 5) * 0.5 + Math.exp(-((godzina - 18) ** 2) / 8) * 0.6;
-  const poludnie = Math.exp(-((godzina - 12) ** 2) / 9) * 0.45;
+/** Model i podsumowanie jak z RPC (#169) dla podanego kosztu. */
+export function modelZwrotu({ koszt = 64000, ostatniRok = 2025, oszczednosci = [2100, 3900, 6800, 7300, 7100, 7280] } = {}) {
+  const model = [];
+  for (let rok = 2021, skumulowana = 0; rok <= 2035; rok += 1) {
+    const oszczednosc = oszczednosci[rok - 2021] ?? 7280 * 1.03 ** (rok - 2026);
+    skumulowana += oszczednosc;
+    model.push({
+      rok, czy_prognoza: rok > ostatniRok, oszczednosc, skumulowana, pozostalo: koszt - skumulowana, rachunek: 1250 + (rok - 2021) * 90,
+    });
+  }
+  const zwrot = model.find(w => w.skumulowana >= koszt);
+  const czesc = zwrot && (zwrot.oszczednosc - (zwrot.skumulowana - koszt)) / zwrot.oszczednosc;
+  const ostatni = model.find(w => w.rok === ostatniRok);
+  const srednia = model.filter(w => w.rok <= ostatniRok).slice(-3);
   return {
-    sezon_od: s.sezon_od, sezon: s.sezon, godzina,
-    pobor_bil_sr_grzewcze_kwh: 1.15 - i * 0.06 + szczyt - poludnie - (noc ? 0.1 + i * 0.07 : 0),
+    model,
+    podsumowanie: {
+      koszt_netto: koszt, ostatni_rok_danych: ostatniRok, zaoszczedzone: ostatni.skumulowana, pozostalo: ostatni.pozostalo,
+      data_zwrotu: zwrot ? iso(new Date(Date.UTC(zwrot.rok, 0, 1 + Math.round(czesc * 365)))) : null,
+      okres_zwrotu_lat: zwrot ? zwrot.rok - 2021 + czesc : null, oszczednosc_roczna: suma(srednia, 'oszczednosc') / srednia.length,
+      krotnosc: model.at(-1).skumulowana / koszt, przeplywy: [-koszt, ...model.map(w => w.oszczednosc)], lat_prognozy_w_historii: 0,
+    },
   };
-}));
-
-const KOSZT = 64000;
-const OSZCZEDNOSCI = [2100, 3900, 6800, 7300, 7100];
-const model = [];
-for (let rok = 2021, skumulowana = 0; rok <= 2035; rok += 1) {
-  const prognoza = rok > 2025;
-  const oszczednosc = prognoza ? 7070 * 1.03 ** (rok - 2025) : OSZCZEDNOSCI[rok - 2021];
-  skumulowana += oszczednosc;
-  model.push({
-    rok, czy_prognoza: prognoza, oszczednosc, skumulowana, pozostalo: KOSZT - skumulowana,
-    rachunek: 1250 + (rok - 2021) * 90, rachunek_bez: 4300 + (rok - 2021) * 170,
-  });
 }
-const rokZwrotu = model.find(w => w.skumulowana >= KOSZT);
-const czescRoku = (rokZwrotu.oszczednosc - (rokZwrotu.skumulowana - KOSZT)) / rokZwrotu.oszczednosc;
-const podsumowanie = {
-  koszt_netto: KOSZT, ostatni_rok_danych: 2025, zaoszczedzone: model[4].skumulowana, pozostalo: model[4].pozostalo,
-  data_zwrotu: iso(new Date(Date.UTC(rokZwrotu.rok, 0, 1 + Math.floor(czescRoku * 365)))),
-  okres_zwrotu_lat: Math.round((rokZwrotu.rok - 2021 + czescRoku) * 10) / 10, oszczednosc_roczna: 7070,
-  krotnosc: model.at(-1).skumulowana / KOSZT, przeplywy: [-KOSZT, ...model.map(w => w.oszczednosc)], lat_prognozy_w_historii: 1,
-};
 
 const faktura = (id, typ, okres_od, okres_do, kwota_brutto, uwagi = null) =>
   ({ id, numer: `PRZYKŁAD/${id}`, typ, okres_od, okres_do, data_wystawienia: okres_do, kwota_brutto, uwagi });
@@ -160,45 +168,24 @@ const faktury = [
   faktura(11, 'rozliczeniowa', '2026-10-01', '2026-10-31', 95),
 ];
 
-const taryfy = [
-  { id: 1, od: '2024-01-01', do: '2024-12-31', taryfa: 'PRZYKŁAD', cena_kwh_brutto: 0.7, cena_ponad_limit_brutto: 1.1, limit_kwh: 2500 },
-  { id: 2, od: '2025-01-01', do: '2025-12-31', taryfa: 'PRZYKŁAD', cena_kwh_brutto: 0.95, cena_ponad_limit_brutto: null, limit_kwh: null },
-  { id: 3, od: '2026-01-01', do: null, taryfa: 'PRZYKŁAD', cena_kwh_brutto: 1, cena_ponad_limit_brutto: null, limit_kwh: null },
-];
-
-const efekt = (przed, po, zm) => ({ przed, po, zm });
-const wpis = (zmiana_id, od, doDnia, kategoria, opis, { og = {}, cwu = {}, dniPo = 14, inne = 0 } = {}) => ({
-  zmiana_id, od, do: doDnia, kategoria, opis, okno_dni: 14, model: og.zm == null ? null : 'kwadratowa', temp_odniesienia_c: 3,
-  ogrzewanie_dni_przed: 14, ogrzewanie_dni_po: dniPo, cwu_dni_przed: 14, cwu_dni_po: dniPo,
-  ogrzewanie_przed_kwh_dobe: og.przed ?? null, ogrzewanie_po_kwh_dobe: og.po ?? null, ogrzewanie_zmiana_proc: og.zm ?? null,
-  cwu_przed_kwh_dobe: cwu.przed ?? null, cwu_po_kwh_dobe: cwu.po ?? null, cwu_zmiana_proc: cwu.zm ?? null, inne_zmiany_w_oknie: inne,
-});
-let zmiany = [
-  wpis('z5', '2026-12-15', null, 'obnizenie', 'Obniżenie nocne o 1°C, 22:00–5:00', { dniPo: 3 }),
-  wpis('z4', '2026-11-10', null, 'krzywa', 'Krzywa grzewcza niżej o 2°C', { og: efekt(11.4, 10.3, -9.6), cwu: efekt(3.2, 3.2, 0.5) }),
-  wpis('z3', '2026-01-20', '2026-03-31', 'cwu', 'CWU raz na dobę, w południe', { og: efekt(12.1, 12, -0.8), cwu: efekt(3.9, 3.3, -15.4), inne: 1 }),
-  wpis('z2', '2026-01-12', null, 'krzywa', 'Krzywa grzewcza bardziej płaska', { og: efekt(12.9, 12.1, -6.2), cwu: efekt(3.8, 3.9, 1.1), inne: 1 }),
-  wpis('z1', '2024-11-05', '2024-12-01', 'inne', 'Pompa obiegowa na stałej prędkości', { og: efekt(9.8, 10.2, 4.1), cwu: efekt(3.9, 3.9, 0) }),
-];
-
-export const odczyty = {
-  model: () => model,
-  podsumowanie: () => podsumowanie,
-  miesieczne: () => miesieczne,
-  dzienne: (od, doDnia) => dni.filter(d => d.data >= od && d.data <= doDnia),
-  sezony: () => sezony,
-  profil: () => profil,
-  wydajnosc: () => wydajnosc,
-  faktury: () => faktury,
-  taryfy: () => taryfy,
-  zmiany: () => zmiany,
-  // Pogoda celowo nieświeża — pokazuje ostrzeżenie w „Stanie danych".
-  stanDanych: () => [
-    { zrodlo: 'eLicznik', do: OSTATNI_ODCZYT },
-    { zrodlo: 'Aquarea', do: '2026-12-17' },
-    { zrodlo: 'Pogoda', do: '2026-12-01' },
-  ],
-  dodajZmiane: ({ od, kategoria, opis }) => {
-    zmiany = [wpis(`n${zmiany.length + 1}`, od, null, kategoria, opis, { dniPo: 0 }), ...zmiany].sort((a, b) => b.od.localeCompare(a.od));
-  },
-};
+/**
+ * Wiersze bazy: tabela, widok albo RPC → odpowiedź (najnowsze dane pierwsze tam,
+ * gdzie aplikacja czyta tylko ostatni wiersz).
+ *   'dane'     – przed zwrotem, pogoda celowo nieświeża (ostrzeżenie)
+ *   'po-zwrocie' – data zwrotu już minęła, rok zwrotu jeszcze jest prognozą
+ *   'pusto'    – nowe gospodarstwo
+ */
+export function odpowiedziBazy(scenariusz = 'dane') {
+  if (scenariusz === 'pusto') return {};
+  const { model, podsumowanie } = modelZwrotu(scenariusz === 'po-zwrocie' ? { koszt: 31000 } : {});
+  return {
+    model_zwrotu: model,
+    model_zwrotu_podsumowanie: [podsumowanie],
+    v_miesieczne: miesieczne,
+    v_wydajnosc: wydajnosc,
+    faktury,
+    licznik_godzinowy: [{ od: `${OSTATNI_ODCZYT}T22:00:00+00:00` }],
+    pompa_dzienna: [{ data: '2026-12-17' }],
+    pogoda_dzienna: [{ data: '2026-12-01' }],
+  };
+}

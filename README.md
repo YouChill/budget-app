@@ -254,7 +254,7 @@ budget-app/
 ## Nawigacja i adresy
 
 Pozycje obu pasków, menu „Więcej” i trasy powstają z `src/nawigacja/konfiguracja.js`.
-Moduł Prąd i docelowy układ telefonu są tam przygotowane (`prad: false` do czasu #170).
+Widoki modułu Prąd (#170) są w `src/components/prad`, a ich dane w `src/services/energia.js`.
 
 | Adres | Widok |
 |---|---|

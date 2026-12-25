@@ -409,7 +409,7 @@ export default function Aplikacja({ user, onLogout }) {
                   />
                 )}
               />
-              {modul?.id === 'prad' && <Route path="/prad/*" element={<Prad widok={widok.id} />} />}
+              {modul?.id === 'prad' && <Route path="/prad/*" element={<TylkoOnline isOffline={isOffline}><Prad widok={widok.id} /></TylkoOnline>} />}
               {/* „/" (start PWA, link z e-maila) i nieznane adresy */}
               <Route path="*" element={doMiesiaca} />
             </Routes>

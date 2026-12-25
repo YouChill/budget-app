@@ -1,42 +1,48 @@
-import { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import * as api from '../../services/energia';
-import { usePobranie } from '../../hooks/usePobranie';
 import { KOLORY, kwh, liczba, naOsi, zeZnakiem } from './format';
-import { Dymek, Kafelek, Karta, Legenda, MARGINES, OS, Przelacznik, SIATKA, Stan, Tabela } from './wspolne';
+import { useDanePradu } from './useDanePradu';
+import { Dymek, Kafelek, Karta, Legenda, MARGINES, OS, PustyStan, SIATKA, Stan, Tabela } from './wspolne';
 
+/** Słupek na sezon; niepełne sezony są jaśniejsze. */
 function PorownanieSezonow({ dane, pole, pelny, kolor, jednostka }) {
   return (
-    <ResponsiveContainer width="100%" height={200}>
-      <BarChart data={dane} margin={{ ...MARGINES, top: 20 }}>
-        <CartesianGrid {...SIATKA} />
-        <XAxis dataKey="sezon" {...OS} axisLine={{ stroke: '#e2e8f0' }} />
-        <YAxis {...OS} axisLine={false} width={34} tickFormatter={naOsi} />
-        <Tooltip content={<Dymek tytul={s => `${s.sezon}${s[pelny] ? '' : ' (trwa)'}`} wiersze={s => [{ nazwa: jednostka, wartosc: liczba(s[pole], 2), kolor }]} />} />
-        <Bar dataKey={pole} maxBarSize={24} radius={[4, 4, 0, 0]}>
-          {dane.map(s => <Cell key={s.sezon_od} fill={kolor} fillOpacity={s[pelny] ? 1 : 0.35} />)}
-          <LabelList dataKey={pole} position="top" formatter={n => liczba(n, 2)} fontSize={11} fill="#334155" />
-        </Bar>
-      </BarChart>
-    </ResponsiveContainer>
+    <>
+      <Legenda pozycje={[{ nazwa: 'Pełny sezon', kolor }, { nazwa: 'Niepełny sezon', kolor, blady: true }]} />
+      <ResponsiveContainer width="100%" height={200}>
+        <BarChart data={dane} margin={{ ...MARGINES, top: 20 }}>
+          <CartesianGrid {...SIATKA} />
+          <XAxis dataKey="sezon" {...OS} axisLine={{ stroke: '#e2e8f0' }} />
+          <YAxis {...OS} axisLine={false} width={34} tickFormatter={naOsi} />
+          <Tooltip content={<Dymek tytul={s => `${s.sezon}${pelny(s) ? '' : ' (niepełny)'}`} wiersze={s => [{ nazwa: jednostka, wartosc: liczba(s[pole], 2), kolor }]} />} />
+          <Bar dataKey={pole} maxBarSize={24} radius={[4, 4, 0, 0]}>
+            {dane.map(s => <Cell key={s.sezon_od} fill={kolor} fillOpacity={pelny(s) ? 1 : 0.35} />)}
+            <LabelList dataKey={pole} position="top" formatter={n => (n == null ? '' : liczba(n, 2))} fontSize={11} fill="#334155" />
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </>
   );
 }
 
-const doPoprzedniego = (proc) => (proc == null ? 'brak poprzedniego sezonu' : `${zeZnakiem(proc, 1)}% do poprzedniego sezonu`);
+const doPoprzedniego = (proc, dni) =>
+  (proc == null ? 'za mało danych do porównania z poprzednim sezonem' : `${zeZnakiem(proc, 1)}% do poprzedniego sezonu (te same ${dni} dni roku)`);
+const mniejLepiej = (proc) => (proc == null ? null : proc <= 0);
 
-function Pompa({ dane, s }) {
+function Pompa({ dane }) {
+  const s = dane.at(-1);
   return (
     <>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <Kafelek tytul={`Ogrzewanie, sezon ${s.sezon}`} wartosc={`${liczba(s.kwh_na_stopniodzien, 2)} kWh/stopniodzień`}
-          opis={doPoprzedniego(s.kwh_na_stopniodzien_zmiana_proc)} dobrze={s.kwh_na_stopniodzien_zmiana_proc == null ? undefined : s.kwh_na_stopniodzien_zmiana_proc <= 0} />
-        <Kafelek tytul={`CWU, sezon ${s.sezon}`} wartosc={`${liczba(s.cwu_kwh_dobe, 1)} kWh/dobę`}
-          opis={doPoprzedniego(s.cwu_zmiana_proc)} dobrze={s.cwu_zmiana_proc == null ? undefined : s.cwu_zmiana_proc <= 0} />
+        <Kafelek tytul={`Ogrzewanie, sezon ${s.sezon}`}
+          wartosc={s.kwh_na_stopniodzien == null ? '—' : `${liczba(s.kwh_na_stopniodzien, 2)} kWh/stopniodzień`}
+          opis={s.kwh_na_stopniodzien == null ? 'za mało chłodnych dni z danymi' : doPoprzedniego(s.kwh_na_stopniodzien_zmiana_proc, s.pompa_dni_porown)}
+          dobrze={mniejLepiej(s.kwh_na_stopniodzien_zmiana_proc)} />
+        <Kafelek tytul={`CWU, sezon ${s.sezon}`} wartosc={s.cwu_kwh_dobe == null ? '—' : `${liczba(s.cwu_kwh_dobe, 1)} kWh/dobę`}
+          opis={doPoprzedniego(s.cwu_zmiana_proc, s.cwu_dni_porown)} dobrze={mniejLepiej(s.cwu_zmiana_proc)} />
       </div>
-      <Karta tytul="Pompa: zużycie na stopniodzień" opis="Mniej znaczy lepiej. Stopniodzień: o ile stopni doba była chłodniejsza od 18°C">
-        <Legenda pozycje={[{ nazwa: 'Pełny sezon', kolor: KOLORY.ogrzewanie }, { nazwa: 'Sezon trwa', kolor: KOLORY.ogrzewanie, blady: true }]} />
-        <PorownanieSezonow dane={dane} pole="kwh_na_stopniodzien" pelny="wskaznik_pelny_sezon" kolor={KOLORY.ogrzewanie} jednostka="kWh na stopniodzień" />
-        {s.pompa_dni_porown > 0 && <p className="mt-2 text-xs text-gray-500">Zmiana w % porównuje te same {s.pompa_dni_porown} dni roku w obu sezonach.</p>}
+      <Karta tytul="Pompa: zużycie na stopniodzień" opis="Mniej znaczy lepiej. Stopniodni: o ile stopni doba była chłodniejsza od 18°C">
+        <PorownanieSezonow dane={dane} pole="kwh_na_stopniodzien" pelny={w => w.wskaznik_pelny_sezon} kolor={KOLORY.ogrzewanie} jednostka="kWh na stopniodzień" />
       </Karta>
       <Karta tytul="Ogrzewanie i CWU" opis="kWh w sezonie">
         <Legenda pozycje={[{ nazwa: 'Ogrzewanie', kolor: KOLORY.ogrzewanie }, { nazwa: 'CWU', kolor: KOLORY.cwu }]} />
@@ -46,30 +52,64 @@ function Pompa({ dane, s }) {
             <YAxis type="category" dataKey="sezon" {...OS} axisLine={false} width={56} />
             <Tooltip content={<Dymek tytul={w => w.sezon} wiersze={w => [
               { nazwa: 'Ogrzewanie', wartosc: kwh(w.ogrzewanie_kwh), kolor: KOLORY.ogrzewanie },
-              { nazwa: 'CWU', wartosc: `${kwh(w.cwu_kwh)} (${liczba(w.udzial_cwu_proc)}%)`, kolor: KOLORY.cwu },
+              { nazwa: 'CWU', wartosc: kwh(w.cwu_kwh), kolor: KOLORY.cwu },
             ]} />} />
             <Bar dataKey="ogrzewanie_kwh" stackId="p" fill={KOLORY.ogrzewanie} stroke="#fff" strokeWidth={1} maxBarSize={20} />
             <Bar dataKey="cwu_kwh" stackId="p" fill={KOLORY.cwu} stroke="#fff" strokeWidth={1} maxBarSize={20} radius={[0, 4, 4, 0]} />
           </BarChart>
         </ResponsiveContainer>
         <Tabela naglowki={['Sezon', 'Ogrzewanie', 'CWU', 'Udział CWU']} wiersze={[...dane].reverse().map(w => ({
-          id: w.sezon_od, komorki: [w.sezon, liczba(w.ogrzewanie_kwh), liczba(w.cwu_kwh), `${liczba(w.udzial_cwu_proc)}%`],
+          id: w.sezon_od,
+          komorki: [
+            <span key="s">{w.sezon}{!w.wskaznik_pelny_sezon && <span className="block text-xs text-gray-500">niepełny</span>}</span>,
+            liczba(w.ogrzewanie_kwh), liczba(w.cwu_kwh), w.udzial_cwu_proc == null ? '—' : `${liczba(w.udzial_cwu_proc)}%`,
+          ],
         }))} />
       </Karta>
     </>
   );
 }
 
-function Fotowoltaika({ dane, s }) {
+const zPelnaProdukcja = (s) => s.miesiace_z_produkcja === 12;
+
+/** Sezony z wpisaną produkcją: pełny obraz instalacji. */
+function Produkcja({ dane }) {
+  const s = dane.at(-1);
+  return (
+    <>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <Kafelek tytul={`Produkcja na nasłonecznienie, sezon ${s.sezon}`} wartosc={liczba(s.produkcja_na_naslonecznienie, 2)} opis={`miesiące z produkcją: ${s.miesiace_z_produkcja} z 12`} />
+        <Kafelek tytul={`Autokonsumpcja, sezon ${s.sezon}`} wartosc={s.autokonsumpcja_proc == null ? '—' : `${liczba(s.autokonsumpcja_proc)}%`} opis="część produkcji zużyta od razu w domu" />
+      </div>
+      <Karta tytul="Fotowoltaika: produkcja na nasłonecznienie" opis="Ile kWh wyprodukowała instalacja na każdą kWh/m² słońca">
+        <PorownanieSezonow dane={dane} pole="produkcja_na_naslonecznienie" pelny={zPelnaProdukcja} kolor={KOLORY.produkcja} jednostka="kWh na kWh/m²" />
+        <Tabela naglowki={['Sezon', 'Produkcja, kWh', 'kWh z 1 kWp', 'Autokonsumpcja']} wiersze={[...dane].reverse().map(w => ({
+          id: w.sezon_od,
+          komorki: [
+            <span key="s">{w.sezon}{!zPelnaProdukcja(w) && <span className="block text-xs text-gray-500">{w.miesiace_z_produkcja} z 12 miesięcy</span>}</span>,
+            liczba(w.produkcja_kwh), liczba(w.uzysk_kwh_kwp),
+            w.autokonsumpcja_proc == null ? '—' : (
+              <span key="a">{liczba(w.autokonsumpcja_proc)}%{w.miesiace_z_autokonsumpcja < w.miesiace_z_produkcja && <span className="block text-xs text-gray-500">z {w.miesiace_z_autokonsumpcja} mies.</span>}</span>
+            ),
+          ],
+        }))} />
+      </Karta>
+    </>
+  );
+}
+
+/** Sezony bez kompletu produkcji: tylko oddanie, więc wynik przybliżony. */
+function Oddanie({ dane }) {
+  const s = dane.at(-1);
   const szacowane = dane.filter(w => w.dni_pv_szacowane > 0);
   return (
     <>
-      <Kafelek tytul={`Oddanie do sieci na nasłonecznienie, sezon ${s.sezon}`} wartosc={liczba(s.oddanie_na_naslonecznienie, 2)} opis={doPoprzedniego(s.oddanie_na_naslonecznienie_zmiana_proc)} />
-      <Karta tytul="Fotowoltaika: oddanie na nasłonecznienie" opis="Ile kWh trafiło do sieci na każdą kWh/m² słońca">
-        <Legenda pozycje={[{ nazwa: 'Pełny sezon', kolor: KOLORY.pv }, { nazwa: 'Sezon trwa', kolor: KOLORY.pv, blady: true }]} />
-        <PorownanieSezonow dane={dane} pole="oddanie_na_naslonecznienie" pelny="pv_pelny_sezon" kolor={KOLORY.pv} jednostka="kWh na kWh/m²" />
+      <Kafelek tytul={`Oddanie na nasłonecznienie, sezon ${s.sezon} (przybliżone)`} wartosc={liczba(s.oddanie_na_naslonecznienie, 2)}
+        opis={doPoprzedniego(s.oddanie_na_naslonecznienie_zmiana_proc, s.pv_dni_porown)} />
+      <Karta tytul="Fotowoltaika: oddanie na nasłonecznienie (przybliżone)" opis="Sezony bez pełnej produkcji. Ile kWh trafiło do sieci na każdą kWh/m² słońca">
+        <PorownanieSezonow dane={dane} pole="oddanie_na_naslonecznienie" pelny={w => w.pv_pelny_sezon} kolor={KOLORY.oddanie} jednostka="kWh na kWh/m²" />
         <p className="mt-2 text-sm text-gray-600">
-          Wynik przybliżony: nie obejmuje prądu zużytego od razu w domu. Spadek może oznaczać większe własne zużycie, a nie słabszą instalację.
+          Nie obejmuje prądu zużytego od razu w domu. Spadek może oznaczać większe własne zużycie, a nie słabszą instalację.
         </p>
         {szacowane.length > 0 && <p className="mt-1 text-xs text-gray-500">Dni z szacunkami Taurona: {szacowane.map(w => `${w.sezon}: ${w.dni_pv_szacowane}`).join(', ')}.</p>}
       </Karta>
@@ -77,19 +117,23 @@ function Fotowoltaika({ dane, s }) {
   );
 }
 
-export default function Wydajnosc({ wariantB }) {
-  const zapytanie = usePobranie('wydajnosc', api.getWydajnosc);
-  const [zakladka, setZakladka] = useState('pompa');
-  const zakladki = wariantB.includes('wydajnosc');
+export default function Wydajnosc() {
+  const zapytanie = useDanePradu('wydajnosc', api.getWydajnosc);
   return (
     <Stan zapytanie={zapytanie}>
-      {(dane) => (
-        <>
-          {zakladki && <Przelacznik etykieta="Urządzenie" opcje={[{ id: 'pompa', nazwa: 'Pompa ciepła' }, { id: 'pv', nazwa: 'Fotowoltaika' }]} wybrana={zakladka} onZmiana={setZakladka} />}
-          {(!zakladki || zakladka === 'pompa') && <Pompa dane={dane} s={dane.at(-1)} />}
-          {(!zakladki || zakladka === 'pv') && <Fotowoltaika dane={dane} s={dane.at(-1)} />}
-        </>
-      )}
+      {(dane) => {
+        const pompa = dane.filter(s => s.ogrzewanie_kwh != null || s.cwu_kwh != null);
+        const produkcja = dane.filter(s => s.produkcja_na_naslonecznienie != null);
+        const oddanie = dane.filter(s => s.oddanie_na_naslonecznienie != null && !(zPelnaProdukcja(s) && s.produkcja_na_naslonecznienie != null));
+        if (!pompa.length && !produkcja.length && !oddanie.length) return <PustyStan />;
+        return (
+          <>
+            {pompa.length > 0 && <Pompa dane={pompa} />}
+            {produkcja.length > 0 && <Produkcja dane={produkcja} />}
+            {oddanie.length > 0 && <Oddanie dane={oddanie} />}
+          </>
+        );
+      }}
     </Stan>
   );
 }

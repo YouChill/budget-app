@@ -1,7 +1,34 @@
 // Czyste obliczenia modułu Prąd (bez Reacta i sieci).
 
 const PELNY_MIESIAC_PROC = 99;
-export const pelnyMiesiac = (m) => m.kompletnosc_bil_proc >= PELNY_MIESIAC_PROC;
+/** Suma znanych wartości; null, gdy nie ma ani jednej (brak danych to nie 0). */
+export const sumaZnanych = (wartosci) => {
+  const znane = wartosci.filter(w => w != null);
+  return znane.length ? znane.reduce((s, w) => s + Number(w), 0) : null;
+};
+
+// Podstawą rozliczenia są wartości po bilansowaniu; miesiące z odczytów
+// miesięcznych (do 2022-03) mają tylko surowe i nie mają kompletności.
+const zLicznika = (m) => m.zrodlo === 'licznik_godzinowy';
+export const poborMiesiaca = (m) => (zLicznika(m) ? m.pobor_bil_kwh : m.pobor_kwh) ?? null;
+export const oddanieMiesiaca = (m) => (zLicznika(m) ? m.oddanie_bil_kwh : m.oddanie_kwh) ?? null;
+export const jestOdczyt = (m) => poborMiesiaca(m) !== null || oddanieMiesiaca(m) !== null;
+export const pelnyMiesiac = (m) => jestOdczyt(m) && (!zLicznika(m) || m.kompletnosc_bil_proc >= PELNY_MIESIAC_PROC);
+
+/**
+ * Miesiące od pierwszego do ostatniego z odczytem, bez dziur. v_miesieczne ma też
+ * wiersze z samą pogodą, a nie ma wierszy dla miesięcy bez żadnych danych.
+ */
+export function ciagMiesiecy(miesieczne) {
+  const zOdczytem = miesieczne.filter(jestOdczyt);
+  if (!zOdczytem.length) return [];
+  const mapa = new Map(zOdczytem.map(m => [m.miesiac, m]));
+  const ciag = [];
+  for (let m = zOdczytem[0].miesiac; m <= zOdczytem.at(-1).miesiac; m = dodajDni(koniecMiesiaca(m), 1)) {
+    ciag.push(mapa.get(m) ?? { miesiac: m });
+  }
+  return ciag;
+}
 
 const DZIEN = 864e5;
 const naCzas = (data) => Date.parse(`${data}T00:00:00Z`);
@@ -55,14 +82,23 @@ export function miesiaceBezFaktury(okresy, rok, dzis) {
     .filter(m => koniecMiesiaca(m) < dzis && !okresy.some(o => o.od <= koniecMiesiaca(m) && o.do >= m));
 }
 
-/** Ciągła oś dat: v_dzienne nie ma wierszy dla dób bez danych. */
-export function uzupelnijDni(wiersze, od, doDnia) {
-  const mapa = new Map(wiersze.map(w => [w.data, w]));
-  return Array.from({ length: ileDni(od, doDnia) + 1 }, (_, i) => {
-    const data = dodajDni(od, i);
-    return mapa.get(data) ?? { data };
-  });
+/**
+ * Stan inwestycji do nagłówka pulpitu:
+ *   'zwrocona' – rok zwrotu ma pełne dane albo wyliczona data już minęła,
+ *   'przed'    – data zwrotu dopiero nadejdzie,
+ *   'poza'     – zwrotu nie ma do końca horyzontu,
+ *   'brak'     – brakuje ceny, parametru albo pełnego roku, więc nie da się policzyć.
+ * Po zwrocie `zysk` to nadwyżka na koniec bieżącego roku (nie wcześniejszego niż
+ * rok zwrotu) — także prognozowana, jeśli ten rok nie ma pełnych danych.
+ */
+export function stanZwrotu(podsumowanie, model, dzis) {
+  if (!podsumowanie.data_zwrotu) {
+    return { stan: model.at(-1)?.skumulowana == null ? 'brak' : 'poza' };
+  }
+  const rokZwrotu = Number(podsumowanie.data_zwrotu.slice(0, 4));
+  const prognoza = model.find(w => w.rok === rokZwrotu)?.czy_prognoza ?? true;
+  if (prognoza && podsumowanie.data_zwrotu > dzis) return { stan: 'przed', prognoza };
+  const rok = Math.max(rokZwrotu, Number(dzis.slice(0, 4)));
+  const wiersz = model.filter(w => w.rok <= rok && w.pozostalo != null).at(-1);
+  return { stan: 'zwrocona', prognoza, zysk: { kwota: -wiersz.pozostalo, rok: wiersz.rok, prognoza: wiersz.czy_prognoza } };
 }
-
-/** Wartość regresji przy `temp` leży poza zakresem temperatur, z których powstała. */
-export const ekstrapolacja = (sezon, temp) => sezon.regresja_temp_min_c > temp;
