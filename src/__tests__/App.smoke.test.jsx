@@ -1,13 +1,16 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { useSyncExternalStore } from 'react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { RouterProvider } from 'react-router/dom';
 
 // Test dymny złożenia App z hooków i komponentów: zalogowany użytkownik,
 // API zamockowane, offline wyłączony.
 
+const auth = vi.hoisted(() => ({ user: null, powiadom: null }));
 vi.mock('../contexts/AuthContext', () => ({
   useAuth: () => ({
-    user: { id: 'u1', email: 'a@test' },
+    user: useSyncExternalStore((fn) => { auth.powiadom = fn; return () => {}; }, () => auth.user),
     isAuthenticated: true,
     isLoading: false,
     isRecoveringPassword: false,
@@ -32,11 +35,13 @@ vi.mock('../services/api', () => ({
 }));
 
 // Widok kolejki ma własne testy — tu tylko jego wpięcie w App.
+vi.mock('../components/YearlySummary', () => ({ default: ({ year }) => <p>podsumowanie {year}</p> }));
 vi.mock('../components/kolejka/Kolejka', () => ({
   default: ({ onDirtyChange }) => (
     <div>
       <h2>Widok kolejki</h2>
       <button onClick={() => onDirtyChange(true)}>edytuj kolejkę</button>
+      <input aria-label="edycja" />
     </div>
   ),
 }));
@@ -50,7 +55,8 @@ vi.mock('../components/CategoryCharts', () => ({
 
 import * as api from '../services/api';
 import { ToastProvider } from '../contexts/ToastContext';
-import App from '../App';
+import { trasy } from '../nawigacja/trasy';
+import { utworzRouter } from '../nawigacja/router';
 import { getCurrentMonth } from '../utils/calculations';
 
 const { month, year } = getCurrentMonth();
@@ -66,11 +72,35 @@ const dane = () => ({
   osoby: ['Paweł'],
 });
 
-const renderApp = () => render(<ToastProvider><App /></ToastProvider>);
+// Prawdziwa historia przeglądarki (jsdom) — „wstecz" działa jak w aplikacji.
+let router;
+const renderApp = (adres = '/', stan = null) => {
+  auth.user = { id: 'u1', email: 'a@test' };
+  window.history.pushState(stan, '', adres);
+  router = utworzRouter(trasy);
+  return render(<ToastProvider><RouterProvider router={router} /></ToastProvider>);
+};
+const pasek = () => within(screen.getByRole('navigation', { name: 'Główna nawigacja' }));
+const dolny = () => within(screen.getByRole('navigation', { name: 'Skróty' }));
+const adres = () => window.location.pathname;
+const okres = `${year}-${String(month).padStart(2, '0')}`;
+
+afterEach(async () => {
+  cleanup();
+  router?.dispose();
+  // popstate po zamkniętych modalach nie może wpaść do następnego testu
+  await new Promise(r => setTimeout(r, 20));
+});
+const setOffline = (offline) => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(!offline);
+  act(() => { window.dispatchEvent(new Event(offline ? 'offline' : 'online')); });
+};
 
 describe('App — złożenie po podziale', () => {
   beforeEach(() => {
+    vi.restoreAllMocks();
     vi.clearAllMocks();
+    localStorage.clear();
     api.getAllData.mockResolvedValue(dane());
   });
 
@@ -122,29 +152,263 @@ describe('App — złożenie po podziale', () => {
     await waitFor(() => expect(api.deleteTransakcja).toHaveBeenCalledWith('t1'));
   });
 
-  it('kolejka: licznik w nagłówku i baner niepełnych sum miesiąca', async () => {
+  it('kolejka: licznik w paskach i baner niepełnych sum miesiąca', async () => {
     api.getLicznikKolejki.mockImplementation(async (zakres) => (zakres ? 2 : 5));
     renderApp();
     await screen.findByText('Transakcje (3)');
     expect(await screen.findByText(/2 operacji z tego miesiąca czeka na rozliczenie — sumy są niepełne/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Do rozliczenia (5)' })).toBeInTheDocument();
+    expect(pasek().getByRole('link', { name: 'Do rozliczenia (5)' })).toBeInTheDocument();
+    expect(dolny().getByRole('link', { name: 'Do rozliczenia (5)' })).toBeInTheDocument();
+  });
+});
+
+describe('App — adresy i historia', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+    localStorage.clear();
+    api.getAllData.mockResolvedValue(dane());
+    api.getLicznikKolejki.mockResolvedValue(0);
   });
 
-  it('kolejka: wyjście z niezatwierdzonymi zmianami wymaga potwierdzenia', async () => {
+  it.each(['/', '/nieznany', '/prad/pulpit', '/wydatki/miesiac', '/wydatki/miesiac/2026-13', '/wydatki/miesiac/abc'])(
+    '%s → bieżący miesiąc', async (start) => {
+      renderApp(start);
+      await screen.findByText('Transakcje (3)');
+      expect(adres()).toBe(`/wydatki/miesiac/${okres}`);
+      expect(document.title).toBe('Miesiąc · Budżet Domowy');
+    });
+
+  it('wejście wprost na adres (odświeżenie) otwiera ten sam widok i okres', async () => {
+    renderApp('/wydatki/miesiac/2025-03');
+    await screen.findByText('Transakcje (3)');
+    expect(adres()).toBe('/wydatki/miesiac/2025-03');
+    expect(api.getAllData).toHaveBeenCalledWith(3, 2025);
+    expect(screen.getByRole('button', { name: /marzec 2025 — wróć do bieżącego miesiąca/ })).toBeInTheDocument();
+  });
+
+  it('rok z adresu; niepoprawny → bieżący rok', async () => {
+    renderApp('/wydatki/rok/2024');
+    expect(await screen.findByText('podsumowanie 2024')).toBeInTheDocument();
+    act(() => { router.navigate('/wydatki/rok/20x4'); });
+    await waitFor(() => expect(adres()).toBe('/wydatki/rok/2024'));
+  });
+
+  it('strzałki zmieniają okres w adresie, „wstecz" wraca do poprzedniego widoku', async () => {
+    const user = userEvent.setup();
+    renderApp('/wydatki/rok/2025');
+    await screen.findByText('podsumowanie 2025');
+    await user.click(pasek().getByRole('link', { name: 'Miesiąc' }));
+    await screen.findByText('Transakcje (3)');
+    await user.click(screen.getByRole('button', { name: 'Poprzedni miesiąc' }));
+    await user.click(screen.getByRole('button', { name: 'Poprzedni miesiąc' }));
+    await waitFor(() => expect(adres()).not.toBe(`/wydatki/miesiac/${okres}`));
+    const ogladany = adres();
+
+    // Okres przeżywa wyjście do innego widoku.
+    await user.click(pasek().getByRole('link', { name: 'Rok' }));
+    expect(pasek().getByRole('link', { name: 'Miesiąc' })).toHaveAttribute('href', ogladany);
+
+    act(() => window.history.back());
+    await waitFor(() => expect(adres()).toBe(ogladany));
+    act(() => window.history.back());
+    await waitFor(() => expect(adres()).toBe('/wydatki/rok/2025'));
+    expect(await screen.findByText('podsumowanie 2025')).toBeInTheDocument();
+  });
+
+  it('szybkie dotknięcia strzałki nie giną, gdy render nie nadąża', async () => {
+    renderApp('/wydatki/miesiac/2026-12');
+    await screen.findByText('Transakcje (3)');
+    const wstecz = screen.getByRole('button', { name: 'Poprzedni miesiąc' });
+    await act(async () => {
+      for (let i = 0; i < 6; i++) {
+        wstecz.click();
+        await Promise.resolve();
+      }
+    });
+    await waitFor(() => expect(adres()).toBe('/wydatki/miesiac/2026-06'));
+  });
+
+  it('szybkie dotknięcia strzałki roku też nie giną', async () => {
+    api.getAvailableYears.mockResolvedValueOnce([2026, 2025, 2024, 2023, 2022, 2021, 2020]);
+    renderApp('/wydatki/rok/2026');
+    await screen.findByText('podsumowanie 2026');
+    const wstecz = screen.getByRole('button', { name: 'Poprzedni rok' });
+    await waitFor(() => expect(wstecz).toBeEnabled());
+    await act(async () => {
+      for (let i = 0; i < 4; i++) {
+        wstecz.click();
+        await Promise.resolve();
+      }
+    });
+    expect(await screen.findByText('podsumowanie 2022')).toBeInTheDocument();
+    expect(adres()).toBe('/wydatki/rok/2022');
+  });
+
+  it('formularz otwarty bez sieci: po powrocie połączenia osoba jest zaznaczona i zapisana', async () => {
+    const siec = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    api.addTransakcja.mockResolvedValue({ success: true, id: 'n' });
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole('button', { name: 'Dodaj' }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.queryByRole('button', { name: 'Paweł' })).not.toBeInTheDocument();
+    siec.mockReturnValue(true);
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(await dialog.findByRole('button', { name: 'Paweł' })).toHaveClass('bg-indigo-500');
+    await user.type(dialog.getByLabelText('Kwota (PLN)'), '12');
+    await user.selectOptions(dialog.getByLabelText('Kategoria'), 'Transport');
+    await user.click(dialog.getByRole('button', { name: /Dodaj transakcję/ }));
+    await waitFor(() => expect(api.addTransakcja).toHaveBeenCalledWith(expect.objectContaining({ osoba: 'Paweł', kategoria: 'Transport' })));
+  });
+
+  it('start bez sieci: po powrocie połączenia dociąga słowniki i otwiera widok', async () => {
+    const siec = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    renderApp('/ustawienia');
+    expect(await screen.findByText('Niedostępne offline')).toBeInTheDocument();
+    expect(api.getAllData).not.toHaveBeenCalled();
+    siec.mockReturnValue(true);
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(await screen.findByRole('button', { name: 'Usuń kategorię Transport' })).toBeInTheDocument();
+  });
+
+  it('nieudane pobranie słowników: ponowienie zamiast pustego widoku', async () => {
+    api.getAllData.mockRejectedValueOnce(new Error('sieć'));
+    const user = userEvent.setup();
+    renderApp('/ustawienia');
+    await user.click(await screen.findByRole('button', { name: 'Spróbuj ponownie' }));
+    expect(await screen.findByRole('button', { name: 'Usuń kategorię Transport' })).toBeInTheDocument();
+  });
+
+  it('odświeżenie przy otwartym modalu: wpis historii przestaje być modalem', async () => {
+    renderApp('/wydatki/rok/2025', { idx: 2, modal: true });
+    await screen.findByText('podsumowanie 2025');
+    expect(window.history.state.modal).toBeUndefined();
+    expect(window.history.state.idx).toBe(2);
+  });
+
+  it('inne konto startuje z czystym stanem', async () => {
+    renderApp('/ustawienia');
+    await screen.findByRole('button', { name: 'Usuń kategorię Transport' });
+    api.getAllData.mockReturnValue(new Promise(() => {}));
+    act(() => {
+      auth.user = { id: 'u2', email: 'b@test' };
+      auth.powiadom();
+    });
+    expect(screen.queryByRole('button', { name: 'Usuń kategorię Transport' })).not.toBeInTheDocument();
+    expect(screen.getByText('Ładowanie danych...')).toBeInTheDocument();
+  });
+
+  it('offline: pozycje bez sieci wyszarzone, wejście z adresu pokazuje komunikat', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    renderApp('/wydatki/budzety');
+    expect(await screen.findByText('Niedostępne offline')).toBeInTheDocument();
+    expect(pasek().getByRole('link', { name: 'Budżety — niedostępne offline' })).toHaveAttribute('aria-disabled', 'true');
+    expect(pasek().getByRole('link', { name: 'Miesiąc' })).toHaveAttribute('href');
+  });
+});
+
+describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
+  const KOLEJKA = '/wydatki/do-rozliczenia';
+  const pytanie = () => screen.queryByText('Porzucić niezatwierdzone zmiany?');
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+    localStorage.clear();
+    api.getAllData.mockResolvedValue(dane());
+    api.getLicznikKolejki.mockResolvedValue(0);
+  });
+
+  const otworzZeZmianami = async () => {
     const user = userEvent.setup();
     renderApp();
     await screen.findByText('Transakcje (3)');
-    await user.click(screen.getByRole('button', { name: /^Do rozliczenia/ }));
-    expect(await screen.findByText('Widok kolejki')).toBeInTheDocument();
+    await user.click(pasek().getByRole('link', { name: 'Do rozliczenia' }));
+    await user.click(await screen.findByText('edytuj kolejkę'));
+    await user.type(screen.getByLabelText('edycja'), 'moje');
+    return user;
+  };
+  const nietkniete = () => {
+    expect(adres()).toBe(KOLEJKA);
+    expect(screen.getByLabelText('edycja')).toHaveValue('moje');
+  };
 
-    await user.click(screen.getByText('edytuj kolejkę'));
-    await user.click(screen.getByRole('button', { name: 'Miesiąc' }));
-    expect(screen.getByText('Porzucić niezatwierdzone zmiany?')).toBeInTheDocument();
+  it('klik w pasek: „Zostań" nie zmienia widoku ani adresu, „Porzuć" przechodzi', async () => {
+    const user = await otworzZeZmianami();
+    await user.click(pasek().getByRole('link', { name: 'Miesiąc' }));
+    expect(pytanie()).toBeInTheDocument();
+    nietkniete();
     await user.click(screen.getByRole('button', { name: 'Zostań' }));
-    expect(screen.getByText('Widok kolejki')).toBeInTheDocument();
+    expect(pytanie()).not.toBeInTheDocument();
+    nietkniete();
 
-    await user.click(screen.getByRole('button', { name: 'Miesiąc' }));
+    await user.click(pasek().getByRole('link', { name: 'Miesiąc' }));
     await user.click(screen.getByRole('button', { name: 'Porzuć' }));
     expect(await screen.findByText('Transakcje (3)')).toBeInTheDocument();
+    expect(adres()).toBe(`/wydatki/miesiac/${okres}`);
+  });
+
+  it('„wstecz" w przeglądarce: „Zostań" (także drugi raz) i „Porzuć"', async () => {
+    const user = await otworzZeZmianami();
+    for (let i = 0; i < 2; i++) {
+      act(() => window.history.back());
+      await waitFor(() => expect(pytanie()).toBeInTheDocument());
+      await user.click(screen.getByRole('button', { name: 'Zostań' }));
+      await waitFor(() => expect(adres()).toBe(KOLEJKA));
+      nietkniete();
+    }
+
+    act(() => window.history.back());
+    await waitFor(() => expect(pytanie()).toBeInTheDocument());
+    await waitFor(() => expect(adres()).toBe(KOLEJKA));
+    await user.click(screen.getByRole('button', { name: 'Porzuć' }));
+    expect(await screen.findByText('Transakcje (3)')).toBeInTheDocument();
+    expect(adres()).toBe(`/wydatki/miesiac/${okres}`);
+  });
+
+  it('menu „Więcej" na telefonie: pyta po zamknięciu menu', async () => {
+    const user = await otworzZeZmianami();
+    await user.click(dolny().getByRole('button', { name: 'Więcej' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Więcej' })).getByRole('link', { name: 'Ustawienia' }));
+    await waitFor(() => expect(pytanie()).toBeInTheDocument());
+    expect(screen.queryByRole('dialog', { name: 'Więcej' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Zostań' }));
+    nietkniete();
+  });
+
+  it('otwarcie i zamknięcie „Więcej" („wstecz") nie pyta', async () => {
+    const user = await otworzZeZmianami();
+    await user.click(dolny().getByRole('button', { name: 'Więcej' }));
+    const menu = screen.getByRole('dialog', { name: 'Więcej' });
+    act(() => window.history.back());
+    await waitFor(() => expect(menu).not.toBeInTheDocument());
+    await act(() => new Promise(r => setTimeout(r, 30)));
+    expect(pytanie()).not.toBeInTheDocument();
+    nietkniete();
+  });
+
+  it('chwilowy brak sieci nie zamyka kolejki ze zmianami', async () => {
+    await otworzZeZmianami();
+    setOffline(true);
+    nietkniete();
+    const pobran = api.getAllData.mock.calls.length;
+    setOffline(false);
+    await waitFor(() => expect(api.getAllData).toHaveBeenCalledTimes(pobran + 1));
+    nietkniete();
+  });
+
+  it('wpis historii dodany poza routerem nie omija strażnika', async () => {
+    renderApp();
+    await screen.findByText('Transakcje (3)');
+    // Tak supabase-js czyści token z adresu.
+    act(() => { window.location.hash = '#x'; });
+    await waitFor(() => expect(window.history.state?.idx).toBeGreaterThan(0));
+    const user = userEvent.setup();
+    await user.click(pasek().getByRole('link', { name: 'Do rozliczenia' }));
+    await user.click(await screen.findByText('edytuj kolejkę'));
+    act(() => window.history.back());
+    await waitFor(() => expect(pytanie()).toBeInTheDocument());
+    await waitFor(() => expect(adres()).toBe(KOLEJKA));
   });
 });

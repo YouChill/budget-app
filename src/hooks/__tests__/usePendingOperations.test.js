@@ -56,15 +56,17 @@ describe('usePendingOperations', () => {
     expect(result.current.pendingCount).toBe(0);
   });
 
-  it('nie uruchamia sync gdy kolejka jest pusta po powrocie online', async () => {
+  it('pusta kolejka po powrocie online: bez sync, ale dane do odświeżenia', async () => {
+    const onSynced = vi.fn();
     getQueuedOperations.mockReturnValue([]);
     const { rerender } = renderHook(
-      ({ isOffline }) => usePendingOperations({ isOffline, onSynced: vi.fn(), addToast: vi.fn() }),
+      ({ isOffline }) => usePendingOperations({ isOffline, onSynced, addToast: vi.fn() }),
       { initialProps: { isOffline: true } }
     );
     rerender({ isOffline: false });
     await new Promise(r => setTimeout(r, 10));
     expect(processQueue).not.toHaveBeenCalled();
+    await waitFor(() => expect(onSynced).toHaveBeenCalledTimes(1));
   });
 
   it('wyświetla toast błędu gdy część operacji nie powiodła się', async () => {

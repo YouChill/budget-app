@@ -11,6 +11,7 @@ Aplikacja do śledzenia domowych wydatków i przychodów. Stworzona z myślą o 
 
 - **Dashboard** — podsumowanie miesiąca (przychody, wydatki, bilans)
 - **Dodawanie i edycja transakcji** — z kategorią, podkategorią, osobą i komentarzem
+- **Nawigacja** — lewy pasek z modułami (zwijany do ikon), na telefonie dolny pasek z „Więcej”; każdy widok i okres ma swój adres
 - **Nawigacja miesięczna** — przeglądanie różnych miesięcy
 - **Usuwanie transakcji** — swipe na mobile lub przycisk
 - **Wieloosobowe** — oznaczanie kto wprowadził transakcję
@@ -27,6 +28,7 @@ Aplikacja do śledzenia domowych wydatków i przychodów. Stworzona z myślą o 
 ## Stack technologiczny
 
 - **Frontend:** React 19 + Vite 6
+- **Routing:** React Router 8 (history)
 - **Stylowanie:** Tailwind CSS 4
 - **Wykresy:** Recharts
 - **Import CSV:** PapaParse
@@ -39,7 +41,7 @@ Aplikacja do śledzenia domowych wydatków i przychodów. Stworzona z myślą o 
 
 ## Wymagania
 
-- Node.js 18+
+- Node.js 22.22+ (`.nvmrc`)
 - Konto Supabase (baza danych PostgreSQL + Auth)
 - Klucz OpenAI API *(opcjonalnie — do kategoryzacji AI, ustawiany po stronie serwera)*
 
@@ -193,7 +195,9 @@ aplikacja jednorazowo proponuje przenieść do bazy.
 ```
 budget-app/
 ├── src/
-│   ├── App.jsx                  # Złożenie widoku (stan okresu, modale)
+│   ├── App.jsx                  # Bramka logowania
+│   ├── Aplikacja.jsx            # Złożenie widoków, okres z adresu, strażnik kolejki
+│   ├── nawigacja/               # Paski, konfiguracja pozycji, trasy, router
 │   ├── main.jsx                 # Punkt wejścia
 │   ├── components/
 │   │   ├── LoginPage.jsx        # Strona logowania (email + hasło, reset hasła)
@@ -204,7 +208,7 @@ budget-app/
 │   │   ├── csvImport/           # Kroki importu CSV (plik → kolumny → kolejka)
 │   │   ├── kolejka/             # Widok „Do rozliczenia” (kolejka importu)
 │   │   ├── settings/            # Panel ustawień (kategorie, osoby)
-│   │   ├── AppHeader.jsx        # Nagłówek i nawigacja okresu
+│   │   ├── AppHeader.jsx        # Nagłówek widoku i nawigacja okresu
 │   │   ├── TransactionList.jsx  # Lista transakcji z wyszukiwaniem
 │   │   ├── CategoryCharts.jsx   # Wykresy kategorii (Recharts)
 │   │   ├── Budgets.jsx          # Zarządzanie budżetami
@@ -245,6 +249,26 @@ budget-app/
 ├── vite.config.js
 └── .env.example
 ```
+
+## Nawigacja i adresy
+
+Pozycje obu pasków, menu „Więcej” i trasy powstają z `src/nawigacja/konfiguracja.js`.
+Moduł Prąd i docelowy układ telefonu są tam przygotowane (`prad: false` do czasu #170).
+
+| Adres | Widok |
+|---|---|
+| `/` i nieznane | przekierowanie do bieżącego miesiąca |
+| `/wydatki/miesiac/2026-12` | Miesiąc |
+| `/wydatki/rok/2026` | Rok |
+| `/wydatki/do-rozliczenia`, `/wydatki/budzety`, `/wydatki/import` | Do rozliczenia, Budżety, Import CSV |
+| `/ustawienia` | kategorie i osoby |
+
+- Zmiana miesiąca lub roku strzałkami podmienia adres, więc „wstecz” wraca do
+  poprzedniego widoku. Otwarty modal „wstecz” zamyka (`src/lib/historiaModali.js`).
+- Wyjście z kolejki z niezatwierdzonymi zmianami blokuje `useBlocker`
+  (pasek, „wstecz”), a odświeżenie i wpisanie adresu — `beforeunload`.
+- Zmiana widoku z wnętrza modala: najpierw zamknij modal, potem
+  `poZamknieciuModali(() => navigate(…))`.
 
 ## Struktura bazy danych
 
@@ -331,6 +355,10 @@ budget-app/
   `*.supabase.co`), HSTS, `X-Frame-Options: DENY`, `Referrer-Policy`,
   `Permissions-Policy`. Nowa zewnętrzna usługa wołana z przeglądarki wymaga
   dopisania jej do `connect-src`;
+- **adresy widoków**: `rewrites` kieruje je na `index.html`. Reguła musi stać
+  na końcu i omija `/api/*`, `/assets/*` oraz pliki z rozszerzeniem — tak samo
+  jak `navigateFallbackDenylist` service workera (`pwa.config.js`). Pilnuje
+  tego `src/__tests__/konfiguracja-adresow.test.js`;
 - **cache**: `/assets/*` (pliki z hashem) na rok, `sw.js`/`index.html` bez
   cache — nowa wersja PWA dociera od razu.
 

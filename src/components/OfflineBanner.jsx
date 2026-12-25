@@ -23,7 +23,7 @@ export default function OfflineBanner({ isOffline, pendingCount, isSyncing }) {
 
   if (isSyncing) {
     return (
-      <div className="bg-gradient-to-r from-indigo-500 to-purple-600 text-white px-4 py-2.5 text-sm font-medium flex items-center justify-center gap-2">
+      <div className="bg-gradient-to-r from-indigo-500 to-purple-600 text-white px-4 pt-[calc(0.625rem+env(safe-area-inset-top))] pb-2.5 text-sm font-medium flex items-center justify-center gap-2">
         <SyncIcon />
         <span>Synchronizowanie {pendingCount} {pendingCount === 1 ? 'operacji' : 'operacji'}...</span>
       </div>
@@ -32,7 +32,7 @@ export default function OfflineBanner({ isOffline, pendingCount, isSyncing }) {
 
   if (isOffline) {
     return (
-      <div role="status" className="bg-gradient-to-r from-amber-500 to-orange-500 text-white px-4 py-2.5 text-sm font-medium flex items-center justify-center gap-2">
+      <div role="status" className="bg-gradient-to-r from-amber-500 to-orange-500 text-white px-4 pt-[calc(0.625rem+env(safe-area-inset-top))] pb-2.5 text-sm font-medium flex items-center justify-center gap-2">
         <WifiOffIcon />
         <span>
           Tryb offline — zmiany transakcji zsynchronizują się po połączeniu

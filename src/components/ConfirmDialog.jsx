@@ -18,6 +18,7 @@ export default function ConfirmDialog({
   confirmLabel = 'Usuń',
   cancelLabel = 'Anuluj',
   isWarning = false,
+  historia = true,
   onConfirm,
   onCancel,
 }) {
@@ -29,6 +30,7 @@ export default function ConfirmDialog({
       z="z-[60]"
       overlayTint="bg-black/60"
       sheet={false}
+      historia={historia}
     >
       <div className="p-6 space-y-4">
         <div className="flex items-center gap-3">

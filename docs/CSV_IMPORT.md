@@ -4,9 +4,9 @@ Funkcja umożliwia masowy import transakcji z pliku CSV — eliminuje konieczno�
 
 ## Jak używać
 
-### 1. Otwórz okno importu
+### 1. Otwórz import
 
-Kliknij ikonę importu w nagłówku aplikacji.
+Wybierz **Import CSV** w lewym pasku (na telefonie: **Więcej → Import CSV**).
 
 ### 2. Prześlij plik (Krok 1)
 
@@ -68,7 +68,7 @@ Kreator niczego nie trzyma w `localStorage`. Autozapis postępu sprzed #131
 
 ## Rozliczanie kolejki
 
-Widok **„Do rozliczenia”** (przycisk z licznikiem w nagłówku, kod:
+Widok **„Do rozliczenia”** (pozycja z licznikiem w lewym pasku, na telefonie w dolnym, kod:
 `src/components/kolejka/`, logika: `src/lib/csvImport/rozliczenie.js`).
 Niedostępny offline. Gdy w kolejce są operacje z oglądanego miesiąca, widok
 miesięczny pokazuje baner „N operacji z tego miesiąca czeka na rozliczenie —

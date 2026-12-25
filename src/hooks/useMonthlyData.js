@@ -20,6 +20,9 @@ export function useMonthlyData({ month, year, enabled = true }) {
   const [osoby, setOsoby] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
+  // Czy choć raz udało się pobrać dane — bez tego słowniki są puste tylko
+  // dlatego, że nie było sieci.
+  const [zaladowane, setZaladowane] = useState(false);
   // Zasiew domyślnych kategorii próbujemy tylko raz na sesję, by uniknąć pętli.
   const seedAttemptedRef = useRef(false);
 
@@ -54,6 +57,7 @@ export function useMonthlyData({ month, year, enabled = true }) {
         }
       }
       setKategorie(kategorie);
+      setZaladowane(true);
     } catch (err) {
       setError('Nie udało się pobrać danych. Sprawdź połączenie i odśwież stronę.');
       logger.error('useMonthlyData', err);
@@ -72,6 +76,7 @@ export function useMonthlyData({ month, year, enabled = true }) {
     kategorie,
     osoby,
     isLoading,
+    zaladowane,
     error,
     setTransakcje,
     setKategorie,

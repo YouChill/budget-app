@@ -7,7 +7,7 @@ const iso = (rok, miesiac, dzien) =>
 
 /**
  * Liczniki kolejki importu (#132): wszystkie operacje w statusie 'nowy'
- * (przycisk w nagłówku) i te z oglądanego miesiąca (baner „sumy są
+ * (pozycja w pasku) i te z oglądanego miesiąca (baner „sumy są
  * niepełne"). null = baza bez migracji kolejki albo offline.
  */
 export function useKolejkaLicznik({ month, year, enabled = true }) {

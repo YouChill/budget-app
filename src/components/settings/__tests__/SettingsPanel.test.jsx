@@ -29,7 +29,6 @@ describe('SettingsPanel', () => {
   const renderPanel = () =>
     render(
       <SettingsPanel
-        onClose={vi.fn()}
         kategorie={structuredClone(kategorie)}
         osoby={osoby}
         transakcje={transakcje}

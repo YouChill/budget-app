@@ -116,7 +116,7 @@ export function AuthProvider({ children }) {
     }
     setIsRecoveringPassword(false);
     if (typeof window !== 'undefined' && window.location.hash) {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
     }
     setInfoMessage('Hasło zostało zmienione.');
     return true;
@@ -127,7 +127,7 @@ export function AuthProvider({ children }) {
     setError(null);
     setInfoMessage(null);
     if (typeof window !== 'undefined' && window.location.hash) {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
     }
     await supabase.auth.signOut();
   }, []);

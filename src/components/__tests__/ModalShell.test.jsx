@@ -1,15 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ModalShell from '../ModalShell';
 import ConfirmDialog from '../ConfirmDialog';
+import { poZamknieciuModali } from '../../lib/historiaModali';
+
+let onClose;
+
+beforeEach(() => {
+  onClose = vi.fn();
+});
 
 describe('ModalShell', () => {
-  let onClose;
-
-  beforeEach(() => {
-    onClose = vi.fn();
-  });
-
   it('renderuje dialog z semantyką ARIA', () => {
     render(
       <ModalShell onClose={onClose} ariaLabel="Testowy dialog">
@@ -80,6 +81,32 @@ describe('ModalShell', () => {
     fireEvent.popState(window);
     expect(onCloseTop).toHaveBeenCalledTimes(1);
     expect(onCloseBottom).not.toHaveBeenCalled();
+  });
+});
+
+describe('ModalShell — zmiana widoku z wnętrza modala', () => {
+  it('poZamknieciuModali czeka, aż wpis modala zniknie z historii', async () => {
+    window.history.replaceState({ idx: 3 }, '', '/strona');
+    const { unmount } = render(
+      <ModalShell onClose={onClose} ariaLabel="Menu"><button>OK</button></ModalShell>
+    );
+    expect(window.history.state).toMatchObject({ modal: true, idx: 4 });
+
+    const stanPrzyPrzejsciu = vi.fn();
+    poZamknieciuModali(() => stanPrzyPrzejsciu(window.history.state));
+    expect(stanPrzyPrzejsciu).not.toHaveBeenCalled();
+    unmount();
+    await waitFor(() => expect(stanPrzyPrzejsciu).toHaveBeenCalledWith({ idx: 3 }));
+  });
+
+  it('historia={false}: modal nie dotyka historii', () => {
+    window.history.replaceState({ idx: 0 }, '');
+    const { unmount } = render(
+      <ModalShell onClose={onClose} ariaLabel="Strażnik" historia={false}><button>OK</button></ModalShell>
+    );
+    expect(window.history.state).toEqual({ idx: 0 });
+    unmount();
+    expect(window.history.state).toEqual({ idx: 0 });
   });
 });
 

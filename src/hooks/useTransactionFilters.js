@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { sortTransactionsByDate } from '../utils/calculations';
 
 // Grupowanie posortowanej listy po dniu, z saldem dnia (przychody − wydatki).
@@ -47,10 +47,10 @@ export function useTransactionFilters(transakcje) {
   const toggleCategory = (name) =>
     setSelectedCategory(prev => (prev === name ? null : name));
 
-  const clearFilters = () => {
+  const clearFilters = useCallback(() => {
     setSearchQuery('');
     setSelectedCategory(null);
-  };
+  }, []);
 
   return {
     searchQuery,
