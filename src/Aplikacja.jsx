@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef, lazy, Suspense } from 'react';
+import { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useBlocker, useLocation, useMatch, useNavigate, useNavigationType } from 'react-router';
 import ConfirmDialog from './components/ConfirmDialog';
 import OfflineBanner from './components/OfflineBanner';
@@ -102,6 +102,14 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   // nie jest wysyłane, a po zalogowaniu dane i zaległe zmiany się odświeżają.
   const brakSieci = useOffline().isOffline;
   const isOffline = brakSieci || bezSesji;
+  // Dla kodu po `await`: czy sesja, w której go zaczęto, nadal trwa. Inne konto
+  // montuje aplikację od nowa, więc stara odpowiada wtedy „nie".
+  const sesjaTrwaRef = useRef(false);
+  useLayoutEffect(() => {
+    sesjaTrwaRef.current = !bezSesji;
+    return () => { sesjaTrwaRef.current = false; };
+  }, [bezSesji]);
+  const czySesjaTrwa = useCallback(() => sesjaTrwaRef.current, []);
 
   // Widok i okres wynikają z adresu. Poza widokami Miesiąc/Rok zostaje okres
   // oglądany ostatnio — do niego wraca pasek i z niego korzystają budżety.
@@ -423,6 +431,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
                     kategorie={kategorie}
                     osoby={osoby}
                     bezSesji={bezSesji}
+                    czySesjaTrwa={czySesjaTrwa}
                     onDirtyChange={setKolejkaDirty}
                     onZmiana={() => {
                       kolejka.refresh();

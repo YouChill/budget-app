@@ -6,7 +6,10 @@ import { act, render, screen, fireEvent, waitFor, within } from '@testing-librar
 
 vi.mock('../../lib/supabase', async () =>
   (await import('../../test/mocks/supabase')).mockSupabase());
-vi.mock('../../services/categoryAI', () => ({ isAIEnabled: vi.fn(() => false) }));
+const ai = vi.hoisted(() => ({
+  isAIEnabled: vi.fn(), categorizeWithAI: vi.fn(), saveCategoryRule: vi.fn(), saveCategoryRulesBatch: vi.fn(),
+}));
+vi.mock('../../services/categoryAI', () => ai);
 const api = vi.hoisted(() => ({
   getKolejka: vi.fn(),
   getKontekstParowania: vi.fn(),
@@ -52,6 +55,10 @@ beforeEach(() => {
   nowe = [dowod('bie', '01', 'BIEDRONKA'), dowod('orl', '02', 'ORLEN'), dowod('xyz', '03', 'XYZ')];
   wykluczone = [dowod('wyk', '04', 'WYKLUCZONY', 'wykluczony')];
   api.getReguly.mockResolvedValue([]);
+  ai.isAIEnabled.mockReturnValue(false);
+  ai.categorizeWithAI.mockResolvedValue([]);
+  ai.saveCategoryRule.mockResolvedValue(true);
+  ai.saveCategoryRulesBatch.mockResolvedValue();
   api.getKolejka.mockImplementation(async ({ status = 'nowy' } = {}) => (status === 'nowy' ? nowe : wykluczone));
   api.getKontekstParowania.mockResolvedValue(null);
 });
@@ -387,18 +394,73 @@ describe('przywracanie w toku', () => {
 });
 
 describe('powrót po zalogowaniu (#214)', () => {
-  it('zachowuje edycje, usuwa rozliczone gdzie indziej i wyjaśnia nieudany zapis', async () => {
-    api.zatwierdzKolejke.mockRejectedValue(new Error('JWT expired'));
+  // Zapis kończy się błędem, sesja znika, a po zalogowaniu baza ma stan `wBazie`.
+  const przerwanyZapis = async (blad, wBazie) => {
+    api.zatwierdzKolejke.mockRejectedValue(blad);
     const zmienProps = await otworz();
     zmien('XYZ', 'Osoba', 'Ola');
+    api.getKolejka.mockRejectedValue(new Error('Użytkownik nie zalogowany'));
     fireEvent.click(screen.getByText('Zatwierdź 2'));
-    expect(await screen.findByRole('alert')).toHaveTextContent('JWT expired');
+    await screen.findByRole('alert');
     zmienProps({ bezSesji: true });
-    nowe = nowe.slice(1);
-    zmienProps({ bezSesji: false });
-    await waitFor(() => niema('BIEDRONKA'));
+    api.getKolejka.mockImplementation(wBazie);
+    await act(async () => { zmienProps({ bezSesji: false }); });
     expect(wiersz('XYZ').getByLabelText('Osoba')).toHaveValue('Ola');
-    expect(screen.getByRole('alert')).toHaveTextContent('Sesja skończyła się');
+  };
+
+  it('część wysłanych operacji została: mówi ile, bez technicznego błędu', async () => {
+    await przerwanyZapis(new Error('JWT expired'), async () => nowe.slice(1));
+    niema('BIEDRONKA');
+    expect(screen.getByRole('alert')).toHaveTextContent('Do zatwierdzenia zostało 1 z wysłanych operacji');
+  });
+
+  it('zapis się udał, a zginęła tylko odpowiedź: bez komunikatu', async () => {
+    await przerwanyZapis(new TypeError('Failed to fetch'), async () => [nowe[2]]);
+    niema('BIEDRONKA');
+    niema('ORLEN');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('nie udało się sprawdzić: mówi to wprost', async () => {
+    await przerwanyZapis(new Error('JWT expired'), async () => { throw new Error('sieć'); });
+    expect(screen.getByRole('alert')).toHaveTextContent('nie udało się sprawdzić, co zapisano');
+  });
+
+  it('zerwane połączenie przy zatwierdzaniu ma polski komunikat', async () => {
+    api.zatwierdzKolejke.mockRejectedValue(new TypeError('Failed to fetch'));
+    await otworz();
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nie udało się połączyć z serwerem');
+  });
+});
+
+describe('odpowiedź po końcu sesji (#214)', () => {
+  it.each([[true, 1], [false, 0]])('sesja trwa: %s → zapisów reguł AI: %i', async (trwa, ile) => {
+    ai.isAIEnabled.mockReturnValue(true);
+    const zapis = odroczona();
+    api.zatwierdzKolejke.mockReturnValue(zapis.obietnica);
+    const onZmiana = vi.fn();
+    let sesja = true;
+    await otworz({ onZmiana, czySesjaTrwa: () => sesja });
+    await waitFor(() => expect(screen.getByText('Zatwierdź 2')).toBeEnabled());
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    sesja = trwa;
+    await zapis.zwolnij(wynikZatwierdzenia('bie', 'orl'));
+    expect(ai.saveCategoryRulesBatch).toHaveBeenCalledTimes(ile);
+    expect(onZmiana).toHaveBeenCalledTimes(ile);
+    niema('BIEDRONKA');
+  });
+
+  it('nowa reguła też nie trafia do AI innego konta', async () => {
+    ai.isAIEnabled.mockReturnValue(true);
+    const zapis = odroczona();
+    api.addRegula.mockReturnValue(zapis.obietnica);
+    let sesja = true;
+    await otworz({ czySesjaTrwa: () => sesja });
+    dodajRegule('xyz');
+    sesja = false;
+    await zapis.zwolnij(regula('xyz'));
+    expect(ai.saveCategoryRule).not.toHaveBeenCalled();
   });
 });
 

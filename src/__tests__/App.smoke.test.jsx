@@ -32,11 +32,12 @@ vi.mock('../services/api', () => ({
   processOfflineOperation: vi.fn(),
 }));
 
+const kolejka = vi.hoisted(() => ({ czySesjaTrwa: null }));
 // Widok kolejki ma własne testy — tu tylko jego wpięcie w App.
 vi.mock('../components/YearlySummary', () => ({ default: ({ year }) => <p>podsumowanie {year}</p> }));
 vi.mock('../components/kolejka/Kolejka', () => ({
-  default: ({ onDirtyChange }) => (
-    <div>
+  default: ({ onDirtyChange, czySesjaTrwa }) => (
+    <div ref={() => { kolejka.czySesjaTrwa = czySesjaTrwa; }}>
       <h2>Widok kolejki</h2>
       <button onClick={() => onDirtyChange(true)}>edytuj kolejkę</button>
       <input aria-label="edycja" />
@@ -606,6 +607,20 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
       await waitFor(() => expect(api.getAllData).toHaveBeenCalledTimes(pobran + 1));
     });
 
+    it('czySesjaTrwa: nie bez sesji i nie po zmianie konta, tak po powrocie', async () => {
+      await otworzZeZmianami();
+      const { czySesjaTrwa } = kolejka;
+      expect(czySesjaTrwa()).toBe(true);
+      zaloguj(null);
+      expect(czySesjaTrwa()).toBe(false);
+      zaloguj('u1');
+      expect(czySesjaTrwa()).toBe(true);
+      zaloguj(null);
+      zaloguj('u2');
+      expect(czySesjaTrwa()).toBe(false);
+      await waitFor(() => expect(kolejka.czySesjaTrwa()).toBe(true));
+    });
+
     it('zalogowanie na inne konto czyści wszystko', async () => {
       await otworzZeZmianami();
       zaloguj(null);
@@ -618,7 +633,10 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
     it('bez zmian jest zwykły ekran logowania', async () => {
       renderApp(KOLEJKA);
       await screen.findByLabelText('edycja');
+      const { czySesjaTrwa } = kolejka;
+      expect(czySesjaTrwa()).toBe(true);
       zaloguj(null);
+      expect(czySesjaTrwa()).toBe(false); // odmontowana od razu, bez blokady
       expect(screen.queryByLabelText('edycja')).not.toBeInTheDocument();
       expect(screen.queryByText(/czekają/)).not.toBeInTheDocument();
     });

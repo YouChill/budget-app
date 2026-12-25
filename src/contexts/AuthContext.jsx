@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { clearProfileCache } from '../services/api';
 import { usunLokalneReguly } from '../lib/lokalneReguly';
 import { usunOperacjeUzytkownika } from '../services/offlineQueue';
@@ -66,6 +66,10 @@ export function AuthProvider({ children }) {
       } else if (event === 'SIGNED_OUT') {
         // Także wylogowanie w innej karcie.
         wyczyscDaneKarty();
+        setIsRecoveringPassword(false);
+      } else if (event === 'USER_UPDATED') {
+        // PASSWORD_RECOVERY dociera do wszystkich kart, a hasło ustawia jedna.
+        setIsRecoveringPassword(false);
       }
     });
     return () => sub.subscription.unsubscribe();
@@ -136,12 +140,18 @@ export function AuthProvider({ children }) {
 
   // Koniec sesji na tym urządzeniu, od razu i niezależnie od serwera (#200):
   // wszystko znika przed pierwszym `await`, a serwer dowiaduje się w tle.
+  // Kilka zapytań naraz może zgłosić to samo wygaśnięcie — serwer wystarczy
+  // zawiadomić raz.
   const token = session?.access_token;
+  const zawiadomionyRef = useRef(null);
   const zakonczSesje = useCallback(async () => {
     wyczyscDaneKarty();
     setSession(null);
     const lokalnie = usunSesjeZUrzadzenia();
-    uniewaznijNaSerwerze(token);
+    if (token !== zawiadomionyRef.current) {
+      zawiadomionyRef.current = token;
+      uniewaznijNaSerwerze(token);
+    }
     await lokalnie;
   }, [token]);
 

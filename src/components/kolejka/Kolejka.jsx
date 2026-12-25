@@ -34,6 +34,13 @@ const nalozRegule = (regula, lista) => {
 
 const wgDaty = (a, b) => a.data.localeCompare(b.data);
 
+const zawsze = () => true;
+
+// Zerwane połączenie przychodzi jako angielski TypeError z przeglądarki.
+const opisBledu = (err) => (/failed to fetch|networkerror|load failed/i.test(err.message ?? '')
+  ? 'Nie udało się połączyć z serwerem. Spróbuj ponownie.'
+  : err.message || 'Nie udało się zatwierdzić operacji');
+
 const BLAD_KOLEJKI = 'Nie udało się wczytać kolejki. Sprawdź połączenie i spróbuj ponownie.';
 const BLAD_WYKLUCZONYCH = 'Nie udało się wczytać wykluczonych operacji.';
 
@@ -51,7 +58,7 @@ const FILTRY_POCZATKOWE = { status: 'wszystkie', miesiac: '', zrodlo: '' };
  * nigdy tę sprzed zapisu. Stan wiersza jest w nim samym: `_zmieniony` — ma
  * niezatwierdzone zmiany (#194), `_zapis` — trwa jego zapis, zablokowany.
  */
-export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, onZmiana, onDirtyChange }) {
+export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, czySesjaTrwa = zawsze, onZmiana, onDirtyChange }) {
   const { addToast } = useToast();
   const aiEnabled = categoryAI.isAIEnabled();
   const {
@@ -214,7 +221,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       setError('Nie udało się zapisać reguły');
       return false;
     }
-    if (aiEnabled) {
+    if (aiEnabled && czySesjaTrwa()) {
       categoryAI.saveCategoryRule(regula.keyword, kategoria, podkategoria, 'manual')
         .catch(err => logger.error('Kolejka', 'saveCategoryRule failed:', err));
     }
@@ -260,18 +267,29 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     }
   };
 
-  // Powrót po zalogowaniu (#214): zamiast technicznego błędu z wygasłej sesji
-  // mówimy, co się stało, i sprawdzamy, co w międzyczasie rozliczono.
-  const [bylaBezSesji, setBylaBezSesji] = useState(bezSesji);
-  if (bezSesji !== bylaBezSesji) {
-    setBylaBezSesji(bezSesji);
-    if (!bezSesji && error) setError('Sesja skończyła się, zanim zapis się udał. Sprawdź listę i spróbuj ponownie.');
-  }
-  const odswiezRef = useRef(odswiez);
-  useEffect(() => { odswiezRef.current = odswiez; });
+  // Operacje z nieudanego zapisu, o których nie wiadomo, czy dotarły.
+  const niepewneRef = useRef([]);
+
+  // Powrót po zalogowaniu (#214): błąd z czasu bez sesji nic już nie znaczy.
+  // Sprawdzamy, co jest w bazie, i odzywamy się tylko, gdy coś zostało do zrobienia.
+  const poPowrocieRef = useRef(null);
+  useLayoutEffect(() => {
+    poPowrocieRef.current = async () => {
+      setError(null);
+      const wBazie = await odswiez();
+      const zostaly = niepewneRef.current.filter(id => !wBazie || wBazie.has(id));
+      if (wBazie) niepewneRef.current = [];
+      if (zostaly.length === 0) return;
+      setError(wBazie
+        ? `Sesja skończyła się w trakcie zapisu. Do zatwierdzenia zostało ${zostaly.length} z wysłanych operacji.`
+        : 'Sesja skończyła się w trakcie zapisu i nie udało się sprawdzić, co zapisano. Spróbuj ponownie.');
+    };
+  });
+  const bylaBezSesjiRef = useRef(bezSesji);
   useEffect(() => {
-    if (!bezSesji) return;
-    return () => { odswiezRef.current(); };
+    const powrot = bylaBezSesjiRef.current && !bezSesji;
+    bylaBezSesjiRef.current = bezSesji;
+    if (powrot) poPowrocieRef.current();
   }, [bezSesji]);
 
   const handleZatwierdz = async () => {
@@ -288,14 +306,16 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       wynik = await api.zatwierdzKolejke(pozycjeZatwierdzenia(doZatwierdzenia));
     } catch (err) {
       logger.error('Kolejka', 'zatwierdzanie nie powiodło się:', err);
-      setError(err.message || 'Nie udało się zatwierdzić operacji');
+      setError(opisBledu(err));
+      niepewneRef.current = ids;
       // Błąd nie znaczy, że nic nie zapisano: odpowiedź mogła zginąć albo padła
       // dopiero kolejna partia. Wiersze odblokujemy, gdy znikną już zapisane.
       const wBazie = await odswiez();
+      if (wBazie) niepewneRef.current = [];
       const zapisane = wBazie ? ids.filter(id => !wBazie.has(id)).length : 0;
       if (zapisane > 0) {
         setError(`Zapis przerwał błąd, ale część operacji jest już rozliczona (${zapisane} z ${ids.length}) i zniknęła z listy.`);
-        onZmiana?.();
+        if (czySesjaTrwa()) onZmiana?.();
       }
       return;
     } finally {
@@ -309,12 +329,15 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     if (wynik.pominiete > 0) {
       addToast(`${wynik.pominiete} ${wynik.pominiete === 1 ? 'operacja była' : 'operacji było'} już rozliczonych na innym urządzeniu — lista odświeżona`, 'info');
     }
+    // Od tego miejsca tylko w tej samej sesji: gospodarstwo wynika z zalogowanego
+    // konta, więc po zmianie konta opisy trafiłyby do cudzego.
+    if (!czySesjaTrwa()) return;
     if (aiEnabled) {
       categoryAI.saveCategoryRulesBatch(doZatwierdzenia.filter(tx => tx._dedup?.akcja !== 'dolacz'))
         .catch(err => logger.error('Kolejka', 'saveCategoryRulesBatch failed:', err));
     }
     await odswiez();
-    onZmiana?.();
+    if (czySesjaTrwa()) onZmiana?.();
   };
 
   const handleWyklucz = async (id) => {
@@ -333,8 +356,9 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     usunZListy([id]);
     setWersjaWykluczonych(v => v + 1);
     if (n === 0) addToast('Operacja była już rozliczona na innym urządzeniu — lista odświeżona', 'info');
+    if (!czySesjaTrwa()) return;
     await odswiez();
-    onZmiana?.();
+    if (czySesjaTrwa()) onZmiana?.();
   };
 
   const handlePrzywroc = async (dowod) => {
@@ -350,7 +374,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
         const [wiersz] = propozycjeRef.current([nowy]);
         setLista(prev => (prev.some(tx => tx.dowodId === dowod.id) ? prev : [...prev, wiersz].sort(wgDaty)));
       }
-      onZmiana?.();
+      if (czySesjaTrwa()) onZmiana?.();
     } catch (err) {
       logger.error('Kolejka', 'przywrócenie nie powiodło się:', err);
       setError('Nie udało się przywrócić operacji');

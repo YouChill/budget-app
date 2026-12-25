@@ -59,6 +59,9 @@ export default function LoginPage({ niezapisaneZmiany = false }) {
       setMode(MODES.NEW_PASSWORD);
       setPassword('');
       setPasswordConfirm('');
+    } else {
+      // Koniec ustawiania hasła bez odmontowania ekranu („Anuluj" albo druga karta).
+      setMode(m => (m === MODES.NEW_PASSWORD ? MODES.SIGNIN : m));
     }
   }, [isRecoveringPassword]);
 
