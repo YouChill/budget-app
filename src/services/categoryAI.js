@@ -1,5 +1,6 @@
 import { supabase, db } from '../lib/supabase';
-import { getUserProfile } from './api';
+import { getUserProfile, potwierdzAutora } from './api';
+import { biezacyUzytkownik, sprawdzAutora } from '../lib/wlasciciel';
 import { logger } from '../utils/logger';
 
 // VITE_AI_ENABLED to tylko flaga (true/false) — klucz OpenAI pozostaje
@@ -44,12 +45,14 @@ async function generateEmbedding(text) {
 /**
  * Zapisuje pojedynczą regułę kategorii z embeddingiem do Supabase.
  */
-export async function saveCategoryRule(description, kategoria, podkategoria, source = 'manual') {
+export async function saveCategoryRule(description, kategoria, podkategoria, source = 'manual', autor = biezacyUzytkownik()) {
   if (!isAIEnabled() || !description?.trim() || !kategoria) return null;
 
   try {
     const profile = await getUserProfile();
+    sprawdzAutora(autor, profile.id);
     const embedding = await generateEmbedding(description);
+    await potwierdzAutora(autor); // embedding trwa, konto mogło się zmienić
 
     const { error } = await db.budzet.from('category_rules').insert({
       household_id: profile.household_id,
@@ -74,7 +77,7 @@ export async function saveCategoryRule(description, kategoria, podkategoria, sou
 /**
  * Batch-zapis reguł po imporcie. Pomija nieprzypisane transakcje.
  */
-export async function saveCategoryRulesBatch(transactions) {
+export async function saveCategoryRulesBatch(transactions, autor = biezacyUzytkownik()) {
   if (!isAIEnabled()) return;
 
   const toSave = transactions.filter(
@@ -88,6 +91,7 @@ export async function saveCategoryRulesBatch(transactions) {
     const CHUNK = 20;
     for (let i = 0; i < toSave.length; i += CHUNK) {
       const chunk = toSave.slice(i, i + CHUNK);
+      await potwierdzAutora(autor);
       const embeddings = await generateEmbeddingsBatch(chunk.map(tx => tx.opis));
 
       const records = chunk.map((tx, j) => ({
@@ -99,6 +103,7 @@ export async function saveCategoryRulesBatch(transactions) {
         source: 'import',
       }));
 
+      await potwierdzAutora(autor);
       const { error } = await db.budzet.from('category_rules').insert(records);
       if (error) logger.error('categoryAI', 'saveCategoryRulesBatch chunk error:', error);
     }

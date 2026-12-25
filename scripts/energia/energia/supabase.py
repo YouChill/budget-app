@@ -2,7 +2,8 @@
 
 Logowanie: email + hasło (GoTrue) → token użytkownika; household_id z public.profiles.
 Zapis: PostgREST, schemat `energia` (nagłówki Accept-/Content-Profile), upsert
-`Prefer: resolution=merge-duplicates` z `on_conflict` = klucz naturalny.
+`Prefer: resolution=merge-duplicates` z `on_conflict` = klucz naturalny. Tabele
+edytowane w aplikacji (#228): `dodaj` (tylko brakujące) i `popraw` (jeden wiersz).
 """
 from __future__ import annotations
 
@@ -129,16 +130,20 @@ class Klient:
         except (IndexError, ValueError) as e:
             raise BladSupabase(f"liczenie {tabela}: brak Content-Range ({zakres!r})") from e
 
+    @staticmethod
+    def _grupy(wiersze: list[dict]) -> list[list[dict]]:
+        grupy: dict[tuple, list[dict]] = {}
+        for w in wiersze:
+            grupy.setdefault(tuple(sorted(w)), []).append(w)
+        return list(grupy.values())
+
     def upsert(self, tabela: str, wiersze: list[dict], on_conflict: str, paczka: int = PACZKA,
                postep: Callable[[str, int, int], None] | None = None) -> int:
         """Idempotentny upsert. Wiersze grupowane po zestawie kluczy — PostgREST
         wymaga jednakowych kluczy w paczce, a brakujące pole nie może nadpisać
         wartości domyślnej NULL-em. `postep(tabela, zapisane, wszystkie)` — po każdej paczce."""
-        grupy: dict[tuple, list[dict]] = {}
-        for w in wiersze:
-            grupy.setdefault(tuple(sorted(w)), []).append(w)
         n = 0
-        for grupa in grupy.values():
+        for grupa in self._grupy(wiersze):
             for i in range(0, len(grupa), paczka):
                 kawalek = grupa[i:i + paczka]
                 _sprawdz(self._wyslij("POST", f"/rest/v1/{tabela}", f"zapis {tabela}",
@@ -150,24 +155,30 @@ class Klient:
                     postep(tabela, n, len(wiersze))
         return n
 
-    def zapisz_fakture_bez_numeru(self, wiersz: dict) -> str:
-        """Faktura bez numeru: szukaj po (typ, data_wystawienia, okres_od, okres_do)
-        → PATCH albo POST (decyzja właściciela, opcja A). Częściowy UNIQUE w bazie
-        blokuje duplikat. Zwraca 'zaktualizowano' / 'dodano'."""
-        filtr = {"select": "id", "household_id": f"eq.{wiersz['household_id']}", "numer": "is.null"}
-        for k in ("typ", "data_wystawienia", "okres_od", "okres_do"):
-            v = wiersz.get(k)
-            filtr[k] = "is.null" if v is None else f"eq.{v}"
-        r = _sprawdz(self._wyslij("GET", "/rest/v1/faktury", "szukanie faktury", params=filtr,
-                                  headers=self._naglowki()), "szukanie faktury")
-        znalezione = self._tresc(r, "szukanie faktury")
-        if len(znalezione) > 1:
-            raise BladSupabase(f"kilka faktur bez numeru o tym samym kluczu: {filtr}")
-        if znalezione:
-            _sprawdz(self._wyslij("PATCH", "/rest/v1/faktury", "aktualizacja faktury",
-                                  params={"id": f"eq.{znalezione[0]['id']}"}, content=_json(wiersz),
-                                  headers=self._naglowki("return=minimal", zapis=True)), "aktualizacja faktury")
-            return "zaktualizowano"
-        _sprawdz(self._wyslij("POST", "/rest/v1/faktury", "dodanie faktury", content=_json(wiersz),
-                              headers=self._naglowki("return=minimal", zapis=True)), "dodanie faktury")
-        return "dodano"
+    def dodaj(self, tabela: str, wiersze: list[dict], on_conflict: str | None,
+              postep: Callable[[int], None] | None = None) -> int:
+        """Wstawia tylko brakujące wiersze i zwraca liczbę dodanych. Wiersz, który pojawił się
+        w bazie po odczycie, zostaje nietknięty: ON CONFLICT DO NOTHING. `on_conflict=None` —
+        faktury bez numeru: PostgREST nie trafi w ich częściowy UNIQUE, więc wstawiamy
+        po jednej, a duplikat (23505) pomijamy. `postep(dodane)` — po każdym żądaniu."""
+        parametry, prefer = {"select": "id"}, "return=representation"
+        if on_conflict:
+            parametry["on_conflict"] = on_conflict
+            prefer = f"resolution=ignore-duplicates,{prefer}"
+        n = 0
+        for grupa in self._grupy(wiersze) if on_conflict else [[w] for w in wiersze]:
+            r = self._wyslij("POST", f"/rest/v1/{tabela}", f"dodanie {tabela}", params=parametry,
+                             content=_json(grupa), headers=self._naglowki(prefer, zapis=True))
+            if not on_conflict and r.status_code == 409 and self._tresc(r, f"dodanie {tabela}").get("code") == "23505":
+                continue
+            n += len(self._tresc(_sprawdz(r, f"dodanie {tabela}"), f"dodanie {tabela}"))
+            if postep:
+                postep(n)
+        return n
+
+    def popraw(self, tabela: str, id_: str, pola: dict) -> bool:
+        """Zmienia podane pola jednego wiersza. False = wiersza już nie ma."""
+        r = self._wyslij("PATCH", f"/rest/v1/{tabela}", f"nadpisanie {tabela}",
+                         params={"id": f"eq.{id_}", "select": "id"}, content=_json(pola),
+                         headers=self._naglowki("return=representation", zapis=True))
+        return bool(self._tresc(_sprawdz(r, f"nadpisanie {tabela}"), f"nadpisanie {tabela}"))

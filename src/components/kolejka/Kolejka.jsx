@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../../services/api';
 import * as categoryAI from '../../services/categoryAI';
 import { useToast } from '../../contexts/ToastContext';
+import { biezacyUzytkownik } from '../../lib/wlasciciel';
 import { logger } from '../../utils/logger';
 import { zastosujRegule } from '../../lib/csvImport/kategoryzacja';
 import { bezKategorii, edytujPole, liczStatusy, przesunDate } from '../../lib/csvImport/przygotowanie';
@@ -22,6 +23,17 @@ import KolejkaLista from './KolejkaLista';
 const formatZl = (n) =>
   `${Number(n).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł`;
 
+// Reguła na bieżącej liście: trafione wiersze są zmienione i zaznaczone.
+// Wiersza w trakcie zapisu nie rusza — do bazy idzie jego poprzednia treść.
+const nalozRegule = (regula, lista) => {
+  const { updated } = zastosujRegule(regula, lista);
+  return updated.map((tx, i) => (tx === lista[i] || lista[i]._zapis
+    ? lista[i]
+    : { ...tx, _zmieniony: true, _dedup: { ...tx._dedup, wybrana: true } }));
+};
+
+const wgDaty = (a, b) => a.data.localeCompare(b.data);
+
 const FILTRY_POCZATKOWE = { status: 'wszystkie', miesiac: '', zrodlo: '' };
 
 /**
@@ -30,6 +42,11 @@ const FILTRY_POCZATKOWE = { status: 'wszystkie', miesiac: '', zrodlo: '' };
  * AI, parowanie z zobowiązaniami) liczone są w przeglądarce przy otwarciu
  * i żyją tylko w pamięci — do bazy trafia dopiero zatwierdzenie
  * (kolejka_zatwierdz) albo wykluczenie (UPDATE status przez RLS).
+ *
+ * Odpowiedź serwera może przyjść, gdy lista jest już inna niż przy wysłaniu
+ * (#203), więc po każdym `await` zmieniamy bieżącą listę (`setLista(prev => …)`),
+ * nigdy tę sprzed zapisu. Stan wiersza jest w nim samym: `_zmieniony` — ma
+ * niezatwierdzone zmiany (#194), `_zapis` — trwa jego zapis, zablokowany.
  */
 export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyChange }) {
   const { addToast } = useToast();
@@ -46,13 +63,18 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState(null);
   const [filtry, setFiltry] = useState(FILTRY_POCZATKOWE);
-  // Id zmienionych wierszy, które wciąż czekają na liście (#194).
-  const [zmienione, setZmienione] = useState(() => new Set());
-  const saZmiany = zmienione.size > 0;
+  const saZmiany = lista.some(tx => tx._zmieniony);
+  // Id operacji, których przywrócenie jest w toku.
+  const [przywracane, setPrzywracane] = useState(() => new Set());
+  // Każda zmiana ponawia pobranie wykluczonych i unieważnia trwające.
+  const [wersjaWykluczonych, setWersjaWykluczonych] = useState(0);
   const [ladowania, setLadowania] = useState(0);
   const [ruleNotification, setRuleNotification] = useState(null);
   // Kontekst parowania z ostatniego załadowania — dla przywróconych wierszy.
   const kontekstRef = useRef(null);
+  // Trwające pobrania kolejki: każde zbiera operacje przywrócone po jego
+  // starcie, bo jego odpowiedź może ich jeszcze nie zawierać.
+  const pobraniaRef = useRef(new Set());
 
   const { aiLoading, aiMatchCount } = useAiCategorization({
     uruchom: ladowania, aiEnabled, transactions: lista, setTransactions: setLista, kategorie,
@@ -65,7 +87,16 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
     return zastosujPropozycje(wiersze, kontekstRef.current, kategorie);
   }, [rules, kategorie]);
 
+  // Najnowsze wartości dla kodu po `await`. Layout effect: gotowe razem
+  // z ekranem, zanim przyjdzie następna odpowiedź.
+  const propozycjeRef = useRef(zPropozycjami);
+  const listaRef = useRef(lista);
+  useLayoutEffect(() => { propozycjeRef.current = zPropozycjami; }, [zPropozycjami]);
+  useLayoutEffect(() => { listaRef.current = lista; }, [lista]);
+
   const zaladuj = useCallback(async () => {
+    const przywrocone = new Map();
+    pobraniaRef.current.add(przywrocone);
     try {
       const dowody = await api.getKolejka();
       kontekstRef.current = null;
@@ -75,8 +106,9 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
           przesunDate(daty[0], -2), przesunDate(daty[daty.length - 1], 2), { hmacAliasow: true }
         );
       }
-      setLista(zPropozycjami(dowody));
-      setZmienione(new Set());
+      const wczytane = new Set(dowody.map(d => d.id));
+      const brakujace = [...przywrocone.values()].filter(d => !wczytane.has(d.id));
+      setLista(propozycjeRef.current([...dowody, ...brakujace].sort(wgDaty)));
       setError(null);
       setLadowania(n => n + 1);
     } catch (err) {
@@ -85,9 +117,10 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
         ? 'Baza nie ma migracji kolejki importu.'
         : 'Nie udało się wczytać kolejki. Sprawdź połączenie i spróbuj ponownie.');
     } finally {
+      pobraniaRef.current.delete(przywrocone);
       setIsLoading(false);
     }
-  }, [zPropozycjami]);
+  }, []);
 
   // Propozycje liczymy raz, po wczytaniu reguł — późniejsza zmiana reguł
   // nie przelicza listy (nadpisałaby ręczne edycje).
@@ -109,7 +142,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
       }
     );
     return () => { anulowane = true; };
-  }, [zakladka]);
+  }, [zakladka, wersjaWykluczonych]);
 
   // ── Niezapisane edycje ──────────────────────────────────────────────────────
 
@@ -130,11 +163,13 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
 
   // ── Edycja (tylko w pamięci) ─────────────────────────────────────────────────
 
-  const oznaczZmienione = (ids) => setZmienione(prev => new Set([...prev, ...ids]));
+  const zmien = (id, fn) => setLista(prev => prev.map(tx =>
+    (tx.dowodId === id && !tx._zapis ? { ...fn(tx), _zmieniony: true } : tx)));
 
-  const zmien = (id, fn) => {
-    setLista(prev => prev.map(tx => (tx.dowodId === id ? fn(tx) : tx)));
-    oznaczZmienione([id]);
+  // Blokada wierszy na czas zapisu ('zatwierdzanie' | 'wykluczanie'; null zdejmuje).
+  const ustawZapis = (ids, zapis) => {
+    const wybrane = new Set(ids);
+    setLista(prev => prev.map(tx => (wybrane.has(tx.dowodId) ? { ...tx, _zapis: zapis } : tx)));
   };
 
   const handleEdit = (id, field, value) => zmien(id, tx => {
@@ -158,6 +193,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
   const handleAddRule = async ({ keyword, kategoria, podkategoria, typ }) => {
     if (keyword.trim().length < MIN_KEYWORD) { setError(`Warunek musi mieć co najmniej ${MIN_KEYWORD} znaki`); return false; }
     if (!kategoria) { setError('Wybierz kategorię'); return false; }
+    const autor = biezacyUzytkownik();
     const regula = { keyword: keyword.trim(), kategoria, podkategoria: podkategoria || '', typ };
     try {
       const wynik = await addRule(regula);
@@ -168,12 +204,12 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
       return false;
     }
     if (aiEnabled) {
-      categoryAI.saveCategoryRule(regula.keyword, kategoria, podkategoria, 'manual')
+      categoryAI.saveCategoryRule(regula.keyword, kategoria, podkategoria, 'manual', autor)
         .catch(err => logger.error('Kolejka', 'saveCategoryRule failed:', err));
     }
-    const { updated, matchCount } = zastosujRegule(regula, lista);
-    setLista(updated.map((tx, i) => (tx === lista[i] ? tx : { ...tx, _dedup: { ...tx._dedup, wybrana: true } })));
-    if (matchCount > 0) oznaczZmienione(updated.filter((tx, i) => tx !== lista[i]).map(tx => tx.dowodId));
+    const biezaca = listaRef.current;
+    const matchCount = nalozRegule(regula, biezaca).filter((tx, i) => tx !== biezaca[i]).length;
+    setLista(prev => nalozRegule(regula, prev));
     setRuleNotification({ keyword: regula.keyword, kategoria, podkategoria, matchCount });
     return true;
   };
@@ -186,21 +222,28 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
   // ── Zatwierdzanie i wykluczanie ─────────────────────────────────────────────
 
   const widoczne = useMemo(() => lista.filter(tx => pasujeDoFiltrow(tx, filtry)), [lista, filtry]);
-  const doZatwierdzenia = widoczne.filter(tx => tx._dedup?.wybrana !== false);
+  const doZatwierdzenia = widoczne.filter(tx => tx._dedup?.wybrana !== false && !tx._zapis);
 
-  // Usuwa z listy rozliczone wiersze i te, których nie ma już w kolejce
-  // (zatwierdzone/wykluczone na innym urządzeniu) — bez gubienia edycji reszty.
-  const odswiezPo = async (usunieteIds) => {
-    const usuniete = new Set(usunieteIds);
-    let wBazie = null;
+  const usunZListy = (ids) => {
+    const usuniete = new Set(ids);
+    setLista(prev => prev.filter(tx => !usuniete.has(tx.dowodId)));
+  };
+
+  // Usuwa wiersze, których nie ma już w kolejce (zatwierdzone/wykluczone na
+  // innym urządzeniu) — bez gubienia edycji reszty. Zwraca id z bazy albo null.
+  const odswiez = async () => {
+    const przywrocone = new Map();
+    pobraniaRef.current.add(przywrocone);
     try {
-      wBazie = new Set((await api.getKolejka()).map(d => d.id));
+      const wBazie = new Set((await api.getKolejka()).map(d => d.id));
+      setLista(prev => prev.filter(tx => wBazie.has(tx.dowodId) || przywrocone.has(tx.dowodId)));
+      return wBazie;
     } catch (err) {
       logger.error('Kolejka', 'odświeżenie kolejki nie powiodło się:', err);
+      return null;
+    } finally {
+      pobraniaRef.current.delete(przywrocone);
     }
-    const zostaje = (id) => !usuniete.has(id) && (!wBazie || wBazie.has(id));
-    setLista(prev => prev.filter(tx => zostaje(tx.dowodId)));
-    setZmienione(prev => new Set([...prev].filter(zostaje)));
   };
 
   const handleZatwierdz = async () => {
@@ -208,51 +251,90 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
     if (doZatwierdzenia.some(tx => !tx.osoba)) { setError('Każda zatwierdzana operacja musi mieć osobę'); return; }
     if (doZatwierdzenia.some(tx => !tx.kategoria)) { setError('Każda zatwierdzana operacja musi mieć kategorię'); return; }
 
+    const ids = doZatwierdzenia.map(tx => tx.dowodId);
+    const autor = biezacyUzytkownik();
     setIsSaving(true);
+    ustawZapis(ids, 'zatwierdzanie');
+    let wynik;
     try {
-      const wynik = await api.zatwierdzKolejke(pozycjeZatwierdzenia(doZatwierdzenia));
-      const zapisane = wynik.zatwierdzone + wynik.dolaczone;
-      if (zapisane > 0) addToast(`Zatwierdzono ${zapisane} ${zapisane === 1 ? 'operację' : 'operacji'}`);
-      if (wynik.pominiete > 0) {
-        addToast(`${wynik.pominiete} ${wynik.pominiete === 1 ? 'operacja była' : 'operacji było'} już rozliczonych na innym urządzeniu — lista odświeżona`, 'info');
-      }
-      await odswiezPo(wynik.wyniki.map(w => w.dowod_id));
-      if (aiEnabled) {
-        categoryAI.saveCategoryRulesBatch(doZatwierdzenia.filter(tx => tx._dedup?.akcja !== 'dolacz'))
-          .catch(err => logger.error('Kolejka', 'saveCategoryRulesBatch failed:', err));
-      }
-      onZmiana?.();
+      wynik = await api.zatwierdzKolejke(pozycjeZatwierdzenia(doZatwierdzenia), autor);
     } catch (err) {
       logger.error('Kolejka', 'zatwierdzanie nie powiodło się:', err);
       setError(err.message || 'Nie udało się zatwierdzić operacji');
+      // Błąd nie znaczy, że nic nie zapisano: odpowiedź mogła zginąć albo padła
+      // dopiero kolejna partia. Wiersze odblokujemy, gdy znikną już zapisane.
+      const wBazie = await odswiez();
+      const zapisane = wBazie ? ids.filter(id => !wBazie.has(id)).length : 0;
+      if (zapisane > 0) {
+        setError(zapisane === ids.length
+          ? 'Odpowiedź serwera nie dotarła, ale wszystkie wysłane operacje są już rozliczone.'
+          : `Zapis przerwał błąd, ale część operacji jest już rozliczona (${zapisane} z ${ids.length}) i zniknęła z listy.`);
+        onZmiana?.();
+      }
+      return;
     } finally {
+      ustawZapis(ids, null);
       setIsSaving(false);
     }
+    usunZListy(wynik.wyniki.map(w => w.dowod_id));
+
+    const zapisane = wynik.zatwierdzone + wynik.dolaczone;
+    if (zapisane > 0) addToast(`Zatwierdzono ${zapisane} ${zapisane === 1 ? 'operację' : 'operacji'}`);
+    if (wynik.pominiete > 0) {
+      addToast(`${wynik.pominiete} ${wynik.pominiete === 1 ? 'operacja była' : 'operacji było'} już rozliczonych na innym urządzeniu — lista odświeżona`, 'info');
+    }
+    if (aiEnabled) {
+      categoryAI.saveCategoryRulesBatch(doZatwierdzenia.filter(tx => tx._dedup?.akcja !== 'dolacz'), autor)
+        .catch(err => logger.error('Kolejka', 'saveCategoryRulesBatch failed:', err));
+    }
+    await odswiez();
+    onZmiana?.();
   };
 
   const handleWyklucz = async (id) => {
+    ustawZapis([id], 'wykluczanie');
+    let n;
     try {
-      const n = await api.ustawStatusKolejki([id], 'wykluczony');
-      if (n === 0) addToast('Operacja była już rozliczona na innym urządzeniu — lista odświeżona', 'info');
-      await odswiezPo([id]);
-      setWykluczone(null);
-      onZmiana?.();
+      n = await api.ustawStatusKolejki([id], 'wykluczony');
     } catch (err) {
       logger.error('Kolejka', 'wykluczenie nie powiodło się:', err);
-      setError('Nie udało się wykluczyć operacji');
+      const blad = 'Nie udało się wykluczyć operacji';
+      setError(blad);
+      const wBazie = await odswiez();
+      if (wBazie && !wBazie.has(id)) { // zapisane, zginęła tylko odpowiedź
+        setError(prev => (prev === blad ? null : prev));
+        setWersjaWykluczonych(v => v + 1);
+        onZmiana?.();
+        return;
+      }
+      ustawZapis([id], null);
+      return;
     }
+    usunZListy([id]);
+    setWersjaWykluczonych(v => v + 1);
+    if (n === 0) addToast('Operacja była już rozliczona na innym urządzeniu — lista odświeżona', 'info');
+    await odswiez();
+    onZmiana?.();
   };
 
   const handlePrzywroc = async (dowod) => {
+    const nowy = { ...dowod, status: 'nowy' };
+    setPrzywracane(prev => new Set(prev).add(dowod.id));
     try {
       const n = await api.ustawStatusKolejki([dowod.id], 'nowy');
       setWykluczone(prev => (prev ?? []).filter(d => d.id !== dowod.id));
-      if (n > 0) setLista(prev => [...prev, ...zPropozycjami([{ ...dowod, status: 'nowy' }])]
-        .sort((a, b) => a.data.localeCompare(b.data)));
+      setWersjaWykluczonych(v => v + 1);
+      if (n > 0) {
+        pobraniaRef.current.forEach(przywrocone => przywrocone.set(dowod.id, nowy));
+        const [wiersz] = propozycjeRef.current([nowy]);
+        setLista(prev => (prev.some(tx => tx.dowodId === dowod.id) ? prev : [...prev, wiersz].sort(wgDaty)));
+      }
       onZmiana?.();
     } catch (err) {
       logger.error('Kolejka', 'przywrócenie nie powiodło się:', err);
       setError('Nie udało się przywrócić operacji');
+    } finally {
+      setPrzywracane(prev => new Set([...prev].filter(id => id !== dowod.id)));
     }
   };
 
@@ -336,10 +418,11 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
                 </div>
                 <button
                   onClick={() => handlePrzywroc(d)}
+                  disabled={przywracane.has(d.id)}
                   aria-label={`Przywróć operację z ${d.data}`}
-                  className="shrink-0 text-xs px-3 py-1.5 rounded-lg border border-indigo-200 text-indigo-600 hover:bg-indigo-50"
+                  className="shrink-0 text-xs px-3 py-1.5 rounded-lg border border-indigo-200 text-indigo-600 hover:bg-indigo-50 disabled:opacity-50 disabled:cursor-wait"
                 >
-                  Przywróć
+                  {przywracane.has(d.id) ? 'Przywracanie…' : 'Przywróć'}
                 </button>
               </li>
             ))}

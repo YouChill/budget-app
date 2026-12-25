@@ -18,6 +18,13 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
   useEffect(() => { onSyncedRef.current = onSynced; }, [onSynced]);
   useEffect(() => { addToastRef.current = addToast; }, [addToast]);
 
+  // Wylogowanie odmontowuje aplikację — rozpoczęta wysyłka ma się zatrzymać.
+  const odmontowanyRef = useRef(false);
+  useEffect(() => {
+    odmontowanyRef.current = false;
+    return () => { odmontowanyRef.current = true; };
+  }, []);
+
   useEffect(() => {
     const backOnline = wasOfflineRef.current && !isOffline;
     const newUserOnline = !isOffline && userId && syncedUserRef.current !== userId;
@@ -36,7 +43,8 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
 
       setIsSyncing(true);
       try {
-        const result = await processQueue(userId);
+        const result = await processQueue(userId, { przerwij: () => odmontowanyRef.current });
+        if (odmontowanyRef.current) return;
         if (result.succeeded > 0) {
           addToastRef.current?.(
             `Zsynchronizowano ${result.succeeded} ${result.succeeded === 1 ? 'operację' : 'operacji'}`
@@ -48,10 +56,8 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
             'error'
           );
         }
-        // Operacje, które się nie powiodły (i nie zostały porzucone), zostają
-        // w kolejce do ponowienia — odzwierciedlamy to w liczniku.
-        const stillPending = Math.max(0, (result.failed || 0) - (result.dropped || 0));
-        setPendingCount(stillPending);
+        // Zostają operacje do ponowienia i te, których nie zdążono wysłać.
+        setPendingCount(getQueuedOperations(userId).length);
         await onSyncedRef.current?.();
       } finally {
         setIsSyncing(false);

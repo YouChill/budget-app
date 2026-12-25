@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import Papa from 'papaparse';
 import * as api from '../services/api';
+import { biezacyUzytkownik } from '../lib/wlasciciel';
 import { logger } from '../utils/logger';
 import { wczytajWiersze } from '../lib/csvImport/banki';
 import { przygotujTransakcje } from '../lib/csvImport/przygotowanie';
@@ -81,6 +82,7 @@ export default function CSVImport({ osoby = [], onSaved, onOpenKolejka }) {
       return;
     }
 
+    const autor = biezacyUzytkownik(); // przed pierwszym await — wyciąg jest jego
     setIsLoading(true);
     try {
       const aliasy = await api.getAliasyKontrahentow();
@@ -89,7 +91,7 @@ export default function CSVImport({ osoby = [], onSaved, onOpenKolejka }) {
         aliasy,
         hmacRachunkow: api.hmacRachunkow,
       });
-      const wynik = await api.dodajDoKolejki(pozycje);
+      const wynik = await api.dodajDoKolejki(pozycje, autor);
       setRaport({ ...wynik, bledneDaty: pominiete });
       setCsvData(null);
       setStep(3);

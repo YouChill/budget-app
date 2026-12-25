@@ -346,6 +346,9 @@ cp -n parametry.example.toml dane/parametry.toml
 open -e dane/parametry.toml
 ```
 
+> **Taryfy, faktury i dziennik ustawień edytuje się w aplikacji.** Import z pliku dodaje tylko brakujące wpisy, a istniejących
+> nie zmienia ([zasady](#ponowny-import-parametrów)). Inwestycję, instalację i ceny węgla zmienia się w pliku.
+
 Przepisz liczby z arkusza według komentarzy w pliku i zapisz. Wartości w szablonie są
 przykładowe — zastąp wszystkie, a niepotrzebne sekcje usuń. Import odrzuca plik, w którym zostały
 wartości z szablonu (daty z 2000 r., numer `XX/0000/0000`, `…`, zerowe ceny lub współrzędne).
@@ -364,15 +367,16 @@ python import_historii.py --dry-run --raport dane/raport_dry_run.txt \
   --porownaj-aquarea dane/arkusz_aquarea.csv
 ```
 
-Nic nie jest zapisywane w bazie. Raport widać na ekranie i w pliku `dane/raport_dry_run.txt`.
+Nic nie jest zapisywane w bazie. Z `--parametry` skrypt loguje się, żeby porównać taryfy, faktury i dziennik z bazą. Raport widać na ekranie i w pliku `dane/raport_dry_run.txt`.
 Patrz na **ostatnią linię**:
 
 | Ostatnia linia | Co zrobić |
 |---|---|
-| `WYNIK: OK` | sprawdź jeszcze, czy wyżej jest „Adres i klucz anon Supabase: znalezione”, i przejdź do kroku 7 |
+| `WYNIK: OK` | sprawdź jeszcze, czy wyżej jest „Adres i klucz anon Supabase: znalezione”, i przejdź do kroku 7; przy parametrach przejrzyj też linie `DODANIE` i `POMINIĘTO` |
+| `WYNIK: … (parametrów nie porównano z bazą)` | brak adresu albo hasła; przyczyna jest w linii „UWAGA”, popraw ją i powtórz |
 | `WYNIK: ROZBIEŻNOŚCI: N` | nie importuj; szukaj w raporcie „rozbieżności”, „ROZBIEŻNOŚĆ” i „BŁĘDNE DOBY” |
 | `WYNIK: ZAPISANO MIMO ROZBIEŻNOŚCI: N` | tylko przy imporcie z `--dopusc-…`: dane są w bazie, rozbieżności opisane w raporcie |
-| `WYNIK: BŁĄD` | przeczytaj linię powyżej (`BRAK PLIKU` albo `BŁĄD FORMATU` z nazwą pliku i numerem wiersza), popraw i powtórz |
+| `WYNIK: BŁĄD` | przeczytaj linię powyżej (`BRAK PLIKU` albo `BŁĄD FORMATU` z nazwą pliku i numerem wiersza, `BŁĄD SUPABASE`), popraw i powtórz |
 
 ### 7. Import
 
@@ -396,7 +400,7 @@ i `WYNIK: OK`.
 
 **Import się przerwał** (brak sieci, uśpiony Mac, Ctrl+C, zamknięte okno)? Skrypt wypisuje, co
 zdążył zapisać. Usuń przyczynę i uruchom **to samo polecenie jeszcze raz**: istniejące wiersze są
-aktualizowane, a nie dodawane, więc nic się nie zdubluje. Gdy na końcu raportu nie ma linii
+aktualizowane (taryfy, faktury i dziennik: pomijane), a nie dodawane, więc nic się nie zdubluje. Gdy na końcu raportu nie ma linii
 `WYNIK`, skrypt nie dobiegł do końca — też uruchom go ponownie.
 
 ### Najczęstsze komunikaty
@@ -411,6 +415,30 @@ aktualizowane, a nie dodawane, więc nic się nie zdubluje. Gdy na końcu raport
 | `brak połączenia z Supabase` / `nie odpowiedział na czas` | sprawdź internet i uruchom to samo polecenie ponownie |
 | `HTTP 406 … PGRST106` | schemat `energia` niewystawiony w Data API ([README główne](../../README.md) → „Schematy budzet i energia”) |
 
+## Ponowny import parametrów
+
+| Sekcja pliku | Gdzie się edytuje | Co robi import z istniejącym wierszem |
+|---|---|---|
+| `inwestycja`, `instalacja`, `ceny_wegla` | plik | aktualizuje |
+| `taryfy`, `faktury`, `zmiany_ustawien` | aplikacja | nie zmienia; różnicę wypisuje jako `POMINIĘTO` z nazwami pól |
+
+Przed zapisem raport porównuje trzy tabele z aplikacji z bazą. To samo bez zapisu:
+
+```bash
+python import_historii.py --parametry dane/parametry.toml --dry-run
+```
+
+- **Sprawdź linie `DODANIE`.** Import nie odróżni wpisu brakującego od usuniętego w aplikacji albo takiego, któremu
+  zmieniono tam datę lub numer: doda go jeszcze raz. Takie wpisy usuń z pliku.
+- Taryfa, której okres nachodzi na inną w bazie, jest pomijana z uwagą, także z przełącznikiem niżej. Okresy nachodzące na siebie
+  w samym pliku (np. poprzednia taryfa bez `do`) to `BŁĄD FORMATU`.
+- `--nadpisz-parametry` zmienia istniejące wiersze na wartości z pliku, czyli **cofa zmiany z aplikacji**. Pól, których
+  nie ma w pliku, nie czyści. Najpierw obejrzyj linie `NADPISANIE`:
+
+```bash
+python import_historii.py --parametry dane/parametry.toml --nadpisz-parametry --dry-run
+```
+
 ## Opcje i raport
 
 | Parametr | Źródło | Tabela |
@@ -424,6 +452,7 @@ aktualizowane, a nie dodawane, więc nic się nie zdubluje. Gdy na końcu raport
 | `--porownaj-elicznik-dziennie` | zakładka „eLicznik dziennie” | tylko porównanie |
 | `--porownaj-aquarea` | zakładka „Aquarea” (tylko tabela miesięcy, tabela sezonów pod nią pomijana) | tylko porównanie |
 | `--raport` | — | raport także do pliku (nadpisuje poprzedni) |
+| `--nadpisz-parametry` | `--parametry` | nadpisuje istniejące `taryfy`, `faktury`, `zmiany_ustawien` ([zasady](#ponowny-import-parametrów)) |
 | `--dopusc-rozbieznosci`, `--dopusc-bledne-doby` | — | świadomy zapis mimo rozbieżności / z pominięciem nieprzeliczalnych dób |
 
 Kody wyjścia: `0` w porządku, `1` rozbieżności (w dry-runie także nieprzeliczalne doby),
@@ -453,8 +482,8 @@ zimowy, godzina 02:00–03:00 czasu letniego jest zgubiona — raport pokazuje j
 i „dobę niepełną”; surowy eksport z tego dnia ją uzupełnia.
 
 Zapis idzie jako zalogowany użytkownik przez RLS (bez klucza service role). Upsert po kluczu
-naturalnym; faktury bez numeru: wyszukanie po typie, dacie wystawienia i okresie → aktualizacja
-albo dodanie.
+naturalnym; taryfy, faktury i dziennik: tylko brakujące wiersze (`ON CONFLICT DO NOTHING`), więc wpis dodany
+w aplikacji w trakcie importu też zostaje. Klucz faktury bez numeru: typ, data wystawienia i okres.
 
 ## Reguły danych (#166)
 
@@ -493,6 +522,10 @@ pip install -r requirements-dev.txt
 ```bash
 python -m pytest
 ```
+
+`tests/test_parametry_baza.py` działa na atrapie w pamięci. Te same scenariusze idą na prawdziwym PostgREST, gdy ustawisz
+`TEST_POSTGREST_URL` (tylko localhost; baza po `migration/tests/014_seed.sql` i migracjach, testy kasują jej tabele)
+i `TEST_POSTGREST_JWT` (rola `authenticated`, użytkownik A z seeda). W CI ta część jest pomijana.
 
 ## Ustalenia i założenia
 
