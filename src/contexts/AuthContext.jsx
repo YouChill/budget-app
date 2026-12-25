@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { clearProfileCache } from '../services/api';
+import { usunLokalneReguly } from '../lib/lokalneReguly';
 import { usunOperacjeUzytkownika } from '../services/offlineQueue';
 import { supabase } from '../lib/supabase';
 import { usunSesjeZUrzadzenia, wylogujNaSerwerze } from '../lib/wylogowanie';
@@ -158,6 +159,7 @@ export function AuthProvider({ children }) {
     try {
       await wylogujNaSerwerze();
       if (userId) usunOperacjeUzytkownika(userId);
+      usunLokalneReguly();
       wyczyscDaneKarty();
       setSession(null);
       await usunSesjeZUrzadzenia();

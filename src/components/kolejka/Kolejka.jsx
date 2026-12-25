@@ -14,7 +14,8 @@ import {
   miesiaceKolejki,
   zrodlaKolejki,
 } from '../../lib/csvImport/rozliczenie';
-import { useRecognitionRules, MIN_KEYWORD } from './useRecognitionRules';
+import { MIN_KEYWORD } from '../../lib/lokalneReguly';
+import { useRecognitionRules } from './useRecognitionRules';
 import { useAiCategorization } from './useAiCategorization';
 import LocalRulesMigrationDialog from './LocalRulesMigrationDialog';
 import KolejkaLista from './KolejkaLista';

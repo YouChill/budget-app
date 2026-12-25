@@ -1,30 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as api from '../../services/api';
+import { czytajLokalneReguly, usunLokalneReguly } from '../../lib/lokalneReguly';
 import { logger } from '../../utils/logger';
-
-// Klucz, pod którym reguły leżały w localStorage przed #133 — dziś tylko
-// do jednorazowego przeniesienia do bazy.
-export const RULES_STORAGE_KEY = 'csv_recognition_rules';
-export const MIN_KEYWORD = 3;
-
-/** Reguły z localStorage tego urządzenia: { doPrzeniesienia, krotkie } albo null. */
-export function czytajLokalneReguly() {
-  try {
-    const lista = JSON.parse(localStorage.getItem(RULES_STORAGE_KEY) || 'null');
-    if (!Array.isArray(lista) || lista.length === 0) return null;
-    const poprawne = lista.filter(r => typeof r?.keyword === 'string' && r.kategoria);
-    return {
-      doPrzeniesienia: poprawne.filter(r => r.keyword.trim().length >= MIN_KEYWORD),
-      krotkie: poprawne.filter(r => r.keyword.trim().length < MIN_KEYWORD),
-    };
-  } catch {
-    return null;
-  }
-}
-
-const usunLokalne = () => {
-  try { localStorage.removeItem(RULES_STORAGE_KEY); } catch { /* ignore */ }
-};
 
 // Reguły rozpoznawania gospodarstwa („opis zawiera X → kategoria") z bazy —
 // wspólne dla domowników i urządzeń. Kształt { id, keyword, kategoria,
@@ -88,7 +65,7 @@ export function useRecognitionRules() {
       const wynik = await api.addRegula({ ...r, keyword: r.keyword.trim() });
       if (wynik.regula) przeniesione++;
     }
-    usunLokalne();
+    usunLokalneReguly();
     // Okno zamyka się po odświeżeniu: reguła dodana wcześniej zniknęłaby
     // z listy nadpisanej starszą odpowiedzią.
     await odswiez();
@@ -97,7 +74,7 @@ export function useRecognitionRules() {
   };
 
   const odrzucLokalne = () => {
-    usunLokalne();
+    usunLokalneReguly();
     setLokalne(null);
   };
 

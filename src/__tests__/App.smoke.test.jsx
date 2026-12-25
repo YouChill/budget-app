@@ -56,6 +56,7 @@ vi.mock('../components/CategoryCharts', () => ({
 import * as api from '../services/api';
 import { addToQueue, getQueuedOperations } from '../services/offlineQueue';
 import { ToastProvider } from '../contexts/ToastContext';
+import { RULES_STORAGE_KEY } from '../lib/lokalneReguly';
 import { trasy } from '../nawigacja/trasy';
 import { utworzRouter } from '../nawigacja/router';
 import { getCurrentMonth } from '../utils/calculations';
@@ -528,7 +529,23 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
       niewyslana();
       await wylogujZPaska(user);
       expect(okno()).toHaveTextContent('Zmiana transakcji zapisana offline nie została jeszcze wysłana');
-      expect(okno()).toHaveTextContent('Przepadną też niezatwierdzone zmiany w kolejce');
+      expect(okno()).toHaveTextContent('W kolejce „Do rozliczenia” są niezatwierdzone zmiany');
+    });
+
+    it('stare reguły z urządzenia: pyta i mówi, co przepadnie (#215)', async () => {
+      const user = userEvent.setup();
+      localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify([
+        { keyword: 'orlen', kategoria: 'Transport' }, { keyword: 'bp', kategoria: 'Transport' },
+      ]));
+      renderApp();
+      await screen.findByText('Transakcje (3)');
+      await wylogujZPaska(user);
+      const pytanieORegulach = screen.getByRole('dialog', { name: 'Wylogować się i usunąć dane z tego urządzenia?' });
+      expect(pytanieORegulach).toHaveTextContent('Reguły rozpoznawania z tego urządzenia (2) nie zostały przeniesione');
+      expect(pytanieORegulach).not.toHaveTextContent('offline');
+      await user.click(screen.getByRole('button', { name: 'Zostań' }));
+      expect(auth.logout).not.toHaveBeenCalled();
+      expect(localStorage.getItem(RULES_STORAGE_KEY)).not.toBeNull();
     });
 
     it('zmiany innego konta nie wywołują pytania', async () => {

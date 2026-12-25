@@ -9,6 +9,7 @@ import TransactionList from './components/TransactionList';
 import Button from './components/Button';
 import { Icons } from './components/Icons';
 import { useToast } from './contexts/ToastContext';
+import { ileLokalnychRegul } from './lib/lokalneReguly';
 import { getQueuedOperations } from './services/offlineQueue';
 import { useOffline } from './hooks/useOffline';
 import { useBudgets } from './hooks/useBudgets';
@@ -54,16 +55,21 @@ const POZYCJA = Object.fromEntries(POZYCJE.map(p => [p.id, p]));
 const MIESIAC = POZYCJA.miesiac.sciezka;
 const ROK = POZYCJA.rok.sciezka;
 
-// Co przepadnie przy wylogowaniu (#200).
-const pytanieOWylogowanie = (niewyslane, kolejkaDirty) => {
-  if (niewyslane === 0) return {};
-  const zmiany = niewyslane === 1
-    ? 'Zmiana transakcji zapisana offline nie została jeszcze wysłana'
-    : `Zmiany transakcji zapisane offline (${niewyslane}) nie zostały jeszcze wysłane`;
+// Co przepadnie przy wylogowaniu: zmiany offline (#200) i reguły z tego
+// urządzenia nieprzeniesione do bazy (#215).
+const ileDoUtraty = (user) => ({ niewyslane: getQueuedOperations(user?.id).length, reguly: ileLokalnychRegul() });
+
+const pytanieOWylogowanie = ({ niewyslane, reguly }, kolejkaDirty) => {
+  if (niewyslane + reguly === 0) return {};
+  const przepadnie = [
+    niewyslane === 1 && 'Zmiana transakcji zapisana offline nie została jeszcze wysłana.',
+    niewyslane > 1 && `Zmiany transakcji zapisane offline (${niewyslane}) nie zostały jeszcze wysłane.`,
+    reguly > 0 && `Reguły rozpoznawania z tego urządzenia (${reguly}) nie zostały przeniesione do bazy — możesz to zrobić w „Do rozliczenia”.`,
+    kolejkaDirty && 'W kolejce „Do rozliczenia” są niezatwierdzone zmiany.',
+  ].filter(Boolean);
   return {
-    title: 'Wylogować się i usunąć niewysłane zmiany?',
-    message: `${zmiany}. Wylogowanie usunie ${niewyslane === 1 ? 'ją' : 'je'} z tego urządzenia i nie da się ${niewyslane === 1 ? 'jej' : 'ich'} odzyskać.${
-      kolejkaDirty ? ' Przepadną też niezatwierdzone zmiany w kolejce „Do rozliczenia”.' : ''}`,
+    title: reguly > 0 ? 'Wylogować się i usunąć dane z tego urządzenia?' : 'Wylogować się i usunąć niewysłane zmiany?',
+    message: `${przepadnie.join(' ')} Wylogowanie usunie to bezpowrotnie.`,
     confirmLabel: 'Wyloguj i usuń',
   };
 };
@@ -130,11 +136,11 @@ export default function Aplikacja({ user, onLogout }) {
   const blokada = useBlocker(({ currentLocation, nextLocation }) =>
     kolejkaDirty && currentLocation.pathname !== nextLocation.pathname);
   // Wylogowanie nie zmienia adresu, więc blokada routera go nie widzi (#193).
-  // Usuwa też zmiany zapisane offline, których jeszcze nie wysłano (#200).
+  // Usuwa też zmiany offline i stare reguły z tego urządzenia (#200, #215).
   const [pytaOWylogowanie, setPytaOWylogowanie] = useState(false);
   const wyloguj = () => {
-    const niewyslane = getQueuedOperations(user?.id).length > 0;
-    if (kolejkaDirty || niewyslane) setPytaOWylogowanie(true);
+    const { niewyslane, reguly } = ileDoUtraty(user);
+    if (kolejkaDirty || niewyslane + reguly > 0) setPytaOWylogowanie(true);
     else onLogout();
   };
 
@@ -327,7 +333,7 @@ export default function Aplikacja({ user, onLogout }) {
   const zablokowana = blokada.state === 'blocked';
   const porzucenie = (zablokowana || pytaOWylogowanie) && {
     historia: !zablokowana,
-    ...(!zablokowana && pytanieOWylogowanie(getQueuedOperations(user?.id).length, kolejkaDirty)),
+    ...(!zablokowana && pytanieOWylogowanie(ileDoUtraty(user), kolejkaDirty)),
     onConfirm: () => {
       setPytaOWylogowanie(false);
       if (zablokowana) blokada.proceed();

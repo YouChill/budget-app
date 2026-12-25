@@ -16,6 +16,7 @@ vi.mock('../../lib/supabase', async () => {
 import { AuthProvider, useAuth } from '../AuthContext';
 import { supabase } from '../../lib/supabase';
 import { LIMIT_WYLOGOWANIA_MS } from '../../lib/wylogowanie';
+import { RULES_STORAGE_KEY } from '../../lib/lokalneReguly';
 import { addToQueue, getQueuedOperations } from '../../services/offlineQueue';
 
 const KLUCZ = 'sb-atrapa-auth-token';
@@ -52,6 +53,7 @@ beforeEach(async () => {
   sessionStorage.setItem('yearly_transakcje_2026', '[1]');
   operacja('A');
   operacja('B');
+  localStorage.setItem(RULES_STORAGE_KEY, '[{"keyword":"orlen","kategoria":"Transport"}]');
 });
 afterEach(() => {
   cleanup();
@@ -65,6 +67,7 @@ const wylogowanyDoCzysta = () => {
   expect(auth.isLoggingOut).toBe(false);
   expect(zostaw()).toBeNull();
   expect(sessionStorage.length).toBe(0);
+  expect(localStorage.getItem(RULES_STORAGE_KEY)).toBeNull();
   expect(getQueuedOperations().map(op => op.userId)).toEqual(['B']); // cudzych nie ruszamy
 };
 

@@ -11,7 +11,8 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('../../services/api', () => api);
 
-import { useRecognitionRules, czytajLokalneReguly, RULES_STORAGE_KEY } from '../kolejka/useRecognitionRules';
+import { useRecognitionRules } from '../kolejka/useRecognitionRules';
+import { czytajLokalneReguly, RULES_STORAGE_KEY } from '../../lib/lokalneReguly';
 import LocalRulesMigrationDialog from '../kolejka/LocalRulesMigrationDialog';
 
 const R1 = { id: 'r1', keyword: 'Biedronka', typ: 'Wydatek', kategoria: 'Jedzenie', podkategoria: 'Zakupy domowe' };
