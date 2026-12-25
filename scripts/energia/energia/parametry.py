@@ -56,7 +56,8 @@ PL = ZoneInfo(STREFA)
 # wartości, po których widać wiersz przepisany z szablonu (#197)
 ROK_SZABLONU = 2000
 NUMER_SZABLONU = "XX/0000/0000"
-ZERO_TO_SZABLON = {"koszt_netto", "zuzycie_bazowe_kwh", "cena_kwh_brutto", "cena_t_brutto"}
+ZERO_TO_SZABLON = {"koszt_netto", "zuzycie_bazowe_kwh", "cena_kwh_brutto", "cena_t_brutto",
+                   "szer_geo", "dl_geo"}
 
 
 def _pola_z_szablonu(w: dict) -> list[str]:

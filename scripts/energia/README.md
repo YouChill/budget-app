@@ -17,17 +17,26 @@ zmiany ustawień). Tych samych parserów używa `energia sync`.
 Jedno polecenie dociąga nowe dane z eLicznika Tauron, Aquarea Smart Cloud i Open-Meteo. Uruchamiasz je
 ręcznie na Macu, np. raz w tygodniu lub miesiącu. Najpierw musi być zrobiony [import historii](#instrukcja-krok-po-kroku-mac).
 
-### Przygotowanie (raz)
+### Pierwsze uruchomienie
 
-1. W Terminalu wejdź do katalogu skryptu i włącz środowisko (ramka w [kroku 2](#2-python)), potem doinstaluj
-   nowe biblioteki:
+Idź po kolei i przejdź dalej dopiero, gdy krok się powiedzie. Kroki 4–6 łączą się z usługami, ale **niczego nie zapisują**.
+
+1. **Import historii.** Zrób go [według instrukcji](#instrukcja-krok-po-kroku-mac) do końca. W `dane/parametry.toml`,
+   w sekcji `[inwestycja]`, usuń znak `#` przed `szer_geo` i `dl_geo` i wpisz współrzędne domu (potrzebne do pogody; do
+   Open-Meteo trafiają zaokrąglone do ok. 1 km). Jeśli import jest już zrobiony, a współrzędnych brakuje, uzupełnij plik i wykonaj:
 
    ```bash
-   pip install -r requirements.txt
+   python import_historii.py --parametry dane/parametry.toml
    ```
 
-2. Zapisz loginy i hasła w pęku kluczy macOS. Skrypt pyta po kolei o Supabase, Tauron i Panasonic;
-   samym Enterem pomijasz konto, którego nie zmieniasz. Hasła nie widać przy wpisywaniu.
+2. **Biblioteki.** W katalogu skryptu, z włączonym środowiskiem (ramka w [kroku 2](#2-python)):
+
+   ```bash
+   pip install -r requirements-lock.txt
+   ```
+
+3. **Hasła.** Skrypt pyta po kolei o Supabase, Tauron i Panasonic; samym Enterem pomijasz konto, którego nie
+   zmieniasz. Hasła nie widać przy wpisywaniu.
 
    ```bash
    python -m energia setup
@@ -37,34 +46,41 @@ ręcznie na Macu, np. raz w tygodniu lub miesiącu. Najpierw musi być zrobiony 
    - **Panasonic:** najlepiej osobne konto, któremu udostępnisz pompę w aplikacji Panasonic. Logowanie skryptu
      na Twoje główne konto może wylogować aplikację w telefonie.
 
-3. Pogoda potrzebuje współrzędnych domu. W pliku `dane/parametry.toml`, w sekcji `[inwestycja]`, usuń znak `#`
-   przed `szer_geo` i `dl_geo`, wpisz współrzędne i zapisz plik:
-
-   ```bash
-   open -e dane/parametry.toml
-   ```
-
-   ```bash
-   python import_historii.py --parametry dane/parametry.toml
-   ```
-
-   Do Open-Meteo trafiają współrzędne zaokrąglone do ok. 1 km.
-
-4. Sprawdź każde logowanie osobno. Te polecenia łączą się z usługami, ale **niczego nie zapisują**:
-
-   ```bash
-   python -m energia sync --dry-run --zrodlo elicznik
-   ```
-
-   ```bash
-   python -m energia sync --dry-run --zrodlo aquarea
-   ```
+4. **Próba: pogoda** (bez hasła do zewnętrznej usługi, sprawdza też połączenie z bazą):
 
    ```bash
    python -m energia sync --dry-run --zrodlo pogoda
    ```
 
-   Przy `WYNIK: OK` porównaj kilka dni z tym, co pokazuje strona Taurona i aplikacja Panasonic.
+5. **Próba: eLicznik. Tylko jedna.** Przy błędzie logowania **nie powtarzaj polecenia**: najpierw zaloguj się na stronie
+   eLicznika w przeglądarce, bo Tauron może zablokować konto po kilku nieudanych próbach.
+
+   ```bash
+   python -m energia sync --dry-run --zrodlo elicznik
+   ```
+
+   Porównaj sumę z jednego miesiąca lub kilku dni ze stroną Taurona.
+
+6. **Próba: pompa.**
+
+   ```bash
+   python -m energia sync --dry-run --zrodlo aquarea
+   ```
+
+   W linii „Do zapisu (dry-run)” powinno być **`zmienione 0`**: dni pobrane ponownie zgadzają się z importem.
+   Jeśli jest inna liczba, nie przechodź do kroku 7, tylko zgłoś to razem z raportem (doby mogą być przesunięte).
+
+7. **Pełna synchronizacja:**
+
+   ```bash
+   python -m energia sync
+   ```
+
+8. **Kontrola.** Uruchom to samo jeszcze raz. Przy każdym źródle powinno być `nowe 0, zmienione 0`:
+
+   ```bash
+   python -m energia sync
+   ```
 
 ### Synchronizacja
 
@@ -89,7 +105,7 @@ Z folderu `budget-app` działa również `npm run energia:sync` (bez włączania
 Polecenie można powtarzać: drugie uruchomienie nie dodaje wierszy. Gdy nie ma linii `WYNIK`, skrypt nie
 dobiegł do końca — uruchom go ponownie.
 
-Sekcja „Braki w bazie” pokazuje dni bez danych z ostatnich 90 dni i gotowe polecenie do ponownej próby, np.:
+Sekcja „Braki w bazie” pokazuje dni bez danych z ostatnich 90 dni (albo z całego pobieranego zakresu, jeśli jest dłuższy) i gotowe polecenie do ponownej próby, np.:
 
 ```bash
 python -m energia sync --zrodlo elicznik --od 2026-12-01
@@ -106,8 +122,10 @@ Tauron i Panasonic nie udostępniają oficjalnego API, więc po zmianach na ich 
 | `logowanie do Panasonic nieudane` / `przerwane w nieznanym kroku` | zaloguj się tym kontem w aplikacji Panasonic, zaakceptuj regulamin; konto z kodem SMS (2FA) nie zadziała. Potem `python -m energia setup panasonic` |
 | `konto Panasonic widzi 0 pomp` | udostępnij pompę temu kontu w aplikacji |
 | `Brak danych logowania w pęku kluczy` | `python -m energia setup` |
-| `brak biblioteki …` | `pip install -r requirements.txt` |
-| `brak współrzędnych domu` | punkt 3 przygotowania |
+| `brak biblioteki …` | `pip install -r requirements-lock.txt` |
+| `brak współrzędnych domu` | krok 1 pierwszego uruchomienia |
+| `nie oddał żadnych odczytów za: …` | reszta zakresu się zapisała; spróbuj później z `--od` i pierwszą z podanych dat |
+| `wierszy z pustym statusem` | nic się nie zapisało; wyeksportuj dane ponownie albo zgłoś błąd |
 | `CSV z innymi kolumnami` / `zamiast CSV` | użyj ręcznego pliku (niżej) i zgłoś błąd |
 
 **Ręczny plik CSV.** Wyeksportuj dane ze strony eLicznika (CSV, godzinowo, wszystkie cztery rodzaje energii), utwórz
@@ -140,6 +158,8 @@ folder. Dla pompy zadziała plik w formacie `aquarea_dzienne.csv`.
 - Reguły danych są te same co w imporcie ([niżej](#reguły-danych-166)); eLicznik i ręczny CSV czyta ten sam parser.
 - **Lepsze dane zostają:** NULL i same zera nie nadpisują wartości w bazie, a szacunek nie nadpisuje odczytu.
   Prawdziwy odczyt nadpisuje szacunek i zdejmuje jego flagę, także nadaną z arkusza.
+- Godzina, w której wszystkie cztery wartości eLicznika są zerem, to brak odczytu (NULL): świeża doba bywa gotowa tylko
+  częściowo. Import historii takie pojedyncze zera zostawia.
 - Wiersze bez odczytu nie przesuwają początku zakresu, więc spóźnione dane dociągną się same.
 - **Szacunki Taurona:** pobieranie cofa się do najstarszego szacunku z ostatnich 60 dni, żeby podmienić go na odczyt.
   Starsze szacunki tylko przez `--od`. Raport podaje w linii „Zakres”, skąd wynika data początku.
@@ -207,7 +227,7 @@ source .venv/bin/activate
 ```
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-lock.txt
 ```
 
 Na początku wiersza widać teraz `(.venv)`.
@@ -295,7 +315,7 @@ open -e dane/parametry.toml
 
 Przepisz liczby z arkusza według komentarzy w pliku i zapisz. Wartości w szablonie są
 przykładowe — zastąp wszystkie, a niepotrzebne sekcje usuń. Import odrzuca plik, w którym zostały
-wartości z szablonu (daty z 2000 r., numer `XX/0000/0000`, `…`, zerowe ceny).
+wartości z szablonu (daty z 2000 r., numer `XX/0000/0000`, `…`, zerowe ceny lub współrzędne).
 
 ### 6. Dry-run: sprawdzenie bez zapisu
 

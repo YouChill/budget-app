@@ -1,8 +1,19 @@
 """Raport na ekran i do pliku, z zasłanianiem sekretów."""
 from __future__ import annotations
 
+import argparse
 import sys
 from typing import IO
+
+
+class Parser(argparse.ArgumentParser):
+    """Złe argumenty też kończą się linią WYNIK (kod 2)."""
+
+    def error(self, message: str):
+        self.print_usage(sys.stderr)
+        print(f"BŁĄD: złe argumenty: {message}", file=sys.stderr, flush=True)
+        print("\nWYNIK: BŁĄD", flush=True)
+        self.exit(2)
 
 
 class Wyjscie:

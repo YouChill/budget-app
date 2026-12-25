@@ -270,7 +270,7 @@ def test_aquarea_przerwa_w_chmurze(swiat):
     assert kod == 0 and t[str(d)]["ogrzewanie_kwh"] is None and t[str(d)]["temp_zewn_c"] is None
     assert D(t["2030-01-09"]["ogrzewanie_kwh"]) == 10
     assert t["2030-01-16"]["ogrzewanie_kwh"] is None and t["2030-01-16"]["temp_zewn_c"] is None
-    assert "dni bez danych 2: 2030-01-14, 2030-01-16" in out
+    assert "dni bez danych 2: 2030-01-14, 2030-01-16" in out and "nie nadpisały wartości: 2030-01-09" in out
 
 
 def test_aquarea_none_to_awaria_a_wczesniejsze_miesiace_zapisane(swiat, caplog):
@@ -375,7 +375,148 @@ def test_strony_po_max_rows(swiat):
 def test_zle_argumenty(swiat, argi):
     with pytest.raises(SystemExit) as e:
         sync.main(argi)
-    assert e.value.code == 2
+    assert e.value.code == 2 and swiat.capsys.readouterr().out.splitlines()[-1] == "WYNIK: BŁĄD"
+
+
+def test_kazdy_kod_2_ma_linie_wynik(tmp_path, capsys):
+    import import_historii
+    with pytest.raises(SystemExit) as e:
+        import_historii.main([])
+    assert e.value.code == 2 and capsys.readouterr().out.splitlines()[-1] == "WYNIK: BŁĄD"
+    zly = ["--raport", str(tmp_path / "nie" / "ma.txt")]
+    for co in (lambda: sync.main(zly), lambda: import_historii.main(["--parametry", "x", *zly]), lambda: polecenie(["synk"])):
+        assert co() == 2 and capsys.readouterr().out.splitlines()[-1] == "WYNIK: BŁĄD"
+
+
+def test_godziny_z_samych_zer_to_brak_i_uzupelniaja_sie(swiat):
+    """Doba częściowo gotowa: zera z końca dnia → NULL, liczone jako brak, uzupełnione później."""
+    czesc = {k: v[:10] + ["0.000"] * 14 for k, v in doba(WCZORAJ).items()}
+    swiat.tauron.dane |= czesc
+    kod, out = swiat.uruchom("--zrodlo", "elicznik")
+    w = swiat.licznik(WCZORAJ)
+    assert kod == 0 and sum(x["pobor_kwh"] is None and x["oddanie_bil_kwh"] is None for x in w) == 14
+    assert "brak odczytu → NULL, do uzupełnienia później): 14" in out and "dni niepełne 1: 2030-01-19" in out
+    swiat.tauron.dane |= doba(WCZORAJ)
+    kod, out = swiat.uruchom("--zrodlo", "elicznik")
+    assert "nowe 0, zmienione 14" in out and all(x["pobor_kwh"] is not None for x in swiat.licznik(WCZORAJ))
+    assert "dni niepełne 0" in out
+
+
+def test_godziny_z_samych_zer_w_recznym_csv(swiat):
+    d = date(2030, 1, 11)
+    (swiat.katalog / "wejscie" / "x.csv").write_bytes(
+        csv_elicznika({k: ["0.000"] + v[1:] for k, v in doba(d).items()}))
+    assert swiat.uruchom("--zrodlo", "csv")[0] == 0
+    assert [w["pobor_kwh"] is None for w in swiat.licznik(d)].count(True) == 1
+
+
+def test_import_historii_zostawia_pojedyncze_zera(tmp_path):
+    from energia import elicznik
+    p = tmp_path / "x.csv"
+    p.write_bytes(csv_elicznika({k: ["0.000"] + v[1:] for k, v in doba(date(2030, 1, 11)).items()}))
+    assert elicznik.wczytaj_surowe([p]).godziny[0].pobor == 0
+
+
+def test_pusty_status_w_recznym_csv(swiat):
+    p = swiat.katalog / "wejscie" / "x.csv"
+    p.write_bytes(csv_elicznika(doba(date(2030, 1, 11)), status=""))
+    kod, out = swiat.uruchom("--zrodlo", "csv")
+    assert kod == 1 and "pustym statusem" in out and p.exists() and swiat.baza.zapisy == []
+
+
+def test_puste_okno_w_srodku_to_blad_z_datami(swiat):
+    for d in dni(date(2029, 11, 1), date(2029, 12, 1)):
+        swiat.tauron.dane |= doba(d)
+    for k in [k for k in swiat.tauron.dane if k[0] == date(2030, 1, 1)]:
+        del swiat.tauron.dane[k]
+    kod, out = swiat.uruchom("--zrodlo", "elicznik", "--od", "2029-11-01")
+    assert kod == 1 and "nie oddał żadnych odczytów za: 2029-12-02 … 2030-01-01." in out
+    assert len(swiat.licznik(date(2029, 11, 5))) == 24 and len(swiat.licznik(WCZORAJ)) == 24  # reszta zapisana
+
+
+def test_braki_od_poczatku_pobieranego_zakresu(swiat):
+    """Luka starsza niż 90 dni jest widoczna, gdy ten okres był właśnie pobierany."""
+    for d in dni(date(2029, 8, 3), date(2029, 12, 31)):
+        swiat.tauron.dane |= doba(d)
+    kod, out = swiat.uruchom("--zrodlo", "elicznik", "--od", "2029-08-01")
+    assert kod == 0 and "Braki od 2029-08-01: dni bez danych 2" in out and "2029-08-01…2029-08-02" in out
+
+
+@pytest.mark.parametrize("dni_okna,puste,blad", [
+    (2, [False, True], False),   # ostatnie 2 dni jeszcze bez odczytów
+    (4, [False, True], True),    # dłuższa pustka na końcu
+    (2, [True, False], True),
+])
+def test_bez_wierszy(dni_okna, puste, blad):
+    from energia.pliki import TrescCsv
+    nagl = "Data; Strefa; Wartość ;Rodzaj;Status;\n"
+    teksty = [TrescCsv("x", (nagl + ("" if p else "2030-01-01 1:00; T1;1;pobór [kWh]; licznik; \n")).encode()) for p in puste]
+    okna = [(date(2030, 1, 1), date(2030, 1, dni_okna)), (date(2030, 2, 1), date(2030, 2, dni_okna))]
+    assert bool(tauron._bez_wierszy(teksty, okna)) == blad
+
+
+def test_wspolrzedne_nie_wychodza_z_bledu_open_meteo(swiat):
+    powod = "Parameter out of range. Given: 52.12, 52.119998 and 52.12345 / 21.99 21.98765."
+    swiat.meteo = lambda r: httpx.Response(400, json={"error": True, "reason": powod})
+    kod, out = swiat.uruchom("--zrodlo", "pogoda")  # TAJNE sprawdza też 52.12 i 21.99
+    assert kod == 1 and "HTTP 400 Parameter out of range. Given: ***" in out
+    assert "52." not in out and "21.9" not in out
+
+
+def test_wspolrzedne_zaslania_tez_wyjscie(swiat, monkeypatch):
+    def wybuch(szer, dl, *a):
+        raise pogoda.BladZrodla(f"lat={szer} lon={dl} 52.12345 21.98765")
+    monkeypatch.setattr(pogoda, "pobierz", wybuch)
+    kod, out = swiat.uruchom("--zrodlo", "pogoda")
+    assert kod == 1 and "lat=*** lon=***" in out and "52.1" not in out and "21.9" not in out
+
+
+def test_logi_bibliotek_http_wyciszone(swiat, caplog):
+    """Nawet przy włączonym logowaniu DEBUG adresy z kodem sesji i współrzędnymi nie wychodzą."""
+    caplog.set_level(logging.DEBUG)
+    adapter, meteo = swiat.tauron, swiat.meteo
+
+    def tauron_z_logiem(s, r, **kw):
+        logging.getLogger("urllib3.connectionpool").debug("GET %s", "https://x/login?session_code=SEKRETNY-KOD")
+        return adapter(s, r, **kw)
+
+    swiat.tauron = tauron_z_logiem
+    kod, _ = swiat.uruchom("--zrodlo", "elicznik", "pogoda")
+    assert kod == 0 and meteo.zapytania and adapter.zapytania
+    assert not [r for r in caplog.records if "SEKRETNY" in r.getMessage() or "latitude" in r.getMessage()]
+    assert logging.getLogger("urllib3").propagate
+
+
+def test_raport_podaje_dni_pompy_z_zachowana_wartoscia(swiat):
+    swiat.panasonic.dni[date(2030, 1, 8)] = (0.0, 0.0, 0.0, 1.0)
+    kod, out = swiat.uruchom("--zrodlo", "aquarea")
+    assert kod == 0 and "nie nadpisały wartości: 2030-01-08\n" in out
+    assert D(swiat.baza.tabele["pompa_dzienna"]["2030-01-08"]["ogrzewanie_kwh"]) == 10
+
+
+def test_lock_zawiera_wszystkie_zaleznosci():
+    """Pełne przypięcie: każda zależność (także pośrednia, dla macOS i Linuksa) jest w pliku lock."""
+    from importlib.metadata import requires
+    from packaging.requirements import Requirement
+    katalog = sync.DANE.parent
+
+    def wczytaj(nazwa):
+        return [Requirement(x) for x in (katalog / nazwa).read_text(encoding="utf-8").splitlines() if "==" in x]
+
+    def norm(n):
+        return n.lower().replace("_", "-").replace(".", "-")
+
+    lock = wczytaj("requirements-lock.txt")
+    for system in ("darwin", "linux"):
+        env = {"sys_platform": system, "platform_system": system.capitalize(), "python_version": "3.12",
+               "python_full_version": "3.12.8", "extra": ""}
+        przypiete = {norm(r.name): r.specifier for r in lock if not r.marker or r.marker.evaluate(env)}
+        for r in wczytaj("requirements.txt"):
+            assert przypiete[norm(r.name)] == r.specifier
+        for nazwa in przypiete:
+            for d in map(Requirement, requires(nazwa) or []):
+                if not d.marker or d.marker.evaluate(env):
+                    assert norm(d.name) in przypiete, f"{system}: {nazwa} wymaga {d.name}"
 
 
 def test_pogoda_zmiana_jednostki_i_blad(monkeypatch):

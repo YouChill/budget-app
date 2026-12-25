@@ -20,7 +20,7 @@ def main(argv: list[str]) -> int:
     if polecenie == "sync":
         from .sync import main as sync
         return sync(reszta)
-    print(UZYCIE)
+    print(f"{UZYCIE}\n\nWYNIK: BŁĄD")
     return 2
 
 

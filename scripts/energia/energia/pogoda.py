@@ -5,6 +5,7 @@ i są pomijane — dociągnie je następne uruchomienie.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -13,7 +14,7 @@ import httpx
 
 from . import STREFA
 from .pliki import BladFormatu
-from .zrodla import BladZrodla
+from .zrodla import BladZrodla, cisza
 
 ADRES = "https://archive-api.open-meteo.com/v1/archive"
 MODEL = "era5"
@@ -63,7 +64,7 @@ def z_odpowiedzi(dane: dict) -> WynikPogody:
 def pobierz(szer: str, dl: str, od: date, do: date, transport: httpx.BaseTransport | None = None) -> WynikPogody:
     # komunikaty bez adresu żądania — są w nim współrzędne
     try:
-        with httpx.Client(transport=transport, timeout=60) as http:
+        with cisza("httpx", "httpcore"), httpx.Client(transport=transport, timeout=60) as http:
             r = http.get(ADRES, params={
                 "latitude": szer, "longitude": dl, "start_date": od.isoformat(), "end_date": do.isoformat(),
                 "daily": ",".join(KOLUMNY), "timezone": STREFA, "models": MODEL})
@@ -77,5 +78,6 @@ def pobierz(szer: str, dl: str, od: date, do: date, transport: httpx.BaseTranspo
         raise BladZrodla(f"Open-Meteo: odpowiedź to nie JSON (HTTP {r.status_code})") from e
     if r.status_code != 200:
         powod = dane.get("reason", "") if isinstance(dane, dict) else ""
+        powod = re.sub(r"-?\d+\.\d+", "***", str(powod))  # Open-Meteo powtarza w błędzie współrzędne
         raise BladZrodla(f"Open-Meteo: HTTP {r.status_code} {powod}".strip())
     return z_odpowiedzi(dane)

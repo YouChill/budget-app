@@ -25,7 +25,7 @@ from .czas import PL, godzin_w_dobie, lokalna_doba, polnoc_utc
 from .konfiguracja import adres_i_klucz, dane_logowania
 from .pliki import BladFormatu, data, wczytaj_csv
 from .supabase import BladSupabase, Klient
-from .wyjscie import Wyjscie
+from .wyjscie import Parser, Wyjscie
 from .zrodla import BladZrodla
 
 DZIEN = timedelta(days=1)
@@ -133,23 +133,30 @@ class Przebieg:
         if s.zachowane:
             self.wy.pisz(f"  wiersze, w których zostały lepsze dane z bazy (nowe były puste, zerowe albo szacowane): "
                          f"{s.zachowane}")
+            if t is POMPA:
+                daty = raport._zakresy_dat([date.fromisoformat(k) for k in s.zachowane_klucze])
+                self.wy.pisz(f"  dni pompy, w których zera lub puste dane nie nadpisały wartości: {', '.join(daty)}")
 
     def braki(self, zrodlo: str) -> None:
-        """Dni bez danych między początkiem okna a ostatnim dniem z danymi."""
+        """Dni bez danych od początku okna (albo pobieranego zakresu, jeśli wcześniejszy)
+        do ostatniego dnia z danymi."""
         t = TABELE[zrodlo]
-        wiersze = self.klient.pobierz(t.nazwa, t.klucz, [*t.filtr(self.do - OKNO_BRAKOW * DZIEN, self.do),
+        start = self.starty[zrodlo][0] if zrodlo in self.starty else None
+        okno_od = min(filter(None, (start, self.do - OKNO_BRAKOW * DZIEN)))
+        wiersze = self.klient.pobierz(t.nazwa, t.klucz, [*t.filtr(okno_od, self.do),
                                                          (t.glowne, "not.is.null")], sortuj=t.klucz)
         godzin: dict[date, int] = {}
         for w in wiersze:
             godzin[t.dzien(w)] = godzin.get(t.dzien(w), 0) + 1
         if not godzin:
-            self.wy.pisz(f"W bazie nie ma danych z ostatnich {OKNO_BRAKOW} dni.")
+            self.wy.pisz(f"W bazie nie ma danych od {okno_od}.")
             return
-        pierwszy, ostatni = min(godzin), max(godzin)
+        # dni sprzed pierwszych danych to brak tylko wtedy, gdy były właśnie pobierane
+        pierwszy, ostatni = min(filter(None, (min(godzin), start))), max(godzin)
         dni = [pierwszy + i * DZIEN for i in range((ostatni - pierwszy).days + 1)]
         brak = [d for d in dni if d not in godzin]
         niepelne = [d for d in dni if t is LICZNIK and 0 < godzin.get(d, 0) < godzin_w_dobie(d)]
-        self.wy.pisz(f"Ostatni dzień z danymi w bazie: {ostatni}. Braki w ostatnich {OKNO_BRAKOW} dniach: "
+        self.wy.pisz(f"Ostatni dzień z danymi w bazie: {ostatni}. Braki od {okno_od}: "
                      f"dni bez danych {len(brak)}" + (f", dni niepełne {len(niepelne)}" if t is LICZNIK else "")
                      + (": " + raport._lista(raport._zakresy_dat(brak + niepelne)) if brak or niepelne else ""))
         if brak or niepelne:
@@ -178,7 +185,7 @@ class Przebieg:
         hh = self.klient.household_id
         if "rodzaj" in naglowek and "status" in naglowek:
             w = elicznik.wczytaj_surowe([p])
-            self._pokaz_licznik(w, None)
+            self._przygotuj_licznik(w, None)
             if w.bledne_doby:
                 raise BladFormatu("nie dało się przeliczyć godzin w dobach: " + ", ".join(map(str, sorted(w.bledne_doby))))
             self.zapisz(LICZNIK, elicznik.wiersze_do_bazy(w, hh, "elicznik_csv"))
@@ -198,9 +205,16 @@ class Przebieg:
         shutil.move(p, cel)
         self.wy.pisz(f"  przeniesiony do dane/przetworzone/{cel.name}")
 
-    def _pokaz_licznik(self, w: elicznik.WynikElicznika, od: date | None) -> None:
+    def _przygotuj_licznik(self, w: elicznik.WynikElicznika, od: date | None) -> None:
+        """Wspólne dla API i ręcznego CSV: kontrola statusu, zakres dat, puste godziny, raport."""
+        if "" in w.statusy:
+            raise BladFormatu(f"{w.statusy['']} wierszy z pustym statusem, więc nie wiadomo, które wartości są "
+                              "szacunkiem. Nic z tych danych nie zapisano")
         odrzucone = elicznik.ogranicz(w, od, self.do)
+        puste = elicznik.puste_godziny(w)
         self.wy.pisz("\n".join(raport.raport_elicznik(w)[2:]))
+        if puste:
+            self.wy.pisz(f"Godziny z samymi zerami (brak odczytu → NULL, do uzupełnienia później): {puste}")
         if odrzucone:
             self.wy.pisz(f"Godziny spoza zakresu dat (pominięte): {odrzucone}")
 
@@ -213,10 +227,10 @@ class Przebieg:
         w = elicznik.wczytaj_surowe_kolejno(teksty)
         if not w.godziny and not powod:
             raise BladZrodla(f"eLicznik nie oddał żadnych odczytów za {od} … {self.do}. Spróbuj później. {tauron.RECZNIE}")
-        if "" in w.statusy:
-            raise BladZrodla(f"eLicznik oddał {w.statusy['']} wierszy z pustym statusem, więc nie wiadomo, które wartości są "
-                             f"szacunkiem. Nic nie zapisano. {tauron.RECZNIE}")
-        self._pokaz_licznik(w, od)
+        try:
+            self._przygotuj_licznik(w, od)
+        except BladFormatu as e:
+            raise BladZrodla(f"{e}. {tauron.RECZNIE}") from e
         self.zapisz(LICZNIK, elicznik.wiersze_do_bazy(w, self.klient.household_id, "elicznik_api"))
         if w.bledne_doby:
             powod = powod or "nie dało się przeliczyć godzin w dobach: " + ", ".join(map(str, sorted(w.bledne_doby)))
@@ -243,6 +257,8 @@ class Przebieg:
             raise BladZrodla("brak współrzędnych domu — uzupełnij szer_geo i dl_geo w dane/parametry.toml "
                              "i zaimportuj parametry (README, sekcja „Synchronizacja”)")
         szer, dl = pogoda.wspolrzedna(inw[0]["szer_geo"]), pogoda.wspolrzedna(inw[0]["dl_geo"])
+        # także pełna i skrócona postać, gdyby usługa powtórzyła je w błędzie
+        self.wy.ukryj(szer, dl, *(str(inw[0][k]) for k in ("szer_geo", "dl_geo")), str(float(szer)), str(float(dl)))
         self.wy.pisz(f"Zakres: {od} … {self.do} (początek: {powod_startu})")
         p = pogoda.pobierz(szer, dl, od, self.do)
         if p.bez_danych:
@@ -263,7 +279,7 @@ class Przebieg:
             except SystemExit as e:  # brak hasła w pęku kluczy
                 przyczyny[z] = str(e)
             except ImportError as e:
-                przyczyny[z] = f"brak biblioteki {e.name} — uruchom: pip install -r requirements.txt"
+                przyczyny[z] = f"brak biblioteki {e.name} — uruchom: pip install -r requirements-lock.txt"
             except Exception as e:  # nieoficjalne API: nieznany błąd nie może zatrzymać reszty
                 przyczyny[z] = _nieoczekiwany(e)
 
@@ -299,8 +315,8 @@ def _nieoczekiwany(e: Exception) -> str:
 
 
 def argumenty(argv: list[str]) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="python -m energia sync", description="Synchronizacja modułu Prąd (#167)",
-                                formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    p = Parser(prog="python -m energia sync", description="Synchronizacja modułu Prąd (#167)",
+               formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     p.add_argument("--dry-run", action="store_true",
                    help="loguje się i pobiera dane, ale niczego nie zapisuje w bazie i nie przenosi plików")
     p.add_argument("--od", type=data, help="pobierz od tego dnia (RRRR-MM-DD) zamiast od ostatniego w bazie minus 3 dni")
@@ -347,7 +363,8 @@ def main(argv: list[str], klient: Klient | None = None, katalog: Path = DANE) ->
     try:
         plik = a.raport.open("w", encoding="utf-8") if a.raport else None
     except OSError as e:
-        print(f"BŁĄD: nie da się zapisać raportu {a.raport}: {e.strerror}\n\nWYNIK: BŁĄD", file=sys.stderr)
+        print(f"BŁĄD: nie da się zapisać raportu {a.raport}: {e.strerror}", file=sys.stderr)
+        print("\nWYNIK: BŁĄD")
         return 2
     wy = Wyjscie(plik)
     try:

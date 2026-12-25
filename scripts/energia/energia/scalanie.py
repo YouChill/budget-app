@@ -38,6 +38,7 @@ class WynikScalania:
     zmienione: int = 0
     bez_zmian: int = 0
     zachowane: int = 0         # wiersze, w których została wartość z bazy zamiast gorszej nowej
+    zachowane_klucze: list = field(default_factory=list)
     zdjete_szacunki: int = 0   # szacunek w bazie zastąpiony odczytem
 
 
@@ -103,7 +104,9 @@ def scal(nowe: list[dict], w_bazie: dict, klucz: Callable[[dict], object], pola:
             continue
         s = {**s, **{k: _liczba(s[k], k) for k in pola}}
         polaczony, zachowano = regula(s, n)
-        w.zachowane += zachowano
+        if zachowano:
+            w.zachowane += 1
+            w.zachowane_klucze.append(klucz(n))
         if all(s[k] == v for k, v in polaczony.items()):
             w.bez_zmian += 1
             continue

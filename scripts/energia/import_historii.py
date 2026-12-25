@@ -38,15 +38,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from energia import aquarea, arkusz, elicznik, parametry, raport  # noqa: E402
 from energia.czas import SEMANTYKI  # noqa: E402
 from energia.pliki import BladFormatu, BrakPliku, data, miesiac  # noqa: E402
-from energia.wyjscie import Wyjscie  # noqa: E402
+from energia.wyjscie import Parser, Wyjscie  # noqa: E402
 
 TABELE_LICZONE = ["licznik_godzinowy", "pompa_dzienna", "odczyty_miesieczne", "taryfy", "faktury",
                   "inwestycja", "ceny_wegla", "instalacja", "zmiany_ustawien"]
 
 
 def argumenty(argv=None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Import historii modułu Prąd (#166)",
-                                formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    p = Parser(description="Import historii modułu Prąd (#166)",
+               formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     p.add_argument("--elicznik", type=Path)
     p.add_argument("--elicznik-godzina", choices=SEMANTYKI, default="poczatek",
                    help="semantyka godzina_od w pliku godzinowym: poczatek (0–23, potwierdzone — domyślnie) "
@@ -252,6 +252,7 @@ def main(argv=None) -> int:
         plik = a.raport.open("w", encoding="utf-8") if a.raport else None
     except OSError as e:
         print(f"BŁĄD: nie da się zapisać raportu {a.raport}: {e.strerror}", file=sys.stderr)
+        print("\nWYNIK: BŁĄD")
         return 2
     wy = Wyjscie(plik)
     try:

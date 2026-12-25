@@ -14,10 +14,11 @@ from datetime import date, timedelta
 from functools import partial
 
 from .pliki import BladFormatu, TrescCsv, wczytaj_csv
-from .zrodla import BladZrodla
+from .zrodla import BladZrodla, cisza
 
 LIMIT_CZASU = (15, 60)  # s: połączenie, odpowiedź
 OKNO = 31               # dni w jednym zapytaniu
+BRAK_NA_KONCU = 3       # tyle ostatnich dni może jeszcze nie mieć odczytów
 NAGLOWEK = {"data", "strefa", "wartość", "rodzaj", "status"}
 RECZNIE = ("Dane wprowadzisz ręcznie: wyeksportuj CSV ze strony eLicznika i wrzuć go do dane/wejscie "
            "(README, „Gdy pobieranie nie działa”)")
@@ -90,12 +91,26 @@ def _okno(klient, od: date, do: date) -> TrescCsv:
 def pobierz(login: str, haslo: str, od: date, do: date) -> tuple[list[TrescCsv], str | None]:
     """CSV-y kolejnych okien, od najstarszego. Drugi element: przyczyna, jeśli pobieranie
     urwało się po drodze (wcześniejsze okna da się zapisać). Zły format → wyjątek."""
+    with cisza("urllib3", "requests"):
+        return _pobierz(login, haslo, od, do)
+
+
+def _bez_wierszy(teksty: list[TrescCsv], zakresy: list[tuple[date, date]]) -> str | None:
+    """Okna z samym nagłówkiem. Puste mogą być tylko ostatnie dni, których Tauron jeszcze nie ma."""
+    puste = [not wczytaj_csv(t).wiersze for t in teksty]
+    zle = [f"{a} … {b}" for i, (a, b) in enumerate(zakresy[:len(teksty)])
+           if puste[i] and (not all(puste[i:]) or (b - a).days >= BRAK_NA_KONCU)]
+    return f"eLicznik nie oddał żadnych odczytów za: {', '.join(zle)}. Spróbuj później z --od. {RECZNIE}" if zle else None
+
+
+def _pobierz(login: str, haslo: str, od: date, do: date) -> tuple[list[TrescCsv], str | None]:
     import requests
     teksty: list[TrescCsv] = []
+    zakresy = okna(od, do)
     try:
         klient = _klient(login, haslo)
         klient.login()
-        for a, b in okna(od, do):
+        for a, b in zakresy:
             teksty.append(_okno(klient, a, b))
     except requests.Timeout:
         powod = "eLicznik nie odpowiedział na czas. Spróbuj później"
@@ -106,7 +121,7 @@ def pobierz(login: str, haslo: str, od: date, do: date) -> tuple[list[TrescCsv],
     except RuntimeError as e:
         powod = KOMUNIKATY.get(str(e), f"nieznany błąd biblioteki elicznik. {RECZNIE}")
     else:
-        return teksty, None
+        return teksty, _bez_wierszy(teksty, zakresy)
     if not teksty:
         raise BladZrodla(powod)
-    return teksty, powod
+    return teksty, " ".join(x for x in (powod, _bez_wierszy(teksty, zakresy)) if x)

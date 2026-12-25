@@ -78,8 +78,10 @@ class Klient:
             raise BladSupabase("logowanie do Supabase nieudane — sprawdź email/hasło (`python -m energia setup`)")
         _sprawdz(r, "logowanie")
         dane = self._tresc(r, "logowanie")
-        self.token = dane["access_token"]
-        self.user_id = dane["user"]["id"]
+        try:
+            self.token, self.user_id = dane["access_token"], dane["user"]["id"]
+        except (KeyError, TypeError) as e:
+            raise BladSupabase("logowanie: odpowiedź bez tokenu użytkownika — sprawdź adres Supabase w .env") from e
         self.http.headers["Authorization"] = f"Bearer {self.token}"
         r = _sprawdz(self._wyslij("GET", "/rest/v1/profiles", "odczyt profilu",
                                   params={"select": "household_id", "id": f"eq.{self.user_id}"}), "odczyt profilu")

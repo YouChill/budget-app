@@ -30,6 +30,11 @@ def test_kazda_sekcja_szablonu_odrzucona(tmp_path, sekcja):
         parametry.wczytaj(zapisz(tmp_path, tekst))
 
 
+def test_wspolrzedne_zero_to_szablon(tmp_path):
+    with pytest.raises(BladFormatu, match="szer_geo.*dl_geo"):
+        parametry.wczytaj(zapisz(tmp_path, "[inwestycja]\nszer_geo = 0.0\ndl_geo = 0.0\n"))
+
+
 def zapisz(tmp_path, tekst: str) -> Path:
     p = tmp_path / "p.toml"
     p.write_text(tekst, encoding="utf-8")

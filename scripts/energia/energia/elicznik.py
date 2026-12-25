@@ -247,6 +247,17 @@ def ogranicz(wynik: WynikElicznika, od: date | None, do: date) -> int:
     return przed - len(wynik.godziny)
 
 
+def puste_godziny(wynik: WynikElicznika) -> int:
+    """Godzina, w której wszystkie cztery wartości są zerem, to brak odczytu → NULL (#167).
+
+    Tylko dla synchronizacji: świeża doba bywa gotowa częściowo, a zapisane zera
+    wyglądałyby jak odczyt i nikt by ich nie uzupełnił. Import historii zostawia 0.
+    Zwraca liczbę takich godzin."""
+    puste = [g for g in wynik.godziny if all(getattr(g, r) == 0 for r in RODZAJE)]
+    _wyczysc(puste)
+    return len(puste)
+
+
 def nieznane_statusy(wynik: WynikElicznika, status_odczytu: str = STATUS_ODCZYTU) -> dict[str, int]:
     return {s: n for s, n in wynik.statusy.items() if s != status_odczytu.strip().lower()}
 
