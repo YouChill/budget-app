@@ -39,6 +39,13 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
   
   const [brakOsoby, setBrakOsoby] = useState(false);
 
+  // Osoba usunięta z Ustawień zostaje w swoich transakcjach. Pokazujemy ją jako
+  // dodatkową pozycję (#201), także po wybraniu innej — żeby dało się wrócić.
+  const [osobaTransakcji] = useState(formData.osoba);
+  const dawnaOsoba = isEditMode && osobaTransakcji && !osoby.includes(osobaTransakcji) ? osobaTransakcji : null;
+  // Pusty słownik = osoby się nie wczytały; nie wiemy, czy ją usunięto.
+  const usunieta = dawnaOsoba !== null && osoby.length > 0;
+
   // Formularz otwarty bez sieci nie zna jeszcze osób. Domyślną ustawiamy, gdy
   // słownik dojdzie — tylko w nowej transakcji i jeśli żadna nie jest wybrana.
   // Edytowanej bez osoby nie przypisujemy po cichu nikomu (#198).
@@ -183,8 +190,8 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
           {/* Osoba */}
           <div>
             <label className="block text-sm font-medium text-gray-600 mb-2">Osoba</label>
-            <div className="flex gap-2">
-              {osoby.map(osoba => (
+            <div className="flex flex-wrap gap-2">
+              {[...osoby, ...(dawnaOsoba ? [dawnaOsoba] : [])].map(osoba => (
                 <button
                   key={osoba}
                   type="button"
@@ -196,9 +203,15 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
                   }`}
                 >
                   {osoba}
+                  {usunieta && osoba === dawnaOsoba && <span className="block text-xs font-normal">spoza listy</span>}
                 </button>
               ))}
             </div>
+            {usunieta && formData.osoba === dawnaOsoba && (
+              <p className="mt-2 text-sm text-amber-700">
+                Osoby „{dawnaOsoba}” nie ma już na liście w Ustawieniach. Jeśli nie wybierzesz innej, zostanie przy tej transakcji.
+              </p>
+            )}
             {!formData.osoba && (brakOsoby ? (
               <p key="blad" role="alert" className="mt-2 text-sm text-rose-600">
                 {osoby.length > 0
