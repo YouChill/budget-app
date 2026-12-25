@@ -224,7 +224,7 @@ describe('Kolejka — ostrzeżenie o niezatwierdzonych zmianach', () => {
     await otworz({ onDirtyChange });
     zmienOsobe('BIEDRONKA 123');
     fireEvent.click(screen.getByText('Zatwierdź 2'));
-    expect(await screen.findByRole('alert')).toHaveTextContent('sieć');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nie udało się zatwierdzić');
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
   });
 

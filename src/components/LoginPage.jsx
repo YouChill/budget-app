@@ -303,7 +303,9 @@ export default function LoginPage({ niezapisaneZmiany = false }) {
               </button>
             )}
             {mode === MODES.NEW_PASSWORD && (
-              <button onClick={cancelPasswordRecovery} className="hover:text-indigo-600 hover:underline">
+              // Nieaktywne w trakcie wysyłania: spóźniona odpowiedź przywróciłaby
+              // zakończoną sesję.
+              <button onClick={cancelPasswordRecovery} disabled={submitting} className="hover:text-indigo-600 hover:underline disabled:opacity-50 disabled:pointer-events-none">
                 Anuluj
               </button>
             )}

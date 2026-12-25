@@ -36,10 +36,20 @@ const wgDaty = (a, b) => a.data.localeCompare(b.data);
 
 const zawsze = () => true;
 
-// Zerwane połączenie przychodzi jako angielski TypeError z przeglądarki.
-const opisBledu = (err) => (/failed to fetch|networkerror|load failed/i.test(err.message ?? '')
-  ? 'Nie udało się połączyć z serwerem. Spróbuj ponownie.'
-  : err.message || 'Nie udało się zatwierdzić operacji');
+// Tekst serwera („internal error", „Failed to fetch") nic nie mówi — szczegóły
+// są w logu.
+const opisBledu = (err) => {
+  if (err.brakMigracji) return 'Baza nie ma migracji kolejki importu.';
+  if (/failed to fetch|networkerror|load failed/i.test(err.message ?? '')) return 'Nie udało się połączyć z serwerem. Spróbuj ponownie.';
+  if (err.code === '23503') return 'Wpis, do którego dołączasz dowód, już nie istnieje. Wybierz „Dodaj jako nową”.';
+  return 'Nie udało się zatwierdzić operacji. Spróbuj ponownie.';
+};
+
+const ileZostalo = (n) => {
+  if (n === 1) return 'została 1 operacja';
+  const kilka = n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14);
+  return kilka ? `zostały ${n} operacje` : `zostało ${n} operacji`;
+};
 
 const BLAD_KOLEJKI = 'Nie udało się wczytać kolejki. Sprawdź połączenie i spróbuj ponownie.';
 const BLAD_WYKLUCZONYCH = 'Nie udało się wczytać wykluczonych operacji.';
@@ -281,8 +291,8 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       if (wBazie) niepewneRef.current = [];
       if (zostaly.length === 0) return;
       setError(wBazie
-        ? `Sesja skończyła się w trakcie zapisu. Do zatwierdzenia zostało ${zostaly.length} z wysłanych operacji.`
-        : 'Sesja skończyła się w trakcie zapisu i nie udało się sprawdzić, co zapisano. Spróbuj ponownie.');
+        ? `Ostatni zapis się nie powiódł. Do zatwierdzenia ${ileZostalo(zostaly.length)}.`
+        : 'Ostatni zapis się nie powiódł i nie udało się sprawdzić, co zapisano. Spróbuj ponownie.');
     };
   });
   const bylaBezSesjiRef = useRef(bezSesji);
@@ -314,7 +324,9 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       if (wBazie) niepewneRef.current = [];
       const zapisane = wBazie ? ids.filter(id => !wBazie.has(id)).length : 0;
       if (zapisane > 0) {
-        setError(`Zapis przerwał błąd, ale część operacji jest już rozliczona (${zapisane} z ${ids.length}) i zniknęła z listy.`);
+        setError(zapisane === ids.length
+          ? 'Odpowiedź serwera nie dotarła, ale wszystkie wysłane operacje są już rozliczone.'
+          : `Zapis przerwał błąd, ale część operacji jest już rozliczona (${zapisane} z ${ids.length}) i zniknęła z listy.`);
         if (czySesjaTrwa()) onZmiana?.();
       }
       return;
@@ -324,14 +336,14 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     }
     usunZListy(wynik.wyniki.map(w => w.dowod_id));
 
+    // Od tego miejsca tylko w tej samej sesji: następna osoba nie może zobaczyć
+    // powiadomień poprzedniej ani zapisać jej opisów u siebie.
+    if (!czySesjaTrwa()) return;
     const zapisane = wynik.zatwierdzone + wynik.dolaczone;
     if (zapisane > 0) addToast(`Zatwierdzono ${zapisane} ${zapisane === 1 ? 'operację' : 'operacji'}`);
     if (wynik.pominiete > 0) {
       addToast(`${wynik.pominiete} ${wynik.pominiete === 1 ? 'operacja była' : 'operacji było'} już rozliczonych na innym urządzeniu — lista odświeżona`, 'info');
     }
-    // Od tego miejsca tylko w tej samej sesji: gospodarstwo wynika z zalogowanego
-    // konta, więc po zmianie konta opisy trafiłyby do cudzego.
-    if (!czySesjaTrwa()) return;
     if (aiEnabled) {
       categoryAI.saveCategoryRulesBatch(doZatwierdzenia.filter(tx => tx._dedup?.akcja !== 'dolacz'))
         .catch(err => logger.error('Kolejka', 'saveCategoryRulesBatch failed:', err));
@@ -348,15 +360,22 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       n = await api.ustawStatusKolejki([id], 'wykluczony');
     } catch (err) {
       logger.error('Kolejka', 'wykluczenie nie powiodło się:', err);
-      setError('Nie udało się wykluczyć operacji');
-      await odswiez(); // odpowiedź mogła zginąć po zapisie
+      const blad = 'Nie udało się wykluczyć operacji';
+      setError(blad);
+      const wBazie = await odswiez();
+      if (wBazie && !wBazie.has(id)) { // zapisane, zginęła tylko odpowiedź
+        setError(prev => (prev === blad ? null : prev));
+        setWersjaWykluczonych(v => v + 1);
+        if (czySesjaTrwa()) onZmiana?.();
+        return;
+      }
       ustawZapis([id], null);
       return;
     }
     usunZListy([id]);
     setWersjaWykluczonych(v => v + 1);
-    if (n === 0) addToast('Operacja była już rozliczona na innym urządzeniu — lista odświeżona', 'info');
     if (!czySesjaTrwa()) return;
+    if (n === 0) addToast('Operacja była już rozliczona na innym urządzeniu — lista odświeżona', 'info');
     await odswiez();
     if (czySesjaTrwa()) onZmiana?.();
   };

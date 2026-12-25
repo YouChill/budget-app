@@ -1,5 +1,6 @@
 import { supabase, db } from '../lib/supabase';
-import { getUserProfile } from './api';
+import { getUserProfile, potwierdzAutora } from './api';
+import { biezacyUzytkownik, sprawdzAutora } from '../lib/wlasciciel';
 import { logger } from '../utils/logger';
 
 // VITE_AI_ENABLED to tylko flaga (true/false) — klucz OpenAI pozostaje
@@ -48,8 +49,11 @@ export async function saveCategoryRule(description, kategoria, podkategoria, sou
   if (!isAIEnabled() || !description?.trim() || !kategoria) return null;
 
   try {
+    const autor = biezacyUzytkownik();
     const profile = await getUserProfile();
+    sprawdzAutora(autor, profile.id);
     const embedding = await generateEmbedding(description);
+    await potwierdzAutora(autor); // embedding trwa, konto mogło się zmienić
 
     const { error } = await db.budzet.from('category_rules').insert({
       household_id: profile.household_id,
@@ -83,11 +87,13 @@ export async function saveCategoryRulesBatch(transactions) {
   if (toSave.length === 0) return;
 
   try {
+    const autor = biezacyUzytkownik();
     const profile = await getUserProfile();
 
     const CHUNK = 20;
     for (let i = 0; i < toSave.length; i += CHUNK) {
       const chunk = toSave.slice(i, i + CHUNK);
+      await potwierdzAutora(autor);
       const embeddings = await generateEmbeddingsBatch(chunk.map(tx => tx.opis));
 
       const records = chunk.map((tx, j) => ({
@@ -99,6 +105,7 @@ export async function saveCategoryRulesBatch(transactions) {
         source: 'import',
       }));
 
+      await potwierdzAutora(autor);
       const { error } = await db.budzet.from('category_rules').insert(records);
       if (error) logger.error('categoryAI', 'saveCategoryRulesBatch chunk error:', error);
     }

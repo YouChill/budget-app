@@ -17,6 +17,7 @@ import { AuthProvider, useAuth } from '../AuthContext';
 import LoginPage from '../../components/LoginPage';
 import { supabase } from '../../lib/supabase';
 import { RULES_STORAGE_KEY } from '../../lib/lokalneReguly';
+import { biezacyUzytkownik } from '../../lib/wlasciciel';
 import { addToQueue, getQueuedOperations } from '../../services/offlineQueue';
 
 const KLUCZ = 'sb-atrapa-auth-token';
@@ -101,7 +102,11 @@ describe('„Wyloguj"', () => {
     let zwolnij;
     serwer.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
     let koniec;
-    act(() => { koniec = auth.logout(); });
+    expect(biezacyUzytkownik()).toBe('A');
+    act(() => {
+      koniec = auth.logout();
+      expect(biezacyUzytkownik()).toBeNull(); // zapisy w toku widzą to przed renderem
+    });
     // Bez czekania na cokolwiek: zamknięcie karty w tej chwili nie zostawia sesji.
     wylogowanyDoCzysta();
     await act(() => koniec);
@@ -205,6 +210,17 @@ describe('ekran nowego hasła', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Anuluj' }));
     expect(await screen.findByRole('button', { name: 'Zaloguj się' })).toBeInTheDocument();
     expect(nowe()).not.toBeInTheDocument();
+  });
+
+  it('„Anuluj" jest nieaktywne, dopóki wysyła się nowe hasło', async () => {
+    let zwolnij;
+    serwer.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
+    document.querySelectorAll('input[type=password]').forEach(p => fireEvent.change(p, { target: { value: 'nowe-haslo' } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ustaw nowe hasło' }));
+    expect(screen.getByRole('button', { name: 'Anuluj' })).toBeDisabled();
+    await vi.waitFor(() => expect(serwer).toHaveBeenCalled());
+    await act(async () => { zwolnij(odpowiedz(500, { message: 'awaria' })); });
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Anuluj' })).toBeEnabled());
   });
 
   it.each(['USER_UPDATED', 'SIGNED_OUT'])('%s z drugiej karty wraca do logowania', async (nazwa) => {

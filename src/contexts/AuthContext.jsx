@@ -3,6 +3,7 @@ import { clearProfileCache } from '../services/api';
 import { usunLokalneReguly } from '../lib/lokalneReguly';
 import { usunOperacjeUzytkownika } from '../services/offlineQueue';
 import { supabase } from '../lib/supabase';
+import { ustawBiezacego } from '../lib/wlasciciel';
 import { uniewaznijNaSerwerze, usunSesjeZUrzadzenia } from '../lib/wylogowanie';
 
 const AuthContext = createContext(null);
@@ -35,7 +36,12 @@ function normalizeUser(supabaseUser) {
 }
 
 export function AuthProvider({ children }) {
-  const [session, setSession] = useState(null);
+  const [session, ustawSesje] = useState(null);
+  // Zapisy w toku muszą wiedzieć o zmianie konta od razu, nie po renderze.
+  const setSession = useCallback((nowa) => {
+    ustawBiezacego(nowa?.user?.id ?? null);
+    ustawSesje(nowa);
+  }, []);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [sessionExpired, setSessionExpired] = useState(false);
@@ -73,7 +79,7 @@ export function AuthProvider({ children }) {
       }
     });
     return () => sub.subscription.unsubscribe();
-  }, []);
+  }, [setSession]);
 
   const signIn = useCallback(async (email, password) => {
     setError(null);
@@ -153,7 +159,7 @@ export function AuthProvider({ children }) {
       uniewaznijNaSerwerze(token);
     }
     await lokalnie;
-  }, [token]);
+  }, [token, setSession]);
 
   // Najpierw koniec sesji: bez nowego hasła aplikacja nie może się pokazać.
   const cancelPasswordRecovery = useCallback(async () => {

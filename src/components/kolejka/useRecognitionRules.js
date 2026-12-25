@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as api from '../../services/api';
 import { czytajLokalneReguly, usunLokalneReguly } from '../../lib/lokalneReguly';
+import { biezacyUzytkownik } from '../../lib/wlasciciel';
 import { logger } from '../../utils/logger';
 
 // Reguły rozpoznawania gospodarstwa („opis zawiera X → kategoria") z bazy —
@@ -60,9 +61,10 @@ export function useRecognitionRules() {
   // dopiero po zapisie wszystkich (błąd w połowie → propozycja wraca).
   const przeniesLokalne = async () => {
     const { doPrzeniesienia = [] } = lokalne ?? {};
+    const autor = biezacyUzytkownik(); // cała seria należy do jednej osoby
     let przeniesione = 0;
     for (const r of doPrzeniesienia) {
-      const wynik = await api.addRegula({ ...r, keyword: r.keyword.trim() });
+      const wynik = await api.addRegula({ ...r, keyword: r.keyword.trim() }, autor);
       if (wynik.regula) przeniesione++;
     }
     usunLokalneReguly();

@@ -128,7 +128,7 @@ describe('zatwierdzanie w toku', () => {
     zablokowany('BIEDRONKA');
     await zapis.odrzuc(new Error('sieć'));
 
-    expect(screen.getByRole('alert')).toHaveTextContent('sieć');
+    expect(screen.getByRole('alert')).toHaveTextContent('Nie udało się zatwierdzić');
     odblokowany('BIEDRONKA');
     odblokowany('ORLEN');
     expect(screen.queryByText('Zatwierdzanie…')).not.toBeInTheDocument();
@@ -150,13 +150,22 @@ describe('zatwierdzanie w toku', () => {
     const odswiezenie = odroczona();
     api.getKolejka.mockReturnValue(odswiezenie.obietnica);
     fireEvent.click(screen.getByText('Zatwierdź 2'));
-    expect(await screen.findByRole('alert')).toHaveTextContent('sieć');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nie udało się zatwierdzić');
     zablokowany('BIEDRONKA'); // jeszcze nie wiadomo, czy zapisana
     await odswiezenie.zwolnij(nowe);
     niema('BIEDRONKA');
     odblokowany('ORLEN');
     expect(screen.getByRole('alert')).toHaveTextContent('1 z 2');
     expect(onZmiana).toHaveBeenCalled();
+  });
+
+  it('błąd, choć zapisał się komplet: osobny komunikat', async () => {
+    await otworz();
+    api.zatwierdzKolejke.mockRejectedValue(new Error('sieć'));
+    nowe = [nowe[2]];
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    await waitFor(() => niema('ORLEN'));
+    expect(screen.getByRole('alert')).toHaveTextContent('wszystkie wysłane operacje są już rozliczone');
   });
 
   it('zatwierdzone wiersze znikają od razu, bez czekania na odświeżenie listy', async () => {
@@ -263,6 +272,17 @@ describe('wykluczanie w toku', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Nie udało się wykluczyć');
     odblokowany('XYZ');
     expect(wiersz('XYZ').getByLabelText('Osoba')).toHaveValue('Ola');
+  });
+
+  it('zapisane, ale odpowiedź zginęła: liczy się jako wykluczone', async () => {
+    api.ustawStatusKolejki.mockRejectedValue(new Error('sieć'));
+    const onZmiana = vi.fn();
+    await otworz({ onZmiana });
+    nowe = nowe.slice(0, 2);
+    wyklucz('XYZ');
+    await waitFor(() => expect(onZmiana).toHaveBeenCalled());
+    niema('XYZ');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('zakończone po przejściu na „Wykluczone" odświeża tę zakładkę', async () => {
@@ -411,7 +431,7 @@ describe('powrót po zalogowaniu (#214)', () => {
   it('część wysłanych operacji została: mówi ile, bez technicznego błędu', async () => {
     await przerwanyZapis(new Error('JWT expired'), async () => nowe.slice(1));
     niema('BIEDRONKA');
-    expect(screen.getByRole('alert')).toHaveTextContent('Do zatwierdzenia zostało 1 z wysłanych operacji');
+    expect(screen.getByRole('alert')).toHaveTextContent('Ostatni zapis się nie powiódł. Do zatwierdzenia została 1 operacja.');
   });
 
   it('zapis się udał, a zginęła tylko odpowiedź: bez komunikatu', async () => {
@@ -424,6 +444,17 @@ describe('powrót po zalogowaniu (#214)', () => {
   it('nie udało się sprawdzić: mówi to wprost', async () => {
     await przerwanyZapis(new Error('JWT expired'), async () => { throw new Error('sieć'); });
     expect(screen.getByRole('alert')).toHaveTextContent('nie udało się sprawdzić, co zapisano');
+  });
+
+  it.each([
+    [{ message: 'internal error', code: 'XX000' }, 'Nie udało się zatwierdzić operacji. Spróbuj ponownie.'],
+    [{ message: 'violates foreign key', code: '23503' }, 'Wybierz „Dodaj jako nową”'],
+  ])('błąd serwera %o nie pokazuje surowego tekstu', async (blad, tekst) => {
+    api.zatwierdzKolejke.mockRejectedValue(blad);
+    await otworz();
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(tekst);
+    expect(screen.getByRole('alert')).not.toHaveTextContent(blad.message);
   });
 
   it('zerwane połączenie przy zatwierdzaniu ma polski komunikat', async () => {
@@ -448,7 +479,37 @@ describe('odpowiedź po końcu sesji (#214)', () => {
     await zapis.zwolnij(wynikZatwierdzenia('bie', 'orl'));
     expect(ai.saveCategoryRulesBatch).toHaveBeenCalledTimes(ile);
     expect(onZmiana).toHaveBeenCalledTimes(ile);
+    expect(screen.queryAllByText(/Zatwierdzono/)).toHaveLength(ile);
     niema('BIEDRONKA');
+  });
+
+  it.each([[true, 1], [false, 0]])('wykluczenie, sesja trwa: %s → powiadomień i odświeżeń: %i', async (trwa, ile) => {
+    const zapis = odroczona();
+    api.ustawStatusKolejki.mockReturnValue(zapis.obietnica);
+    const onZmiana = vi.fn();
+    let sesja = true;
+    await otworz({ onZmiana, czySesjaTrwa: () => sesja });
+    const pobran = api.getKolejka.mock.calls.length;
+    wyklucz('XYZ');
+    sesja = trwa;
+    await zapis.zwolnij(0); // ktoś był szybszy — stąd powiadomienie
+    expect(screen.queryAllByText(/już rozliczona na innym/)).toHaveLength(ile);
+    expect(api.getKolejka).toHaveBeenCalledTimes(pobran + ile);
+    expect(onZmiana).toHaveBeenCalledTimes(ile);
+  });
+
+  it.each([
+    ['zatwierdzanie', () => { api.zatwierdzKolejke.mockRejectedValue(new Error('x')); fireEvent.click(screen.getByText('Zatwierdź 2')); }],
+    ['wykluczanie', () => { api.ustawStatusKolejki.mockRejectedValue(new Error('x')); wyklucz('BIEDRONKA'); }],
+  ])('%s: błąd po zapisie nie odświeża danych następnej osoby', async (_, zacznij) => {
+    const onZmiana = vi.fn();
+    let sesja = true;
+    await otworz({ onZmiana, czySesjaTrwa: () => sesja });
+    nowe = [nowe[2]];
+    zacznij();
+    sesja = false;
+    await waitFor(() => niema('BIEDRONKA'));
+    expect(onZmiana).not.toHaveBeenCalled();
   });
 
   it('nowa reguła też nie trafia do AI innego konta', async () => {
