@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createRoot } from 'react-dom/client';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ModalShell from '../ModalShell';
 import ConfirmDialog from '../ConfirmDialog';
@@ -145,5 +146,27 @@ describe('ConfirmDialog', () => {
     );
     expect(screen.getByText('Nadpisz')).toBeInTheDocument();
     expect(screen.getByText('Wróć')).toBeInTheDocument();
+  });
+
+  // Bez act(), które dokańcza efekty przed powrotem do testu i ukrywa odstęp.
+  it('wpis historii jest gotowy, zanim okno pojawi się na ekranie', async () => {
+    await new Promise(r => setTimeout(r, 20)); // popstate po poprzednich testach
+    window.history.replaceState(null, '');
+    const act = globalThis.IS_REACT_ACT_ENVIRONMENT;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    try {
+      const wpisPrzyPokazaniu = new Promise(ok => {
+        new MutationObserver((_, o) => { o.disconnect(); ok(window.history.state?.modal); }).observe(div, { childList: true });
+      });
+      root.render(<ModalShell onClose={onClose} ariaLabel="Dialog"><button>OK</button></ModalShell>);
+      expect(await wpisPrzyPokazaniu).toBe(true);
+    } finally {
+      root.unmount();
+      div.remove();
+      await new Promise(r => setTimeout(r, 20)); // popstate po sprzątaniu
+      globalThis.IS_REACT_ACT_ENVIRONMENT = act;
+    }
   });
 });
