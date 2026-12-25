@@ -14,7 +14,7 @@ export const OBIEKTY = {
     ],
   },
   energia: {
-    tabele: ['v_miesieczne', 'v_wydajnosc', 'faktury', 'licznik_godzinowy', 'pompa_dzienna', 'pogoda_dzienna'],
+    tabele: ['v_dzienne', 'v_miesieczne', 'v_wydajnosc', 'inwestycja', 'instalacja', 'faktury', 'licznik_godzinowy', 'pompa_dzienna', 'pogoda_dzienna'],
     rpc: ['model_zwrotu', 'model_zwrotu_podsumowanie'],
   },
 };

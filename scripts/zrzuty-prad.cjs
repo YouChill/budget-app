@@ -44,7 +44,8 @@ const odpowiedz = (energia) => async (route) => {
     'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*',
     'access-control-expose-headers': 'content-range', 'content-range': '0-0/3', 'content-type': 'application/json',
   };
-  if (zadanie.method() !== 'OPTIONS' && zadanie.headers()['accept-profile'] === 'energia' || zadanie.headers()['content-profile'] === 'energia') {
+  const profil = zadanie.headers()['accept-profile'] ?? zadanie.headers()['content-profile'];
+  if (zadanie.method() !== 'OPTIONS' && profil === 'energia') {
     if (!energia) return route.fulfill({ status: 500, headers: naglowki, body: '{"message":"atrapa: błąd"}' });
     const wiersze = energia[adres.pathname.split('/').pop()] ?? [];
     return route.fulfill({ status: 200, headers: { ...naglowki, 'content-range': `0-${wiersze.length}/${wiersze.length}` }, body: JSON.stringify(wiersze) });

@@ -37,7 +37,7 @@ function Rachunki({ faktury, rok, model }) {
       {bezOkresu > 0 && <p className="mt-2 text-xs text-gray-500">Dokumenty bez okresu, pominięte: {bezOkresu}.</p>}
       {zModelu?.rachunek != null && (
         <p className="mt-3 text-sm text-gray-600">
-          Rachunek za cały {rok} według modelu zwrotu: <strong>{zl(zModelu.rachunek)}</strong>{' '}
+          Sama energia według modelu zwrotu, bez opłat stałych, cały {rok}: <strong>{zl(zModelu.rachunek)}</strong>{' '}
           {zModelu.czy_prognoza && <Znacznik ton="info">prognoza</Znacznik>}
         </p>
       )}

@@ -26,11 +26,36 @@ export async function getMiesieczne() {
     .from('v_miesieczne')
     .select(
       'miesiac, pobor_kwh, oddanie_kwh, pobor_bil_kwh, oddanie_bil_kwh, saldo_rozliczenia_kwh, zrodlo, '
-      + 'kompletnosc_bil_proc, godziny_szacowane, ogrzewanie_kwh, cwu_kwh, dni_miesiaca, dni_ogrzewanie, dni_cwu',
+      + 'kompletnosc_bil_proc, godziny_szacowane, ogrzewanie_kwh, cwu_kwh, dni_miesiaca, dni_ogrzewanie, dni_cwu, '
+      + 'produkcja_kwh, uzysk_kwh_kwp, produkcja_na_naslonecznienie, naslonecznienie_kwh_m2, autokonsumpcja_kwh',
       { count: 'exact' },
     )
     .eq('household_id', id)
     .order('miesiac')));
+}
+
+/** Doby od `od` włącznie. Widok ma ponad 1000 wierszy, stąd stronicowanie. */
+export async function getDzienne(od) {
+  const id = await gospodarstwo();
+  return wynik(await fetchAll(() => db.energia
+    .from('v_dzienne')
+    .select('data, sezon_od, sezon, oddanie_kwh, godziny_brak_odczytu, godziny_szacowane, naslonecznienie_kwh_m2', { count: 'exact' })
+    .eq('household_id', id)
+    .gte('data', od)
+    .order('data')));
+}
+
+/** Uruchomienie inwestycji i kolejne moce instalacji PV (łączna moc od daty `od`). */
+export async function getInstalacjaPv() {
+  const id = await gospodarstwo();
+  const [inwestycja, moce] = await Promise.all([
+    db.energia.from('inwestycja').select('data_uruchomienia').eq('household_id', id).then(wynik),
+    db.energia.from('instalacja').select('od, typ, moc_kw').eq('household_id', id).order('od').then(wynik),
+  ]);
+  return {
+    uruchomienie: inwestycja[0]?.data_uruchomienia ?? null,
+    moce: moce.filter(m => m.typ === 'pv' && m.moc_kw != null).map(({ od, moc_kw }) => ({ od, moc_kw })),
+  };
 }
 
 export async function getWydajnosc() {

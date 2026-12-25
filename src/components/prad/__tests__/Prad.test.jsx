@@ -13,7 +13,7 @@ vi.mock('../../../lib/supabase', async () => {
     : { data: baza.wiersze[nazwa] ?? [], error: null, count: baza.wiersze[nazwa]?.length ?? 0 });
   const zapytanie = (nazwa) => {
     const q = { then: (ok, zle) => odpowiedz(nazwa).then(ok, zle) };
-    for (const m of ['select', 'eq', 'order', 'limit', 'range']) q[m] = () => q;
+    for (const m of ['select', 'eq', 'gte', 'order', 'limit', 'range']) q[m] = () => q;
     return q;
   };
   return mockSupabase({ from: zapytanie, rpc: odpowiedz });
@@ -113,9 +113,10 @@ describe('Zużycie', () => {
 
   it('miesiąc z odczytu miesięcznego jest pełny, miesiąc bez wiersza ma „brak danych"', async () => {
     renderuj('prad-zuzycie', '/?rok=2022');
-    expect(tekst(await screen.findByRole('row', { name: /^marzec 500/i }))).toBe('marzec 500300+260');
+    expect(tekst(await screen.findByRole('row', { name: /^marzec 500/i }))).toBe('marzec 500204+337');
     expect(tekst(screen.getByRole('row', { name: /^maj brak danych/i }))).toBe('maj brak danych ———');
-    expect(screen.queryByRole('row', { name: /^luty brak danych/i })).not.toBeInTheDocument();
+    // Miesiąc z samą pogodą w środku ciągu też nie ma odczytu.
+    expect(screen.getByRole('row', { name: /^luty brak danych/i })).toBeInTheDocument();
   });
 });
 
@@ -124,7 +125,9 @@ describe('Wydajność', () => {
     renderuj('prad-wydajnosc');
     const karta = async (tytul) => (await screen.findByRole('heading', { name: tytul })).closest('section');
     const produkcja = await karta('Fotowoltaika: produkcja na nasłonecznienie');
-    expect(within(produkcja).getAllByRole('row').slice(1).map(w => w.cells[0].textContent)).toEqual(['2023/246 z 12 miesięcy', '2022/23']);
+    expect(within(produkcja).getAllByRole('row').slice(1).map(w => w.cells[0].textContent)).toEqual(['2023/246 z 12 mies.', '2022/23', '2021/228 z 12 mies.', '2020/211 z 12 mies.']);
+    // Rozbudowa z 4 do 6 kWp w środku sezonu 2022/23 nie podnosi wskaźnika.
+    expect(await kafelek('Produkcja z 1 kWp na nasłonecznienie, sezon 2023/24')).toContain('0,85');
     expect(await karta('Fotowoltaika: oddanie na nasłonecznienie (przybliżone)')).toBeInTheDocument();
     expect(screen.getByText('Dni z szacunkami Taurona: 2025/26: 6.')).toBeInTheDocument();
   });
@@ -135,6 +138,13 @@ describe('Wydajność', () => {
     expect(await kafelek('Ogrzewanie, sezon 2022/23')).toContain('—za mało chłodnych dni');
     expect(await kafelek('CWU, sezon 2022/23')).toContain('za mało danych do porównania');
   });
+});
+
+it('Wydajność: brak mocy instalacji to instrukcja, nie wykres', async () => {
+  baza.wiersze.instalacja = [];
+  renderuj('prad-wydajnosc');
+  expect(await screen.findByText(/potrzebna jest moc instalacji/)).toBeInTheDocument();
+  expect(screen.queryByText(/nasłonecznienie/)).not.toBeInTheDocument();
 });
 
 describe.each(['prad-pulpit', 'prad-zuzycie', 'prad-wydajnosc'])('%s: stany', (widok) => {

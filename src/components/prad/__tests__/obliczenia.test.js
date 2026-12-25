@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ciagMiesiecy, irr, miesiaceBezFaktury, okresyFaktur, pelnyMiesiac, stanZwrotu, sumaZnanych } from '../obliczenia';
+import { ciagMiesiecy, irr, miesiaceBezFaktury, oddaniePv, okresyFaktur, pelnyMiesiac, poczatekPv, produkcjaPv, stanZwrotu, sumaZnanych } from '../obliczenia';
 
 const f = (okres_od, okres_do, kwota_brutto) => ({ okres_od, okres_do, kwota_brutto });
 
@@ -57,5 +57,54 @@ describe('stan zwrotu', () => {
   it('brak daty: horyzont albo brak danych', () => {
     expect(stan(null, '2025-01-01').stan).toBe('poza');
     expect(stanZwrotu({ data_zwrotu: null }, [{ rok: 2025, skumulowana: null }], '2025-01-01').stan).toBe('brak');
+  });
+});
+
+describe('fotowoltaika na 1 kWp', () => {
+  it('początek: pierwszy pełny miesiąc po uruchomieniu', () => {
+    const moce = [{ od: '2021-05-15', moc_kw: 4 }];
+    expect(poczatekPv({ uruchomienie: '2021-05-15', moce })).toBe('2021-06-01');
+    expect(poczatekPv({ uruchomienie: '2021-12-01', moce })).toBe('2021-12-01');
+    expect(poczatekPv({ uruchomienie: null, moce })).toBe('2021-06-01');
+    expect(poczatekPv({ uruchomienie: '2021-05-15', moce: [] })).toBeNull();
+  });
+
+  const miesiac = (m, slonce, moc, wydajnosc, auto = 10) => {
+    const produkcja_kwh = slonce * moc * wydajnosc;
+    return {
+      miesiac: m, naslonecznienie_kwh_m2: slonce, produkcja_kwh, uzysk_kwh_kwp: moc ? produkcja_kwh / moc : null,
+      produkcja_na_naslonecznienie: produkcja_kwh / slonce, autokonsumpcja_kwh: auto,
+    };
+  };
+
+  it('rozbudowa w sezonie nie zmienia wskaźnika, miesiące sprzed pracy odpadają', () => {
+    const wynik = produkcjaPv([
+      miesiac('2021-04-01', 100, 0, 0), miesiac('2021-05-01', 150, 4, 0.1, 60),
+      miesiac('2021-06-01', 150, 4, 0.8, 48), miesiac('2021-07-01', 150, 4, 0.8), miesiac('2021-08-01', 100, 8, 0.8),
+    ], '2021-06-01');
+    expect(wynik.map(s => [s.sezon, s.miesiace, +s.wskaznik.toFixed(6)])).toEqual([['2020/21', 1, 0.8], ['2021/22', 2, 0.8]]);
+    expect(wynik[0].autoProc).toBeCloseTo(10, 6);
+  });
+
+  it('miesiąc bez kompletu nasłonecznienia nie wchodzi do wskaźnika, ale do produkcji tak', () => {
+    const bezSlonca = { ...miesiac('2021-08-01', 100, 4, 0.8), naslonecznienie_kwh_m2: 5, produkcja_na_naslonecznienie: null };
+    const [s] = produkcjaPv([miesiac('2021-07-01', 150, 4, 0.8), bezSlonca], '2021-06-01');
+    expect(s).toMatchObject({ miesiace: 2, miesiaceWskaznika: 1, produkcja: 800 });
+    expect(s.wskaznik).toBeCloseTo(0.8, 6);
+  });
+
+  it('oddanie: moc z danego dnia, te same dni roku, bez dób niepełnych', () => {
+    const moce = [{ od: '2023-01-01', moc_kw: 4 }, { od: '2024-07-16', moc_kw: 8 }];
+    const doby = (rok, naKwp, moc) => Array.from({ length: 31 }, (_, i) => {
+      const data = `${rok}-07-${String(i + 1).padStart(2, '0')}`;
+      return { data, oddanie_kwh: naKwp * moc(data) * 5, naslonecznienie_kwh_m2: 5, godziny_brak_odczytu: 0, godziny_szacowane: 0 };
+    });
+    const dane = [...doby(2023, 0.5, () => 4), ...doby(2024, 0.6, d => (d < '2024-07-16' ? 4 : 8)),
+      { data: '2024-08-01', oddanie_kwh: 900, naslonecznienie_kwh_m2: 5, godziny_brak_odczytu: 1, godziny_szacowane: 0 }];
+    const [a, b] = oddaniePv(dane, moce, '2023-01-01');
+    expect(a).toMatchObject({ sezon: '2023/24', zmianaProc: null, pelny: false });
+    expect(b.wskaznik).toBeCloseTo(0.6, 6);
+    expect(b.zmianaProc).toBeCloseTo(20, 6);
+    expect(b.dniPorownania).toBe(31);
   });
 });

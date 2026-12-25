@@ -1,6 +1,7 @@
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import * as api from '../../services/energia';
 import { KOLORY, kwh, liczba, naOsi, zeZnakiem } from './format';
+import { oddanieMiesiaca, oddaniePv, poczatekPv, produkcjaPv } from './obliczenia';
 import { useDanePradu } from './useDanePradu';
 import { Dymek, Kafelek, Karta, Legenda, MARGINES, OS, PustyStan, SIATKA, Stan, Tabela } from './wspolne';
 
@@ -70,7 +71,8 @@ function Pompa({ dane }) {
   );
 }
 
-const zPelnaProdukcja = (s) => s.miesiace_z_produkcja === 12;
+const zPelnaProdukcja = (s) => s.miesiaceWskaznika === 12;
+const JEDNOSTKA = 'kWh z 1 kWp na kWh/m²';
 
 /** Sezony z wpisaną produkcją: pełny obraz instalacji. */
 function Produkcja({ dane }) {
@@ -78,21 +80,22 @@ function Produkcja({ dane }) {
   return (
     <>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <Kafelek tytul={`Produkcja na nasłonecznienie, sezon ${s.sezon}`} wartosc={liczba(s.produkcja_na_naslonecznienie, 2)} opis={`miesiące z produkcją: ${s.miesiace_z_produkcja} z 12`} />
-        <Kafelek tytul={`Autokonsumpcja, sezon ${s.sezon}`} wartosc={s.autokonsumpcja_proc == null ? '—' : `${liczba(s.autokonsumpcja_proc)}%`} opis="część produkcji zużyta od razu w domu" />
+        <Kafelek tytul={`Produkcja z 1 kWp na nasłonecznienie, sezon ${s.sezon}`} wartosc={liczba(s.wskaznik, 2)} opis={`miesiące z danymi: ${s.miesiaceWskaznika} z 12`} />
+        <Kafelek tytul={`Autokonsumpcja, sezon ${s.sezon}`} wartosc={s.autoProc === null ? '—' : `${liczba(s.autoProc)}%`} opis="część produkcji zużyta od razu w domu" />
       </div>
-      <Karta tytul="Fotowoltaika: produkcja na nasłonecznienie" opis="Ile kWh wyprodukowała instalacja na każdą kWh/m² słońca">
-        <PorownanieSezonow dane={dane} pole="produkcja_na_naslonecznienie" pelny={zPelnaProdukcja} kolor={KOLORY.produkcja} jednostka="kWh na kWh/m²" />
+      <Karta tytul="Fotowoltaika: produkcja na nasłonecznienie" opis="Ile kWh dał 1 kWp instalacji na każdą kWh/m² słońca. Rozbudowa nie zmienia tej miary">
+        <PorownanieSezonow dane={dane} pole="wskaznik" pelny={zPelnaProdukcja} kolor={KOLORY.produkcja} jednostka={JEDNOSTKA} />
         <Tabela naglowki={['Sezon', 'Produkcja, kWh', 'kWh z 1 kWp', 'Autokonsumpcja']} wiersze={[...dane].reverse().map(w => ({
           id: w.sezon_od,
           komorki: [
-            <span key="s">{w.sezon}{!zPelnaProdukcja(w) && <span className="block text-xs text-gray-500">{w.miesiace_z_produkcja} z 12 miesięcy</span>}</span>,
-            liczba(w.produkcja_kwh), liczba(w.uzysk_kwh_kwp),
-            w.autokonsumpcja_proc == null ? '—' : (
-              <span key="a">{liczba(w.autokonsumpcja_proc)}%{w.miesiace_z_autokonsumpcja < w.miesiace_z_produkcja && <span className="block text-xs text-gray-500">z {w.miesiace_z_autokonsumpcja} mies.</span>}</span>
+            <span key="s">{w.sezon}{w.miesiace < 12 && <span className="block text-xs text-gray-500">{w.miesiace} z 12 mies.</span>}</span>,
+            liczba(w.produkcja), liczba(w.uzysk),
+            w.autoProc === null ? '—' : (
+              <span key="a">{liczba(w.autoProc)}%{w.miesiaceAuto < w.miesiace && <span className="block text-xs text-gray-500">z {w.miesiaceAuto} mies.</span>}</span>
             ),
           ],
         }))} />
+        <p className="mt-2 text-xs text-gray-500">Od pierwszego pełnego miesiąca po uruchomieniu instalacji.</p>
       </Karta>
     </>
   );
@@ -101,36 +104,55 @@ function Produkcja({ dane }) {
 /** Sezony bez kompletu produkcji: tylko oddanie, więc wynik przybliżony. */
 function Oddanie({ dane }) {
   const s = dane.at(-1);
-  const szacowane = dane.filter(w => w.dni_pv_szacowane > 0);
+  const szacowane = dane.filter(w => w.dniSzacowane > 0);
   return (
     <>
-      <Kafelek tytul={`Oddanie na nasłonecznienie, sezon ${s.sezon} (przybliżone)`} wartosc={liczba(s.oddanie_na_naslonecznienie, 2)}
-        opis={doPoprzedniego(s.oddanie_na_naslonecznienie_zmiana_proc, s.pv_dni_porown)} />
-      <Karta tytul="Fotowoltaika: oddanie na nasłonecznienie (przybliżone)" opis="Sezony bez pełnej produkcji. Ile kWh trafiło do sieci na każdą kWh/m² słońca">
-        <PorownanieSezonow dane={dane} pole="oddanie_na_naslonecznienie" pelny={w => w.pv_pelny_sezon} kolor={KOLORY.oddanie} jednostka="kWh na kWh/m²" />
+      <Kafelek tytul={`Oddanie z 1 kWp na nasłonecznienie, sezon ${s.sezon} (przybliżone)`} wartosc={liczba(s.wskaznik, 2)} opis={doPoprzedniego(s.zmianaProc, s.dniPorownania)} />
+      <Karta tytul="Fotowoltaika: oddanie na nasłonecznienie (przybliżone)" opis="Sezony bez pełnej produkcji. Ile kWh z 1 kWp trafiło do sieci na każdą kWh/m² słońca">
+        <PorownanieSezonow dane={dane} pole="wskaznik" pelny={w => w.pelny} kolor={KOLORY.oddanie} jednostka={JEDNOSTKA} />
         <p className="mt-2 text-sm text-gray-600">
           Nie obejmuje prądu zużytego od razu w domu. Spadek może oznaczać większe własne zużycie, a nie słabszą instalację.
         </p>
-        {szacowane.length > 0 && <p className="mt-1 text-xs text-gray-500">Dni z szacunkami Taurona: {szacowane.map(w => `${w.sezon}: ${w.dni_pv_szacowane}`).join(', ')}.</p>}
+        {szacowane.length > 0 && <p className="mt-1 text-xs text-gray-500">Dni z szacunkami Taurona: {szacowane.map(w => `${w.sezon}: ${w.dniSzacowane}`).join(', ')}.</p>}
       </Karta>
     </>
   );
 }
 
+const BrakMocy = () => (
+  <Karta tytul="Fotowoltaika">
+    <p className="text-sm text-gray-600">
+      Do porównania sezonów potrzebna jest moc instalacji (kWp) z datą. Wpisz ją w pliku <code>parametry.toml</code> i zaimportuj na Macu.
+    </p>
+  </Karta>
+);
+
+const pobierz = async () => {
+  const [sezony, miesieczne, instalacja] = await Promise.all([api.getWydajnosc(), api.getMiesieczne(), api.getInstalacjaPv()]);
+  const poczatek = poczatekPv(instalacja);
+  const dzienne = poczatek ? await api.getDzienne(poczatek) : [];
+  const produkcja = produkcjaPv(miesieczne, poczatek).filter(s => s.wskaznik !== null);
+  const zPelna = new Set(produkcja.filter(zPelnaProdukcja).map(s => s.sezon_od));
+  return {
+    pompa: sezony.filter(s => s.ogrzewanie_kwh != null || s.cwu_kwh != null),
+    produkcja,
+    oddanie: oddaniePv(dzienne, instalacja.moce, poczatek).filter(s => s.wskaznik !== null && !zPelna.has(s.sezon_od)),
+    brakMocy: poczatek === null && miesieczne.some(m => m.produkcja_kwh > 0 || oddanieMiesiaca(m) > 0),
+  };
+};
+
 export default function Wydajnosc() {
-  const zapytanie = useDanePradu('wydajnosc', api.getWydajnosc);
+  const zapytanie = useDanePradu('wydajnosc', pobierz);
   return (
     <Stan zapytanie={zapytanie}>
-      {(dane) => {
-        const pompa = dane.filter(s => s.ogrzewanie_kwh != null || s.cwu_kwh != null);
-        const produkcja = dane.filter(s => s.produkcja_na_naslonecznienie != null);
-        const oddanie = dane.filter(s => s.oddanie_na_naslonecznienie != null && !(zPelnaProdukcja(s) && s.produkcja_na_naslonecznienie != null));
-        if (!pompa.length && !produkcja.length && !oddanie.length) return <PustyStan />;
+      {({ pompa, produkcja, oddanie, brakMocy }) => {
+        if (!pompa.length && !produkcja.length && !oddanie.length && !brakMocy) return <PustyStan />;
         return (
           <>
             {pompa.length > 0 && <Pompa dane={pompa} />}
             {produkcja.length > 0 && <Produkcja dane={produkcja} />}
             {oddanie.length > 0 && <Oddanie dane={oddanie} />}
+            {brakMocy && <BrakMocy />}
           </>
         );
       }}

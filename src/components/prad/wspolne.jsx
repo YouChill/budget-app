@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import Button from '../Button';
 import { Icons } from '../Icons';
 
@@ -102,8 +103,15 @@ export const PustyStan = () => (
 
 /** Przełącznik jednokrotnego wyboru (np. rok). */
 export function Przelacznik({ etykieta, opcje, wybrana, onZmiana }) {
+  const ref = useRef(null);
+  // Długa lista przewija się w poziomie — wybrana opcja ma być widoczna.
+  useLayoutEffect(() => {
+    const pasek = ref.current;
+    const przycisk = pasek.querySelector('[aria-pressed="true"]');
+    if (przycisk) pasek.scrollLeft = przycisk.offsetLeft - (pasek.clientWidth - przycisk.offsetWidth) / 2;
+  }, [wybrana]);
   return (
-    <div role="group" aria-label={etykieta} className="flex gap-1 bg-white rounded-2xl shadow-sm border border-gray-100 p-1 overflow-x-auto">
+    <div ref={ref} role="group" aria-label={etykieta} className="relative flex gap-1 bg-white rounded-2xl shadow-sm border border-gray-100 p-1 overflow-x-auto">
       {opcje.map(({ id, nazwa }) => (
         <button key={id} onClick={() => onZmiana(id)} aria-pressed={id === wybrana}
           className={`flex-1 min-h-11 rounded-xl px-3 text-sm font-medium whitespace-nowrap transition-colors ${id === wybrana ? 'bg-indigo-100 text-indigo-700' : 'text-gray-600 hover:bg-gray-100'}`}>

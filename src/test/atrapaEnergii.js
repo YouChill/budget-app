@@ -30,6 +30,12 @@ const SEZONY = {
 const KRZYWA = { a: 0.022, b: -1.2, c: 14 };
 const ogrzewaniePrzy = (t, mnoznik) => (KRZYWA.a * t * t + KRZYWA.b * t + KRZYWA.c) * mnoznik;
 
+// Rozbudowa w środku sezonu 2022/23: moc rośnie, wydajność z 1 kWp nie.
+const URUCHOMIENIE = '2021-05-15';
+const MOCE = [{ od: URUCHOMIENIE, moc_kw: 4 }, { od: '2022-10-01', moc_kw: 6 }];
+const moc = (data) => MOCE.findLast(m => m.od <= data).moc_kw;
+const WYDAJNOSC_PV = 0.85; // kWh z 1 kWp na kWh/m²
+
 function zbudujDni() {
   const dni = [];
   let odchylka = 0;
@@ -43,13 +49,14 @@ function zbudujDni() {
     const slonce = (2.9 - 2.4 * Math.cos((2 * Math.PI * (doy + 10)) / 365)) * (0.45 + los() * 0.9);
     const ogrzewanie = temp < 13 ? Math.max(0, ogrzewaniePrzy(temp, s.pompa) + (los() - 0.5) * 3.2) : 0;
     const cwu = s.cwu + (los() - 0.5) * 1.6;
-    const produkcja = slonce * 5.1;
+    const produkcja = slonce * WYDAJNOSC_PV * moc(data);
     const wlasne = Math.min(produkcja * 0.3, 6);
     const brak = data >= '2024-10-12' && data <= '2024-10-15';
     dni.push({
       data, sezon_od: od, sezon: nazwaSezonu(od),
       pobor_bil_kwh: brak ? null : 9.5 + los() * 3 + ogrzewanie + cwu - wlasne,
       oddanie_bil_kwh: brak ? null : produkcja - wlasne,
+      oddanie_kwh: brak ? null : produkcja - wlasne, godziny_brak_odczytu: brak ? 24 : 0,
       godziny_bil: brak ? 0 : 24,
       godziny_szacowane: data >= '2026-02-08' && data <= '2026-02-13' ? 24 : 0,
       ogrzewanie_kwh: ogrzewanie, cwu_kwh: cwu, produkcja_kwh: produkcja,
@@ -66,6 +73,16 @@ const grupuj = (klucz) => {
   return [...mapa];
 };
 
+// Produkcja wpisana do końca 2023 r., później tylko oddanie z licznika.
+const produkcjaMiesiaca = (m, w, oddanie) => {
+  const slonce = suma(w, 'naslonecznienie_kwh_m2');
+  if (m > '2023-12') return { naslonecznienie_kwh_m2: slonce, produkcja_kwh: null, uzysk_kwh_kwp: null, produkcja_na_naslonecznienie: null, autokonsumpcja_kwh: null };
+  const produkcja = suma(w, 'produkcja_kwh');
+  return {
+    naslonecznienie_kwh_m2: slonce, produkcja_kwh: produkcja, uzysk_kwh_kwp: produkcja / moc(`${m}-01`),
+    produkcja_na_naslonecznienie: produkcja / slonce, autokonsumpcja_kwh: produkcja - oddanie,
+  };
+};
 const miesieczne = grupuj(d => d.data.slice(0, 7)).map(([m, w]) => {
   const dniMiesiaca = new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)), 0)).getUTCDate();
   const pobor = suma(w, 'pobor_bil_kwh');
@@ -75,14 +92,28 @@ const miesieczne = grupuj(d => d.data.slice(0, 7)).map(([m, w]) => {
     godziny_miesiaca: dniMiesiaca * 24, godziny_szacowane: suma(w, 'godziny_szacowane'),
     kompletnosc_bil_proc: (100 * suma(w, 'godziny_bil')) / (dniMiesiaca * 24),
     ogrzewanie_kwh: suma(w, 'ogrzewanie_kwh'), cwu_kwh: suma(w, 'cwu_kwh'),
+    ...produkcjaMiesiaca(m, w, oddanie),
     dni_miesiaca: dniMiesiaca, dni_ogrzewanie: w.length, dni_cwu: w.length,
   };
 });
-// Miesiąc sprzed licznika godzinowego i miesiąc z samą pogodą, jak w v_miesieczne.
-miesieczne.unshift(
-  { miesiac: '2022-02-01', zrodlo: null, pobor_kwh: null, oddanie_kwh: null, pobor_bil_kwh: null, oddanie_bil_kwh: null, saldo_rozliczenia_kwh: null, kompletnosc_bil_proc: null, godziny_szacowane: null },
-  { miesiac: '2022-03-01', zrodlo: 'odczyty_miesieczne', pobor_kwh: 500, oddanie_kwh: 300, pobor_bil_kwh: null, oddanie_bil_kwh: null, saldo_rozliczenia_kwh: 260, kompletnosc_bil_proc: null, godziny_szacowane: null },
-);
+// Sprzed licznika godzinowego: odczyty miesięczne od 2019-07. Przed uruchomieniem
+// PV produkcja to 0, a miesiąc uruchomienia jest niepełny. Luty 2022: sama pogoda.
+const SLONCE_MIESIACA = [20, 40, 80, 120, 155, 165, 160, 140, 95, 55, 25, 15];
+const dawne = [];
+for (let i = 0; i < 33; i += 1) {
+  const d = new Date(Date.UTC(2019, 6 + i, 1));
+  const miesiac = iso(d);
+  const slonce = SLONCE_MIESIACA[d.getUTCMonth()];
+  const produkcja = miesiac < '2021-05-01' ? 0 : slonce * WYDAJNOSC_PV * 4 * (miesiac === '2021-05-01' ? 0.5 : 1);
+  dawne.push(miesiac === '2022-02-01'
+    ? { miesiac, zrodlo: null, pobor_kwh: null, oddanie_kwh: null, saldo_rozliczenia_kwh: null, naslonecznienie_kwh_m2: slonce }
+    : {
+      miesiac, zrodlo: 'odczyty_miesieczne', pobor_kwh: 500, oddanie_kwh: produkcja * 0.75, saldo_rozliczenia_kwh: 500 - 0.6 * produkcja,
+      naslonecznienie_kwh_m2: slonce, produkcja_kwh: produkcja, autokonsumpcja_kwh: produkcja * 0.25,
+      uzysk_kwh_kwp: miesiac < '2021-05-01' ? null : produkcja / 4, produkcja_na_naslonecznienie: produkcja / slonce,
+    });
+}
+miesieczne.unshift(...dawne);
 
 const sezony = grupuj(d => d.sezon_od).map(([od, w]) => {
   const pelny = w.length >= 365;
@@ -94,36 +125,19 @@ const sezony = grupuj(d => d.sezon_od).map(([od, w]) => {
 });
 
 const zmiana = (teraz, przed) => (100 * (teraz - przed)) / przed;
-const MOC_KWP = 6;
-const produkcjaSezonu = (w, miesiace) => {
-  if (!miesiace) return { produkcja_kwh: null, miesiace_z_produkcja: 0, miesiace_z_autokonsumpcja: 0, uzysk_kwh_kwp: null, autokonsumpcja_proc: null, produkcja_na_naslonecznienie: null };
-  const x = w.slice(0, Math.round((w.length * miesiace) / 12));
-  const produkcja = suma(x, 'produkcja_kwh');
-  return {
-    produkcja_kwh: produkcja, miesiace_z_produkcja: miesiace, miesiace_z_autokonsumpcja: miesiace, uzysk_kwh_kwp: produkcja / MOC_KWP,
-    autokonsumpcja_proc: (100 * (produkcja - suma(x, 'oddanie_bil_kwh'))) / produkcja,
-    produkcja_na_naslonecznienie: produkcja / suma(x, 'naslonecznienie_kwh_m2'),
-  };
-};
 const wydajnosc = sezony.map((s, i) => {
   const w = dni.filter(d => d.sezon_od === s.sezon_od);
   const daty = new Set(w.map(d => d.data.slice(5)));
   const poprz = i ? dni.filter(d => d.sezon_od === sezony[i - 1].sezon_od && daty.has(d.data.slice(5))) : [];
-  const pv = (x) => suma(x, 'oddanie_bil_kwh') / suma(x.filter(d => d.godziny_bil), 'naslonecznienie_kwh_m2');
   const hdd = (x) => suma(x, 'ogrzewanie_kwh') / suma(x, 'stopniodni');
   const cwu = (x) => suma(x, 'cwu_kwh') / x.length;
   const jest = poprz.length > 0;
   return {
-    sezon_od: s.sezon_od, sezon: s.sezon, wskaznik_pelny_sezon: s.wskaznik_pelny_sezon, pv_pelny_sezon: s.wskaznik_pelny_sezon,
-    // Produkcja wpisana: pełny sezon 2022/23, połowa 2023/24, dalej wcale.
-    ...produkcjaSezonu(w, i === 0 ? 12 : i === 1 ? 6 : 0),
+    sezon_od: s.sezon_od, sezon: s.sezon, wskaznik_pelny_sezon: s.wskaznik_pelny_sezon,
     ogrzewanie_kwh: s.ogrzewanie_kwh, cwu_kwh: s.cwu_kwh, cwu_dni_porown: poprz.length, udzial_cwu_proc: (100 * s.cwu_kwh) / (s.cwu_kwh + s.ogrzewanie_kwh),
     kwh_na_stopniodzien: hdd(w), kwh_na_stopniodzien_porown: jest ? hdd(w) : null, kwh_na_stopniodzien_poprz: jest ? hdd(poprz) : null,
     kwh_na_stopniodzien_zmiana_proc: jest ? zmiana(hdd(w), hdd(poprz)) : null, pompa_dni_porown: poprz.length,
     cwu_kwh_dobe: cwu(w), cwu_kwh_dobe_poprz: jest ? cwu(poprz) : null, cwu_zmiana_proc: jest ? zmiana(cwu(w), cwu(poprz)) : null,
-    oddanie_na_naslonecznienie: pv(w), oddanie_na_naslonecznienie_poprz: jest ? pv(poprz) : null,
-    oddanie_na_naslonecznienie_zmiana_proc: jest ? zmiana(pv(w), pv(poprz)) : null, pv_dni_porown: poprz.length,
-    dni_pv_szacowane: w.filter(d => d.godziny_szacowane).length,
   };
 });
 
@@ -182,7 +196,10 @@ export function odpowiedziBazy(scenariusz = 'dane') {
     model_zwrotu: model,
     model_zwrotu_podsumowanie: [podsumowanie],
     v_miesieczne: miesieczne,
+    v_dzienne: dni,
     v_wydajnosc: wydajnosc,
+    inwestycja: [{ data_uruchomienia: URUCHOMIENIE }],
+    instalacja: MOCE.map(m => ({ ...m, typ: 'pv' })),
     faktury,
     licznik_godzinowy: [{ od: `${OSTATNI_ODCZYT}T22:00:00+00:00` }],
     pompa_dzienna: [{ data: '2026-12-17' }],

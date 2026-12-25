@@ -102,3 +102,75 @@ export function stanZwrotu(podsumowanie, model, dzis) {
   const wiersz = model.filter(w => w.rok <= rok && w.pozostalo != null).at(-1);
   return { stan: 'zwrocona', prognoza, zysk: { kwota: -wiersz.pozostalo, rok: wiersz.rok, prognoza: wiersz.czy_prognoza } };
 }
+
+// ── Fotowoltaika na 1 kWp ────────────────────────────────────────────────────
+
+/** Pierwszy dzień pierwszego pełnego miesiąca pracy instalacji; null = nieznany. */
+export function poczatekPv({ uruchomienie, moce }) {
+  const start = [uruchomienie, moce[0]?.od].filter(Boolean).sort().at(-1);
+  if (!start || !moce.length) return null;
+  return start.endsWith('-01') ? start : dodajDni(koniecMiesiaca(start), 1);
+}
+
+const sezonDaty = (data) => `${Number(data.slice(0, 4)) - (data.slice(5, 7) < '07' ? 1 : 0)}-07-01`;
+const nazwaSezonu = (od) => `${od.slice(0, 4)}/${String(Number(od.slice(2, 4)) + 1).padStart(2, '0')}`;
+const wgSezonu = (wiersze, pole) => {
+  const sezony = new Map();
+  for (const w of wiersze) {
+    const od = sezonDaty(w[pole]);
+    if (!sezony.has(od)) sezony.set(od, []);
+    sezony.get(od).push(w);
+  }
+  return [...sezony].sort(([a], [b]) => a.localeCompare(b));
+};
+const iloraz = (a, b) => (b > 0 ? a / b : null);
+const suma = (wiersze, f) => wiersze.reduce((s, w) => s + Number(f(w)), 0);
+
+/**
+ * Produkcja z 1 kWp na nasłonecznienie, sezon do sezonu. Liczona z miesięcy
+ * (każdy podzielony przez swoją moc), więc rozbudowa instalacji nie podnosi
+ * wyniku. Tylko pełne miesiące pracy, od `poczatek`.
+ */
+export function produkcjaPv(miesieczne, poczatek) {
+  if (!poczatek) return [];
+  const zProdukcja = miesieczne.filter(m => m.miesiac >= poczatek && m.produkcja_kwh != null);
+  return wgSezonu(zProdukcja, 'miesiac').map(([sezon_od, w]) => {
+    const zeSloncem = w.filter(m => m.uzysk_kwh_kwp != null && m.produkcja_na_naslonecznienie != null);
+    const zAuto = w.filter(m => m.autokonsumpcja_kwh != null);
+    const produkcjaAuto = suma(zAuto, m => m.produkcja_kwh);
+    return {
+      sezon_od, sezon: nazwaSezonu(sezon_od), miesiace: w.length, miesiaceAuto: zAuto.length, miesiaceWskaznika: zeSloncem.length,
+      produkcja: suma(w, m => m.produkcja_kwh),
+      uzysk: w.some(m => m.uzysk_kwh_kwp == null) ? null : suma(w, m => m.uzysk_kwh_kwp),
+      wskaznik: iloraz(suma(zeSloncem, m => m.uzysk_kwh_kwp), suma(zeSloncem, m => m.naslonecznienie_kwh_m2)),
+      autoProc: produkcjaAuto > 0 ? (100 * suma(zAuto, m => m.autokonsumpcja_kwh)) / produkcjaAuto : null,
+    };
+  });
+}
+
+const MIN_DNI_POROWNANIA = 30;
+const PELNY_SEZON_DNI = 0.95 * 365;
+
+/**
+ * Oddanie z 1 kWp na nasłonecznienie: doby z kompletem godzin, każda podzielona
+ * przez moc z tego dnia. Zmiana w % porównuje te same dni roku w obu sezonach.
+ */
+export function oddaniePv(dzienne, moce, poczatek) {
+  if (!poczatek) return [];
+  const doby = dzienne
+    .filter(d => d.data >= poczatek && d.godziny_brak_odczytu === 0 && d.oddanie_kwh != null && d.naslonecznienie_kwh_m2 != null)
+    .map(d => ({ ...d, naKwp: d.oddanie_kwh / moce.findLast(m => m.od <= d.data).moc_kw }));
+  const wgDaty = new Map(doby.map(d => [d.data, d]));
+  const wskaznik = (w) => iloraz(suma(w, d => d.naKwp), suma(w, d => d.naslonecznienie_kwh_m2));
+  return wgSezonu(doby, 'data').map(([sezon_od, w]) => {
+    const pary = w
+      .map(d => [d, wgDaty.get(`${Number(d.data.slice(0, 4)) - 1}${d.data.slice(4)}`)])
+      .filter(([, poprzedni]) => poprzedni);
+    const [teraz, przed] = [0, 1].map(i => wskaznik(pary.map(p => p[i])));
+    return {
+      sezon_od, sezon: nazwaSezonu(sezon_od), wskaznik: wskaznik(w), pelny: w.length >= PELNY_SEZON_DNI,
+      dniSzacowane: w.filter(d => d.godziny_szacowane > 0).length, dniPorownania: pary.length,
+      zmianaProc: pary.length >= MIN_DNI_POROWNANIA && przed > 0 ? 100 * (teraz / przed - 1) : null,
+    };
+  });
+}

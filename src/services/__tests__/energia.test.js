@@ -6,7 +6,7 @@ vi.mock('../../lib/supabase', async () => {
   const zapytanie = (nazwa) => {
     const kroki = [];
     const q = { then: (ok, zle) => Promise.resolve(baza.odpowiedz(nazwa)).then(ok, zle) };
-    for (const m of ['select', 'eq', 'order', 'limit', 'range']) q[m] = (...a) => { kroki.push([m, ...a]); return q; };
+    for (const m of ['select', 'eq', 'gte', 'order', 'limit', 'range']) q[m] = (...a) => { kroki.push([m, ...a]); return q; };
     baza.wywolania.push([nazwa, kroki]);
     return q;
   };
@@ -16,7 +16,7 @@ vi.mock('../api', async (oryginal) => ({ ...(await oryginal()), getUserProfile: 
 
 import * as energia from '../energia';
 
-const ZAPYTANIA = ['getModelZwrotu', 'getPodsumowanieZwrotu', 'getMiesieczne', 'getWydajnosc', 'getFaktury', 'getStanDanych'];
+const ZAPYTANIA = ['getModelZwrotu', 'getPodsumowanieZwrotu', 'getMiesieczne', 'getWydajnosc', 'getFaktury', 'getStanDanych', 'getDzienne', 'getInstalacjaPv'];
 
 beforeEach(() => { baza.wywolania.length = 0; });
 
@@ -37,7 +37,7 @@ describe('dane modułu Prąd', () => {
   it('każde zapytanie do tabel i widoków filtruje gospodarstwo', async () => {
     baza.odpowiedz = () => ({ data: [], error: null, count: 0 });
     for (const nazwa of ZAPYTANIA) await energia[nazwa]();
-    expect(baza.wywolania).toHaveLength(6);
+    expect(baza.wywolania).toHaveLength(9);
     for (const [, kroki] of baza.wywolania) expect(kroki).toContainEqual(['eq', 'household_id', 'h1']);
   });
 
