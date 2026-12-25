@@ -1,4 +1,6 @@
+import json
 import logging
+import re
 import shlex
 from datetime import date, timedelta
 from decimal import Decimal as D
@@ -107,7 +109,7 @@ def test_pelna_synchronizacja_i_idempotencja(swiat):
     w = t["pogoda_dzienna"]["2030-01-01"]
     assert (D(w["naslonecznienie_kwh_m2"]), D(w["temp_sr_c"])) == (D("1.00"), D("1.3"))  # 3,6 MJ/m² = 1 kWh/m²
     q = swiat.meteo.zapytania[0]
-    assert (q["latitude"], q["longitude"], q["models"]) == ("52.12", "21.99", "era5")
+    assert (q["latitude"], q["longitude"]) == ("52.12", "21.99") and "models" not in q  # model domyślny (#208)
     assert {w["zrodlo"] for w in swiat.licznik(WCZORAJ)} == {"elicznik_api"}
     assert {w["zrodlo"] for w in swiat.licznik(date(2030, 1, 8))} == {"elicznik_csv"}  # bez zmian = bez zapisu
 
@@ -127,7 +129,7 @@ def test_pogoda_od_roku_uruchomienia_i_uzupelnia_poczatek(swiat):
     assert min(t) == "2028-01-01" and len(t) == 366 + 365 + 14
     # potem już tylko zakładka
     kod, out = swiat.uruchom("--zrodlo", "pogoda")
-    assert "Zakres: 2030-01-11 … 2030-01-19 (początek: ostatni dzień z danymi 2030-01-14 minus 3 dni)" in out
+    assert "Zakres: 2029-12-31 … 2030-01-19 (początek: ostatni dzień z danymi 2030-01-14 minus 14 dni)" in out
     swiat.baza.tabele["licznik_godzinowy"].clear()
     t.clear()
     assert swiat.uruchom("--zrodlo", "pogoda")[0] == 0 and min(t) == "2028-01-01"  # nie wymaga licznika
@@ -456,11 +458,45 @@ def test_godziny_z_samych_zer_w_recznym_csv(swiat):
     assert [w["pobor_kwh"] is None for w in swiat.licznik(d)].count(True) == 1
 
 
-def test_import_historii_zostawia_pojedyncze_zera(tmp_path):
+BIL = ("pobrana po zbilansowaniu", "oddana po zbilansowaniu")
+
+
+@pytest.mark.parametrize("bez", [(), BIL[:1], BIL[1:], BIL])
+def test_import_historii_zostawia_pojedyncze_zera(tmp_path, bez):
     from energia import elicznik
     p = tmp_path / "x.csv"
-    p.write_bytes(csv_elicznika({k: ["0.000"] + v[1:] for k, v in doba(date(2030, 1, 11)).items()}))
-    assert elicznik.wczytaj_surowe([p]).godziny[0].pobor == 0
+    p.write_bytes(csv_elicznika({k: ["0.000"] + v[1:] for k, v in doba(date(2030, 1, 11)).items() if k[1] not in bez}))
+    g = elicznik.wczytaj_surowe([p]).godziny[0]
+    assert g.pobor == 0 and g.oddanie == 0
+
+
+@pytest.mark.parametrize("zrodlo", ["csv", "elicznik"])
+@pytest.mark.parametrize("wartosci,puste", [
+    (("0", "0", None, None), True),     # Tauron nie oddał wierszy po bilansowaniu (#206)
+    (("0", "0", "0", None), True),
+    (("0", "0", None, "0"), True),
+    (("0", "0", "", ""), True),         # wiersze są, wartości puste
+    (("0", "0", "0.3", None), False),
+    (("0", "0", None, "0.3"), False),
+    (("0.3", "0", None, None), False),
+    (("0", "0.3", None, None), False),
+    (("0", None, None, None), False),   # nie wiadomo, czy oddanie było zerem
+])
+def test_zera_bez_wartosci_po_bilansowaniu(swiat, zrodlo, wartosci, puste):
+    d = date(2030, 1, 11)
+    nowe = {}
+    for (k, v), w in zip(doba(d).items(), wartosci):  # pierwsza godzina doby; brak rodzaju = brak wierszy
+        if w is None:
+            del swiat.tauron.dane[k]
+        else:
+            nowe[k] = [w] + v[1:]
+    swiat.tauron.dane |= nowe
+    (swiat.katalog / "wejscie" / "x.csv").write_bytes(csv_elicznika(nowe))
+    kod, out = swiat.uruchom("--zrodlo", zrodlo)
+    w = swiat.licznik(d)[0]
+    assert kod == 0 and all(w[k] is None for k in ("pobor_kwh", "oddanie_kwh", "pobor_bil_kwh", "oddanie_bil_kwh")) == puste
+    assert ("do uzupełnienia później): 1\n" in out) == puste
+    assert (w["pobor_kwh"] is None) == puste
 
 
 def test_pusty_status_w_recznym_csv(swiat):
@@ -540,6 +576,16 @@ def test_raport_podaje_dni_pompy_z_zachowana_wartoscia(swiat):
     assert D(swiat.baza.tabele["pompa_dzienna"]["2030-01-08"]["ogrzewanie_kwh"]) == 10
 
 
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_raport_podaje_zmienione_dni_pompy(swiat, dry_run):
+    argi = ["--zrodlo", "aquarea"] + ["--dry-run"] * dry_run
+    assert "zmienione dni pompy" not in swiat.uruchom("--dry-run", "--zrodlo", "aquarea")[1]
+    for d in (8, 9):
+        swiat.panasonic.dni[date(2030, 1, d)] = (11.0, 2.0, 0.0, -1.0)
+    kod, out = swiat.uruchom(*argi)
+    assert kod == 0 and "zmienione 2" in out and "  zmienione dni pompy: 2030-01-08…2030-01-09\n" in out
+
+
 def test_lock_zawiera_wszystkie_zaleznosci():
     """Pełne przypięcie: każda zależność (także pośrednia, dla macOS i Linuksa) jest w pliku lock."""
     from importlib.metadata import requires
@@ -574,6 +620,100 @@ def test_pogoda_zmiana_jednostki_i_blad(monkeypatch):
         pogoda.pobierz("1", "2", DZIS, DZIS, odp(400, {"error": True, "reason": "za dużo"}))
 
 
+def test_pogoda_korekta_ostatnich_dni_a_null_nie_nadpisuje(swiat):
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": "2029-06-15"})
+    swiat.uruchom("--zrodlo", "pogoda")
+    t = swiat.baza.tabele["pogoda_dzienna"]
+    odpowiedz = swiat.meteo
+
+    def skorygowana(r):
+        d = json.loads(odpowiedz(r).content)
+        i = d["daily"]["time"].index("2029-12-31")  # najstarszy dzień zakładki
+        d["daily"]["temperature_2m_mean"][i] = -7.0
+        i = d["daily"]["time"].index("2030-01-13")
+        d["daily"]["temperature_2m_mean"][i] = 2.0
+        d["daily"]["shortwave_radiation_sum"][i] = None
+        for k in pogoda.KOLUMNY:  # dzień, który nagle zniknął z archiwum
+            d["daily"][k][i - 1] = None
+        return httpx.Response(200, json=d)
+
+    swiat.meteo = skorygowana
+    kod, out = swiat.uruchom("--zrodlo", "pogoda")
+    assert kod == 0 and "nowe 0, zmienione 2" in out and "zmienione dni pompy" not in out
+    assert D(t["2029-12-31"]["temp_sr_c"]) == -7
+    assert (D(t["2030-01-13"]["temp_sr_c"]), D(t["2030-01-13"]["naslonecznienie_kwh_m2"])) == (2, 1)
+    assert D(t["2030-01-12"]["temp_sr_c"]) == D("1.3")
+
+
+def test_pogoda_przerwane_uzupelnianie_poczatku(swiat):
+    """Ctrl+C na drugiej paczce zostawia lukę w środku; następne uruchomienie ją zamyka (#206)."""
+    swiat.uruchom("--zrodlo", "pogoda")
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": "2026-06-15"})
+    swiat.baza.zapisy.clear()
+    swiat.baza.przerwij_po = 1
+    assert swiat.uruchom("--zrodlo", "pogoda")[0] == 3
+    swiat.baza.przerwij_po = None
+    t = swiat.baza.tabele["pogoda_dzienna"]
+    assert "2028-09-26" in t and "2028-09-27" not in t and "2030-01-01" in t
+    kod, out = swiat.uruchom("--zrodlo", "pogoda")
+    assert kod == 0 and "Zakres: 2028-09-27 … 2030-01-19 (początek: pierwszy brakujący dzień pogody w bazie)" in out
+    assert len(t) == (date(2030, 1, 14) - date(2026, 1, 1)).days + 1
+    assert "minus 14 dni" in swiat.uruchom("--zrodlo", "pogoda")[1]
+
+
+@pytest.mark.parametrize("dzien,start", [
+    (None, "2029-12-31"),
+    ("2030-01-05", "2029-12-31"),   # luka w zakładce niczego nie przesuwa
+    ("2024-02-29", "2024-02-29"),
+])
+@pytest.mark.parametrize("rodzaj", ["brak wiersza", "NULL"])
+def test_pogoda_pelna_historia_dociaga_tylko_koniec(swiat, dzien, start, rodzaj):
+    """Jak na produkcji: historia od 2019 r. już jest, więc zwykłe uruchomienie pobiera samą zakładkę."""
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": "2019-06-15"})
+    for d in dni(date(2019, 1, 1), date(2030, 1, 14)):
+        swiat.baza.wstaw("pogoda_dzienna", {"household_id": "hh-1", "data": str(d), "temp_sr_c": D("1.3"),
+                                            "temp_min_c": -3, "temp_max_c": 5, "naslonecznienie_kwh_m2": 1})
+    t = swiat.baza.tabele["pogoda_dzienna"]
+    if dzien and rodzaj == "NULL":
+        t[dzien]["temp_sr_c"] = None
+    elif dzien:
+        del t[dzien]
+    kod, _ = swiat.uruchom("--zrodlo", "pogoda")
+    assert kod == 0 and [q["start_date"] for q in swiat.meteo.zapytania] == [start]
+    assert swiat.baza.zapisy == ([("pogoda_dzienna", 1)] if dzien else [])
+    # --do sprzed luki: luka poza zakresem nie ma znaczenia
+    swiat.meteo.zapytania.clear()
+    assert swiat.uruchom("--zrodlo", "pogoda", "--do", "2023-05-20")[0] == 0
+    assert swiat.meteo.zapytania[0]["start_date"] == "2023-05-06"
+
+
+def test_pogoda_luka_sprzed_roku_uruchomienia_nie_cofa_poczatku(swiat):
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": "2029-06-15"})
+    for d in dni(date(2028, 1, 1), date(2030, 1, 14)):
+        if d != date(2028, 5, 10):
+            swiat.baza.wstaw("pogoda_dzienna", {"household_id": "hh-1", "data": str(d), "temp_sr_c": 1})
+    kod, out = swiat.uruchom("--zrodlo", "pogoda")
+    assert kod == 0 and "minus 14 dni" in out and swiat.meteo.zapytania[0]["start_date"] == "2029-12-31"
+
+
+@pytest.mark.parametrize("tresc", [
+    {"json": {"error": True, "reason": "Daily API request limit exceeded. Please try again tomorrow."}},
+    {"text": "<html>Too Many Requests</html>"},
+])
+def test_pogoda_limit_zapytan_bez_ponawiania(swiat, tresc):
+    proby = []
+
+    def limit(r):
+        proby.append(r)
+        return httpx.Response(429, **tresc)
+
+    swiat.meteo = limit
+    kod, out = swiat.uruchom()
+    assert kod == 1 and len(proby) == 1 and "WYNIK: BŁĄD W ŹRÓDŁACH: Open-Meteo\n" in out
+    assert "Open-Meteo: limit zapytań (HTTP 429), spróbuj później, najdalej jutro" in out
+    assert {x for x, _ in swiat.baza.zapisy} == {"licznik_godzinowy", "pompa_dzienna"}
+
+
 def test_setup_zapisuje_tylko_podane_konta(monkeypatch, capsys):
     import getpass
     import keyring
@@ -599,3 +739,18 @@ def test_readme_polecenia_sync(swiat):
     for b in bloki:
         assert b[:4] == ["python", "-m", "energia", "sync"]
         sync.argumenty(b[4:])
+
+
+def test_readme_kotwice():
+    """Odnośniki wewnątrz README prowadzą do istniejących nagłówków."""
+    tekst = (sync.DANE.parent / "README.md").read_text(encoding="utf-8")
+    kotwice = {re.sub(r"[^\w\- ]", "", n.lower()).replace(" ", "-") for n in re.findall(r"^#+ (.+)$", tekst, re.M)}
+    assert not {k for k in re.findall(r"\]\(#([^)]+)\)", tekst)} - kotwice
+
+
+def test_same_wspolrzedne_w_parametrach(tmp_path):
+    """README, „Współrzędne domu”: sekcja z dwoma polami wystarcza i nie dotyka pozostałych."""
+    from energia import parametry
+    p = tmp_path / "parametry.toml"
+    p.write_text("[inwestycja]\nszer_geo = 1.5\ndl_geo = 2.5\n", encoding="utf-8")
+    assert parametry.wczytaj(p) == {"inwestycja": [{"szer_geo": D("1.5"), "dl_geo": D("2.5")}]}

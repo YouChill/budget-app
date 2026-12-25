@@ -36,6 +36,7 @@ class WynikScalania:
     do_zapisu: list[dict] = field(default_factory=list)
     dodane: int = 0
     zmienione: int = 0
+    zmienione_klucze: list = field(default_factory=list)
     bez_zmian: int = 0
     zachowane: int = 0         # wiersze, w których została wartość z bazy zamiast gorszej nowej
     zachowane_klucze: list = field(default_factory=list)
@@ -111,6 +112,7 @@ def scal(nowe: list[dict], w_bazie: dict, klucz: Callable[[dict], object], pola:
             w.bez_zmian += 1
             continue
         w.zmienione += 1
+        w.zmienione_klucze.append(klucz(n))
         w.zdjete_szacunki += bool(s.get("szacunek") and not polaczony.get("szacunek"))
         w.do_zapisu.append({**n, **polaczony})
     return w
