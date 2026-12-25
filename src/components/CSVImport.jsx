@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import Papa from 'papaparse';
 import * as api from '../services/api';
-import ModalShell from './ModalShell';
 import { logger } from '../utils/logger';
 import { wczytajWiersze } from '../lib/csvImport/banki';
 import { przygotujTransakcje } from '../lib/csvImport/przygotowanie';
@@ -11,21 +10,18 @@ import UploadStep from './csvImport/UploadStep';
 import MappingStep from './csvImport/MappingStep';
 import SuccessStep from './csvImport/SuccessStep';
 
+const PUSTE_MAPOWANIE = { data: null, kwota: null, uznania: null, opis: null };
+
 // Import wyciągu CSV w 3 krokach: plik → mapowanie kolumn + osoba → zapis do
 // kolejki i podsumowanie (#131). Kategoryzacja dzieje się później, w widoku
 // „Do rozliczenia" — kreator nic nie kategoryzuje i nic nie trzyma
 // w localStorage. Logika parsowania i budowy pozycji: src/lib/csvImport/.
-export default function CSVImport({ onClose, osoby = [], onSaved, onOpenKolejka }) {
+export default function CSVImport({ osoby = [], onSaved, onOpenKolejka }) {
   const [step, setStep] = useState(1);
   const [csvData, setCsvData] = useState(null);
   const [headers, setHeaders] = useState([]);
   const [detectedFormat, setDetectedFormat] = useState(null);
-  const [columnMapping, setColumnMapping] = useState({
-    data: null,
-    kwota: null,
-    uznania: null,
-    opis: null,
-  });
+  const [columnMapping, setColumnMapping] = useState(PUSTE_MAPOWANIE);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const [raport, setRaport] = useState(null);
@@ -108,71 +104,61 @@ export default function CSVImport({ onClose, osoby = [], onSaved, onOpenKolejka 
     }
   };
 
-  const przejdzDoRozliczenia = () => {
-    onClose();
-    if (onOpenKolejka) onOpenKolejka();
+  // Czysty start — osoba i mapowanie z poprzedniego pliku nie mogą po cichu
+  // przejść na następny wyciąg.
+  const nastepnyPlik = () => {
+    setSelectedOsoba('');
+    setColumnMapping(PUSTE_MAPOWANIE);
+    setHeaders([]);
+    setRaport(null);
+    setSelectedFileName(null);
+    setDetectedFormat(null);
+    setStep(1);
   };
 
   // ── Render ────────────────────────────────────────────────────────────────────
 
   return (
-    <ModalShell onClose={onClose} labelId="csv-import-title" maxWidth="max-w-5xl" overlayTint="bg-black/60">
+    <section className="rounded-3xl bg-white/80 border border-gray-100 shadow-sm p-4 sm:p-6 min-w-0" aria-label="Import z CSV">
+      <p className="text-sm text-gray-500 mb-4">
+        {step === 1 && 'Wybierz plik do zaimportowania'}
+        {step === 2 && 'Dopasuj kolumny do pól'}
+        {step === 3 && 'Wyciąg zapisany w kolejce'}
+      </p>
 
-      {/* Header */}
-      <div className="bg-white px-6 py-4 flex justify-between items-center border-b border-gray-100 shrink-0">
-        <div>
-          <h2 id="csv-import-title" className="text-xl font-bold text-gray-900">Import z CSV</h2>
-          <p className="text-xs text-gray-500 mt-0.5">
-            {step === 1 && 'Wybierz plik do zaimportowania'}
-            {step === 2 && 'Dopasuj kolumny do pól'}
-            {step === 3 && 'Wyciąg zapisany w kolejce'}
-          </p>
+      <StepIndicator current={step} />
+
+      {/* Inline error */}
+      {error && (
+        <div role="alert" className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700 mb-5 flex items-center justify-between">
+          <span>{error}</span>
+          <button onClick={() => setError(null)} aria-label="Zamknij komunikat błędu" className="text-rose-400 hover:text-rose-600 ml-2 font-bold">&#10005;</button>
         </div>
-        <button
-          onClick={onClose}
-          aria-label="Zamknij import CSV"
-          className="w-10 h-10 flex items-center justify-center rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors text-xl font-bold"
-        >
-          ×
-        </button>
-      </div>
+      )}
 
-      {/* Content */}
-      <div className="p-6 overflow-auto flex-1">
-        <StepIndicator current={step} />
+      {step === 1 && (
+        <UploadStep onFile={processFile} selectedFileName={selectedFileName} />
+      )}
 
-        {/* Inline error */}
-        {error && (
-          <div role="alert" className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700 mb-5 flex items-center justify-between">
-            <span>{error}</span>
-            <button onClick={() => setError(null)} aria-label="Zamknij komunikat błędu" className="text-rose-400 hover:text-rose-600 ml-2 font-bold">&#10005;</button>
-          </div>
-        )}
+      {step === 2 && (
+        <MappingStep
+          detectedFormat={detectedFormat}
+          headers={headers}
+          columnMapping={columnMapping}
+          onMappingChange={(field, value) => setColumnMapping(prev => ({ ...prev, [field]: value }))}
+          selectedOsoba={selectedOsoba}
+          setSelectedOsoba={setSelectedOsoba}
+          osoby={osoby}
+          csvData={csvData}
+          isLoading={isLoading}
+          onBack={() => { setStep(1); setDetectedFormat(null); }}
+          onNext={zapiszDoKolejki}
+        />
+      )}
 
-        {step === 1 && (
-          <UploadStep onFile={processFile} selectedFileName={selectedFileName} />
-        )}
-
-        {step === 2 && (
-          <MappingStep
-            detectedFormat={detectedFormat}
-            headers={headers}
-            columnMapping={columnMapping}
-            onMappingChange={(field, value) => setColumnMapping(prev => ({ ...prev, [field]: value }))}
-            selectedOsoba={selectedOsoba}
-            setSelectedOsoba={setSelectedOsoba}
-            osoby={osoby}
-            csvData={csvData}
-            isLoading={isLoading}
-            onBack={() => { setStep(1); setDetectedFormat(null); }}
-            onNext={zapiszDoKolejki}
-          />
-        )}
-
-        {step === 3 && (
-          <SuccessStep raport={raport} onClose={onClose} onOpenKolejka={przejdzDoRozliczenia} />
-        )}
-      </div>
-    </ModalShell>
+      {step === 3 && (
+        <SuccessStep raport={raport} onNastepny={nastepnyPlik} onOpenKolejka={onOpenKolejka} />
+      )}
+    </section>
   );
 }

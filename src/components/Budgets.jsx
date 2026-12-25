@@ -1,6 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import * as api from '../services/api';
-import ModalShell from './ModalShell';
 import ConfirmDialog from './ConfirmDialog';
 import { useToast } from '../contexts/ToastContext';
 import { logger } from '../utils/logger';
@@ -19,7 +18,7 @@ const MONTH_NAMES = [
   'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień'
 ];
 
-export default function Budgets({ onClose, kategorie = {}, month, year, onSaved, osoby = [] }) {
+export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = [] }) {
   const expenseCats = Object.keys(kategorie['Wydatek'] || {});
   const { addToast } = useToast();
 
@@ -174,282 +173,272 @@ export default function Budgets({ onClose, kategorie = {}, month, year, onSaved,
 
   return (
     <>
-      <ModalShell onClose={onClose} labelId="budgets-title" maxWidth="max-w-xl">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4 shrink-0">
-          <h2 id="budgets-title" className="text-xl font-semibold text-gray-800">Budżety</h2>
-          <button onClick={onClose} aria-label="Zamknij budżety" className="rounded-full p-2 text-gray-400 hover:bg-gray-100 transition-colors">
-            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          {/* Formularz */}
-          <form onSubmit={handleSave} className="space-y-4">
-            {/* Zakres - toggle */}
-            <div>
-              <label className="block text-sm font-medium text-gray-600 mb-2">Zakres budżetu</label>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setForm(prev => ({ ...prev, zakres: 'monthly' }))}
-                  className={`flex-1 rounded-xl py-2.5 px-3 text-sm font-medium transition-all ${
-                    form.zakres === 'monthly'
-                      ? 'bg-indigo-500 text-white shadow-lg shadow-indigo-200'
-                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
-                >
-                  <div className="flex items-center justify-center gap-1.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                    Miesięczny
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setForm(prev => ({ ...prev, zakres: 'yearly' }))}
-                  className={`flex-1 rounded-xl py-2.5 px-3 text-sm font-medium transition-all ${
-                    form.zakres === 'yearly'
-                      ? 'bg-purple-500 text-white shadow-lg shadow-purple-200'
-                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
-                >
-                  <div className="flex items-center justify-center gap-1.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                    Roczny
-                  </div>
-                </button>
-              </div>
-              <p className="text-xs text-gray-400 mt-1.5">
-                {form.zakres === 'yearly'
-                  ? 'Budżet stosowany automatycznie do wszystkich miesięcy roku'
-                  : 'Budżet tylko dla wybranego miesiąca (nadpisuje roczny)'}
-              </p>
-            </div>
-
-            {/* Kategoria */}
-            <div>
-              <label className="block text-sm font-medium text-gray-600 mb-2">Kategoria</label>
-              <select
-                value={form.kategoria}
-                onChange={e => setForm(prev => ({ ...prev, kategoria: e.target.value }))}
-                className="w-full rounded-xl border border-gray-200 px-4 py-3 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all bg-white"
+      <div className="rounded-3xl bg-white/80 border border-gray-100 shadow-sm p-4 sm:p-6 grid gap-8 md:grid-cols-2 items-start">
+        {/* Formularz */}
+        <form onSubmit={handleSave} className="space-y-4">
+          {/* Zakres - toggle */}
+          <div>
+            <label className="block text-sm font-medium text-gray-600 mb-2">Zakres budżetu</label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setForm(prev => ({ ...prev, zakres: 'monthly' }))}
+                className={`flex-1 rounded-xl py-2.5 px-3 text-sm font-medium transition-all ${
+                  form.zakres === 'monthly'
+                    ? 'bg-indigo-500 text-white shadow-lg shadow-indigo-200'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
               >
-                {expenseCats.map(k => (
-                  <option key={k} value={k}>{k}</option>
-                ))}
-              </select>
+                <div className="flex items-center justify-center gap-1.5">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                  Miesięczny
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setForm(prev => ({ ...prev, zakres: 'yearly' }))}
+                className={`flex-1 rounded-xl py-2.5 px-3 text-sm font-medium transition-all ${
+                  form.zakres === 'yearly'
+                    ? 'bg-purple-500 text-white shadow-lg shadow-purple-200'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
+              >
+                <div className="flex items-center justify-center gap-1.5">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                  Roczny
+                </div>
+              </button>
             </div>
+            <p className="text-xs text-gray-400 mt-1.5">
+              {form.zakres === 'yearly'
+                ? 'Budżet stosowany automatycznie do wszystkich miesięcy roku'
+                : 'Budżet tylko dla wybranego miesiąca (nadpisuje roczny)'}
+            </p>
+          </div>
 
-            {/* Osoba */}
-            <div>
-              <label className="block text-sm font-medium text-gray-600 mb-2">Osoba</label>
-              <div className="flex gap-2 flex-wrap">
+          {/* Kategoria */}
+          <div>
+            <label className="block text-sm font-medium text-gray-600 mb-2">Kategoria</label>
+            <select
+              value={form.kategoria}
+              onChange={e => setForm(prev => ({ ...prev, kategoria: e.target.value }))}
+              className="w-full rounded-xl border border-gray-200 px-4 py-3 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all bg-white"
+            >
+              {expenseCats.map(k => (
+                <option key={k} value={k}>{k}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Osoba */}
+          <div>
+            <label className="block text-sm font-medium text-gray-600 mb-2">Osoba</label>
+            <div className="flex gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setForm(prev => ({ ...prev, osoba: '' }))}
+                className={`rounded-xl py-2 px-3 text-sm font-medium transition-all ${
+                  form.osoba === ''
+                    ? 'bg-indigo-500 text-white shadow-sm'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
+              >
+                Wszyscy
+              </button>
+              {osoby.map(o => (
                 <button
+                  key={o}
                   type="button"
-                  onClick={() => setForm(prev => ({ ...prev, osoba: '' }))}
+                  onClick={() => setForm(prev => ({ ...prev, osoba: o }))}
                   className={`rounded-xl py-2 px-3 text-sm font-medium transition-all ${
-                    form.osoba === ''
+                    form.osoba === o
                       ? 'bg-indigo-500 text-white shadow-sm'
                       : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                   }`}
                 >
-                  Wszyscy
+                  {o}
                 </button>
-                {osoby.map(o => (
-                  <button
-                    key={o}
-                    type="button"
-                    onClick={() => setForm(prev => ({ ...prev, osoba: o }))}
-                    className={`rounded-xl py-2 px-3 text-sm font-medium transition-all ${
-                      form.osoba === o
-                        ? 'bg-indigo-500 text-white shadow-sm'
-                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                    }`}
-                  >
-                    {o}
-                  </button>
-                ))}
-              </div>
+              ))}
             </div>
+          </div>
 
-            {/* Limit + Okres — na mobile limit zajmuje pełny wiersz */}
-            <div className={`grid gap-3 ${form.zakres === 'monthly' ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-1 sm:grid-cols-2'}`}>
-              <div className={form.zakres === 'monthly' ? 'col-span-2 sm:col-span-3' : ''}>
-                <label className="block text-sm text-gray-600 mb-2">Limit (PLN)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={form.limit}
-                  onChange={e => setForm(prev => ({ ...prev, limit: e.target.value }))}
-                  className="w-full rounded-xl border border-gray-200 px-4 py-3 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all"
-                  placeholder="0"
-                  required
-                />
-              </div>
-              {form.zakres === 'monthly' && (
-                <div className="flex flex-col">
-                  <label className="block text-sm text-gray-600 mb-2">Miesiąc</label>
-                  <select
-                    value={form.miesiac}
-                    onChange={e => setForm(prev => ({ ...prev, miesiac: Number(e.target.value) }))}
-                    className="w-full flex-1 rounded-xl border border-gray-200 px-4 py-3 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all bg-white"
-                  >
-                    {Array.from({ length: 12 }, (_, i) => i + 1).map(m => (
-                      <option key={m} value={m}>{MONTH_NAMES[m]}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              <div>
-                <label className="block text-sm text-gray-600 mb-2">Rok</label>
-                <input
-                  type="number"
-                  value={form.rok}
-                  onChange={e => setForm(prev => ({ ...prev, rok: Number(e.target.value) }))}
-                  className="w-full rounded-xl border border-gray-200 px-4 py-3 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all"
-                />
-              </div>
-            </div>
-
-            {/* Notatki */}
-            <div>
-              <label className="block text-sm text-gray-600 mb-2">Notatki (opcjonalnie)</label>
+          {/* Limit + Okres — na mobile limit zajmuje pełny wiersz */}
+          <div className={`grid gap-3 ${form.zakres === 'monthly' ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'}`}>
+            <div className={form.zakres === 'monthly' ? 'col-span-2' : ''}>
+              <label className="block text-sm text-gray-600 mb-2">Limit (PLN)</label>
               <input
-                type="text"
-                value={form.notatki}
-                onChange={e => setForm(prev => ({ ...prev, notatki: e.target.value }))}
+                type="number"
+                step="0.01"
+                value={form.limit}
+                onChange={e => setForm(prev => ({ ...prev, limit: e.target.value }))}
                 className="w-full rounded-xl border border-gray-200 px-4 py-3 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all"
-                placeholder="np. Święta, wakacje..."
+                placeholder="0"
+                required
               />
             </div>
-
-            {/* Info o nadpisaniu rocznego */}
-            {form.zakres === 'monthly' && existingYearly && (
-              <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-700 flex items-start gap-2">
-                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mt-0.5 shrink-0"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                <span>Istnieje budżet roczny: {formatCurrency(existingYearly.limit)}/mies. Budżet miesięczny nadpisze go dla wybranego miesiąca.</span>
+            {form.zakres === 'monthly' && (
+              <div className="flex flex-col">
+                <label className="block text-sm text-gray-600 mb-2">Miesiąc</label>
+                <select
+                  value={form.miesiac}
+                  onChange={e => setForm(prev => ({ ...prev, miesiac: Number(e.target.value) }))}
+                  className="w-full flex-1 rounded-xl border border-gray-200 px-4 py-3 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all bg-white"
+                >
+                  {Array.from({ length: 12 }, (_, i) => i + 1).map(m => (
+                    <option key={m} value={m}>{MONTH_NAMES[m]}</option>
+                  ))}
+                </select>
               </div>
             )}
+            <div>
+              <label className="block text-sm text-gray-600 mb-2">Rok</label>
+              <input
+                type="number"
+                value={form.rok}
+                onChange={e => setForm(prev => ({ ...prev, rok: Number(e.target.value) }))}
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all"
+              />
+            </div>
+          </div>
 
-            <button
-              type="submit"
-              disabled={isSaving || !form.limit}
-              className="w-full rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-200 hover:shadow-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-            >
-              {isSaving ? (
-                <><svg className="animate-spin" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg> Zapisywanie...</>
-              ) : (
-                'Zapisz budżet'
-              )}
-            </button>
-          </form>
-
-          {/* Lista budżetów - widok drzewa */}
+          {/* Notatki */}
           <div>
-            <h3 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
-              Budżety na {form.rok}
-              {isLoadingAll && <svg className="animate-spin" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>}
-            </h3>
+            <label className="block text-sm text-gray-600 mb-2">Notatki (opcjonalnie)</label>
+            <input
+              type="text"
+              value={form.notatki}
+              onChange={e => setForm(prev => ({ ...prev, notatki: e.target.value }))}
+              className="w-full rounded-xl border border-gray-200 px-4 py-3 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all"
+              placeholder="np. Święta, wakacje..."
+            />
+          </div>
 
-            {Object.keys(budgetTree).length === 0 ? (
-              <p className="text-sm text-gray-400 py-4 text-center">Brak budżetów na ten rok</p>
+          {/* Info o nadpisaniu rocznego */}
+          {form.zakres === 'monthly' && existingYearly && (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-700 flex items-start gap-2">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mt-0.5 shrink-0"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <span>Istnieje budżet roczny: {formatCurrency(existingYearly.limit)}/mies. Budżet miesięczny nadpisze go dla wybranego miesiąca.</span>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={isSaving || !form.limit}
+            className="w-full rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-200 hover:shadow-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+          >
+            {isSaving ? (
+              <><svg className="animate-spin" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg> Zapisywanie...</>
             ) : (
-              <div className="space-y-3">
-                {Object.entries(budgetTree).map(([key, entry]) => (
-                  <div key={key} className="rounded-xl border border-gray-100 overflow-hidden">
-                    {/* Header kategorii */}
-                    <div className="bg-gray-50/50 px-4 py-2.5 flex items-center justify-between">
-                      <div>
-                        <span className="font-medium text-gray-800">{entry.kategoria}</span>
-                        {entry.osoba && (
-                          <span className="text-xs text-gray-500 ml-2">({entry.osoba})</span>
-                        )}
-                        {!entry.osoba && (
-                          <span className="text-xs text-gray-400 ml-2">(Wszyscy)</span>
-                        )}
-                      </div>
-                    </div>
+              'Zapisz budżet'
+            )}
+          </button>
+        </form>
 
-                    <div className="divide-y divide-gray-50">
-                      {/* Budżet roczny */}
-                      {entry.yearly && (
-                        <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50 transition-colors">
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="w-2 h-2 rounded-full bg-purple-400"></span>
-                            <span className="text-xs font-medium text-purple-600 uppercase">Roczny</span>
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <span className="text-sm font-semibold text-gray-800">{formatCurrency(entry.yearly.limit)}</span>
-                            <span className="text-xs text-gray-400 ml-1">/mies.</span>
-                            {entry.yearly.notatki && (
-                              <span className="text-xs text-gray-400 ml-2 truncate">— {entry.yearly.notatki}</span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              onClick={() => handleLoadExisting(entry.yearly)}
-                              className="rounded-lg p-2.5 text-gray-400 hover:bg-indigo-100 hover:text-indigo-600 transition-all"
-                              title="Edytuj"
-                              aria-label={`Edytuj budżet roczny ${entry.kategoria}`}
-                            >
-                              <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
-                            </button>
-                            <button
-                              onClick={() => handleDelete(entry.yearly)}
-                              className="rounded-lg p-2.5 text-gray-400 hover:bg-rose-100 hover:text-rose-600 transition-all"
-                              title="Usuń"
-                              aria-label={`Usuń budżet roczny ${entry.kategoria}`}
-                            >
-                              <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                            </button>
-                          </div>
-                        </div>
+        {/* Lista budżetów - widok drzewa */}
+        <div>
+          <h2 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
+            Budżety na {form.rok}
+            {isLoadingAll && <svg className="animate-spin" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>}
+          </h2>
+
+          {Object.keys(budgetTree).length === 0 ? (
+            <p className="text-sm text-gray-400 py-4 text-center">Brak budżetów na ten rok</p>
+          ) : (
+            <div className="space-y-3">
+              {Object.entries(budgetTree).map(([key, entry]) => (
+                <div key={key} className="rounded-xl border border-gray-100 overflow-hidden">
+                  {/* Header kategorii */}
+                  <div className="bg-gray-50/50 px-4 py-2.5 flex items-center justify-between">
+                    <div>
+                      <span className="font-medium text-gray-800">{entry.kategoria}</span>
+                      {entry.osoba && (
+                        <span className="text-xs text-gray-500 ml-2">({entry.osoba})</span>
                       )}
-
-                      {/* Budżety miesięczne */}
-                      {entry.monthly.map(mb => (
-                        <div key={`${mb.miesiac}-${mb.rok}`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50 transition-colors">
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="w-2 h-2 rounded-full bg-indigo-400"></span>
-                            <span className="text-xs font-medium text-indigo-600">{MONTH_NAMES[mb.miesiac]}</span>
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <span className="text-sm font-semibold text-gray-800">{formatCurrency(mb.limit)}</span>
-                            {entry.yearly && (
-                              <span className="text-xs text-amber-600 ml-2">(nadpisuje roczny)</span>
-                            )}
-                            {mb.notatki && (
-                              <span className="text-xs text-gray-400 ml-2 truncate">— {mb.notatki}</span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              onClick={() => handleLoadExisting(mb)}
-                              className="rounded-lg p-2.5 text-gray-400 hover:bg-indigo-100 hover:text-indigo-600 transition-all"
-                              title="Edytuj"
-                              aria-label={`Edytuj budżet ${entry.kategoria} — ${MONTH_NAMES[mb.miesiac]}`}
-                            >
-                              <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
-                            </button>
-                            <button
-                              onClick={() => handleDelete(mb)}
-                              className="rounded-lg p-2.5 text-gray-400 hover:bg-rose-100 hover:text-rose-600 transition-all"
-                              title="Usuń"
-                              aria-label={`Usuń budżet ${entry.kategoria} — ${MONTH_NAMES[mb.miesiac]}`}
-                            >
-                              <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                            </button>
-                          </div>
-                        </div>
-                      ))}
+                      {!entry.osoba && (
+                        <span className="text-xs text-gray-400 ml-2">(Wszyscy)</span>
+                      )}
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
+
+                  <div className="divide-y divide-gray-50">
+                    {/* Budżet roczny */}
+                    {entry.yearly && (
+                      <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50 transition-colors">
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="w-2 h-2 rounded-full bg-purple-400"></span>
+                          <span className="text-xs font-medium text-purple-600 uppercase">Roczny</span>
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <span className="text-sm font-semibold text-gray-800">{formatCurrency(entry.yearly.limit)}</span>
+                          <span className="text-xs text-gray-400 ml-1">/mies.</span>
+                          {entry.yearly.notatki && (
+                            <span className="text-xs text-gray-400 ml-2 truncate">— {entry.yearly.notatki}</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            onClick={() => handleLoadExisting(entry.yearly)}
+                            className="rounded-lg p-2.5 text-gray-400 hover:bg-indigo-100 hover:text-indigo-600 transition-all"
+                            title="Edytuj"
+                            aria-label={`Edytuj budżet roczny ${entry.kategoria}`}
+                          >
+                            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+                          </button>
+                          <button
+                            onClick={() => handleDelete(entry.yearly)}
+                            className="rounded-lg p-2.5 text-gray-400 hover:bg-rose-100 hover:text-rose-600 transition-all"
+                            title="Usuń"
+                            aria-label={`Usuń budżet roczny ${entry.kategoria}`}
+                          >
+                            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Budżety miesięczne */}
+                    {entry.monthly.map(mb => (
+                      <div key={`${mb.miesiac}-${mb.rok}`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50 transition-colors">
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="w-2 h-2 rounded-full bg-indigo-400"></span>
+                          <span className="text-xs font-medium text-indigo-600">{MONTH_NAMES[mb.miesiac]}</span>
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <span className="text-sm font-semibold text-gray-800">{formatCurrency(mb.limit)}</span>
+                          {entry.yearly && (
+                            <span className="text-xs text-amber-600 ml-2">(nadpisuje roczny)</span>
+                          )}
+                          {mb.notatki && (
+                            <span className="text-xs text-gray-400 ml-2 truncate">— {mb.notatki}</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            onClick={() => handleLoadExisting(mb)}
+                            className="rounded-lg p-2.5 text-gray-400 hover:bg-indigo-100 hover:text-indigo-600 transition-all"
+                            title="Edytuj"
+                            aria-label={`Edytuj budżet ${entry.kategoria} — ${MONTH_NAMES[mb.miesiac]}`}
+                          >
+                            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+                          </button>
+                          <button
+                            onClick={() => handleDelete(mb)}
+                            className="rounded-lg p-2.5 text-gray-400 hover:bg-rose-100 hover:text-rose-600 transition-all"
+                            title="Usuń"
+                            aria-label={`Usuń budżet ${entry.kategoria} — ${MONTH_NAMES[mb.miesiac]}`}
+                          >
+                            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
-      </ModalShell>
+      </div>
 
       {/* Dialog potwierdzenia nadpisania rocznego */}
       {confirmOverride && (

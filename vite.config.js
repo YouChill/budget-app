@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { workbox } from './pwa.config.js'
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -12,11 +13,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       manifest: false,
-      workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
-        // Nie przechwytuj żądań nawigacyjnych do endpointów API.
-        navigateFallbackDenylist: [/^\/api\//],
-      },
+      workbox,
     }),
   ],
   test: {

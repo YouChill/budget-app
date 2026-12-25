@@ -1,6 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["dub1"],
+  "rewrites": [
+    { "source": "/((?!api(?:/|$)|assets/|.*\\.[^/]*$).*)", "destination": "/index.html" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

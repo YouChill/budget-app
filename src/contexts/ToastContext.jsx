@@ -58,7 +58,7 @@ function ToastContainer({ toasts, onRemove }) {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-20 right-4 md:bottom-6 md:right-6 z-[100] flex flex-col gap-2 pointer-events-none"
+      className="fixed bottom-[calc(8.5rem+env(safe-area-inset-bottom))] right-4 md:bottom-20 lg:bottom-6 md:right-6 z-[100] flex flex-col gap-2 pointer-events-none"
     >
       {toasts.map(toast => (
         <ToastItem key={toast.id} toast={toast} onRemove={onRemove} />

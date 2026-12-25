@@ -1,7 +1,7 @@
 import Button from '../Button';
 
 // Krok 3: podsumowanie zapisu wyciągu do kolejki (#131).
-export default function SuccessStep({ raport, onClose, onOpenKolejka }) {
+export default function SuccessStep({ raport, onNastepny, onOpenKolejka }) {
   const dodane = raport?.dodane ?? 0;
   const pominiete = raport?.pominiete ?? 0;
   return (
@@ -29,8 +29,8 @@ export default function SuccessStep({ raport, onClose, onOpenKolejka }) {
           </p>
         </div>
         <div className="flex flex-col sm:flex-row gap-3 justify-center">
-          <Button variant="secondary" size="lg" onClick={onClose}>
-            Zamknij
+          <Button variant="secondary" size="lg" onClick={onNastepny}>
+            Importuj kolejny plik
           </Button>
           <Button size="lg" onClick={onOpenKolejka}>
             Przejdź do rozliczenia

@@ -1,29 +1,10 @@
 import React, { useEffect, useRef } from 'react';
+import { otworzWpisModala } from '../lib/historiaModali';
 
 // Współdzielona powłoka modali: overlay + panel z semantyką dialogu
 // (role="dialog", aria-modal), pułapką focusa, zamykaniem Escape i kliknięciem
 // w tło oraz integracją z historią przeglądarki — systemowy „wstecz"
 // (istotny w PWA na mobile) zamyka modal zamiast całej aplikacji.
-
-// Stos otwartych modali współdzielony przez wszystkie instancje — na popstate
-// reaguje wyłącznie modal na szczycie stosu (np. dialog potwierdzenia nad
-// panelem ustawień zamyka się jako pierwszy).
-const modalStack = [];
-// Licznik popstate'ów do „skonsumowania" — history.back() wywołany przy
-// zamknięciu modala nad innym modalem nie może zamknąć tego pod spodem.
-let popsToConsume = 0;
-
-function handlePopState() {
-  if (popsToConsume > 0) {
-    popsToConsume--;
-    return;
-  }
-  const top = modalStack[modalStack.length - 1];
-  if (top) {
-    top.closedByPop = true;
-    top.close();
-  }
-}
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -37,6 +18,7 @@ export default function ModalShell({
   z = 'z-50',
   overlayTint = 'bg-black/50',
   sheet = true,
+  historia = true,
 }) {
   const panelRef = useRef(null);
   const onCloseRef = useRef(onClose);
@@ -46,22 +28,12 @@ export default function ModalShell({
 
   // Historia: otwarcie modala odkłada wpis, „wstecz" go zamyka; zamknięcie
   // w inny sposób (X, Escape, tło) konsumuje odłożony wpis przez history.back().
+  // `historia={false}`: bez wpisu — dla dialogu pokazywanego w trakcie
+  // zablokowanej nawigacji, gdy router sam przestawia historię.
   useEffect(() => {
-    const entry = { close: () => onCloseRef.current(), closedByPop: false };
-    modalStack.push(entry);
-    if (modalStack.length === 1) window.addEventListener('popstate', handlePopState);
-    window.history.pushState({ modal: true }, '');
-    return () => {
-      modalStack.splice(modalStack.indexOf(entry), 1);
-      if (modalStack.length === 0) window.removeEventListener('popstate', handlePopState);
-      if (!entry.closedByPop) {
-        // Tłumienie potrzebne tylko, gdy pod spodem został inny modal —
-        // przy pustym stosie popstate i tak nic nie zamknie.
-        if (modalStack.length > 0) popsToConsume++;
-        window.history.back();
-      }
-    };
-  }, []);
+    if (!historia) return;
+    return otworzWpisModala(() => onCloseRef.current());
+  }, [historia]);
 
   // Focus: przenieś do pierwszego elementu panelu przy otwarciu,
   // przywróć poprzedni po zamknięciu.
@@ -101,7 +73,7 @@ export default function ModalShell({
   return (
     <div
       className={`fixed inset-0 ${z} flex ${
-        sheet ? 'items-end sm:items-center sm:p-4' : 'items-center p-4'
+        sheet ? 'items-end pt-[env(safe-area-inset-top)] sm:items-center sm:p-4' : 'items-center p-4'
       } justify-center ${overlayTint} backdrop-blur-sm`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onCloseRef.current();
@@ -116,7 +88,7 @@ export default function ModalShell({
         tabIndex={-1}
         onKeyDown={handleKeyDown}
         className={`w-full ${maxWidth} max-h-[95vh] sm:max-h-[90vh] ${
-          sheet ? 'rounded-t-3xl sm:rounded-3xl' : 'rounded-2xl'
+          sheet ? 'rounded-t-3xl sm:rounded-3xl pb-[env(safe-area-inset-bottom)] sm:pb-0' : 'rounded-2xl'
         } bg-white shadow-2xl flex flex-col overflow-hidden outline-none`}
       >
         {children}

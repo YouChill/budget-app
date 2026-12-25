@@ -34,9 +34,9 @@ beforeEach(() => {
   api.dodajDoKolejki.mockImplementation(async (p) => ({ dodane: p.length, pominiete: 0 }));
 });
 
-async function importuj(plik, { onSaved = vi.fn(), onOpenKolejka, onClose = vi.fn(), mapuj } = {}) {
+async function importuj(plik, { onSaved = vi.fn(), onOpenKolejka, mapuj } = {}) {
   const { container } = render(
-    <CSVImport onClose={onClose} osoby={['Paweł', 'Teresa']} onSaved={onSaved} onOpenKolejka={onOpenKolejka} />
+    <CSVImport osoby={['Paweł', 'Teresa']} onSaved={onSaved} onOpenKolejka={onOpenKolejka} />
   );
   fireEvent.change(container.querySelector('input[type="file"]'), {
     target: { files: [new File([plik], 'wyciag.csv', { type: 'text/csv' })] },
@@ -121,13 +121,24 @@ describe('CSVImport → kolejka', () => {
     expect(api.hmacRachunkow).not.toHaveBeenCalled();
   });
 
-  it('„Przejdź do rozliczenia" zamyka kreator i otwiera kolejkę', async () => {
-    const onClose = vi.fn();
+  it('„Przejdź do rozliczenia" otwiera kolejkę', async () => {
     const onOpenKolejka = vi.fn();
-    await importuj(millennium, { onClose, onOpenKolejka });
+    await importuj(millennium, { onOpenKolejka });
     fireEvent.click(await screen.findByText('Przejdź do rozliczenia'));
-    expect(onClose).toHaveBeenCalled();
     expect(onOpenKolejka).toHaveBeenCalled();
+  });
+
+  it('kolejny plik zaczyna od zera — osoba z poprzedniego wyciągu nie przechodzi', async () => {
+    await importuj(millennium);
+    fireEvent.click(await screen.findByText('Importuj kolejny plik'));
+    expect(screen.getByText('Wybierz plik do zaimportowania')).toBeInTheDocument();
+    fireEvent.change(document.querySelector('input[type="file"]'), {
+      target: { files: [new File([millennium], 'drugi.csv', { type: 'text/csv' })] },
+    });
+    await screen.findByText('Dopasuj kolumny do pól');
+    fireEvent.click(screen.getByText('Zapisz do kolejki →'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Musisz wybrać osobę');
+    expect(api.dodajDoKolejki).toHaveBeenCalledTimes(1);
   });
 
   it('kreator nic nie zapisuje w localStorage', async () => {

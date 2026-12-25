@@ -1,0 +1,78 @@
+// Wpisy modali w historii przeglądarki — systemowy „wstecz" (istotny w PWA na
+// telefonie) zamyka modal zamiast zmieniać widok. Współpracuje z React
+// Routerem: wpis modala ma ten sam adres i kolejny numer (idx), więc router
+// widzi cofnięcie modala jako przejście na tę samą stronę.
+
+// Stos otwartych modali współdzielony przez wszystkie instancje — na popstate
+// reaguje wyłącznie modal na szczycie stosu (np. dialog potwierdzenia nad
+// formularzem zamyka się jako pierwszy).
+const stos = [];
+// Licznik popstate'ów do „skonsumowania" — history.back() wywołany przy
+// zamknięciu modala nad innym modalem nie może zamknąć tego pod spodem.
+let doSkonsumowania = 0;
+
+let oczekujace = [];
+
+function onPopState() {
+  if (doSkonsumowania > 0) {
+    doSkonsumowania--;
+    return;
+  }
+  const szczyt = stos[stos.length - 1];
+  if (szczyt) {
+    szczyt.zamknietyWstecz = true;
+    szczyt.zamknij();
+  }
+}
+
+// history.back() jest asynchroniczne: dopóki bieżący wpis należy do modala,
+// cofnięcie jeszcze trwa i zmiana widoku zostałaby cofnięta razem z nim.
+const LIMIT_MS = 500;
+
+function sprawdzOczekujace(wymus = false) {
+  if (oczekujace.length === 0) return;
+  if (!wymus && (stos.length > 0 || window.history.state?.modal)) return;
+  window.removeEventListener('popstate', poPopstate);
+  const doWykonania = oczekujace;
+  oczekujace = [];
+  doWykonania.forEach(fn => fn());
+}
+
+// setTimeout: najpierw router musi obsłużyć ten sam popstate.
+function poPopstate() {
+  setTimeout(() => sprawdzOczekujace(), 0);
+}
+
+/** Odkłada wpis modala; zwraca funkcję sprzątającą przy odmontowaniu. */
+export function otworzWpisModala(zamknij) {
+  const wpis = { zamknij, zamknietyWstecz: false };
+  stos.push(wpis);
+  if (stos.length === 1) window.addEventListener('popstate', onPopState);
+  const stan = window.history.state;
+  window.history.pushState({ ...stan, idx: (stan?.idx ?? 0) + 1, modal: true }, '');
+
+  return () => {
+    stos.splice(stos.indexOf(wpis), 1);
+    if (stos.length === 0) window.removeEventListener('popstate', onPopState);
+    if (!wpis.zamknietyWstecz) {
+      // Tłumienie potrzebne tylko, gdy pod spodem został inny modal —
+      // przy pustym stosie popstate i tak nic nie zamknie.
+      if (stos.length > 0) doSkonsumowania++;
+      window.history.back();
+    }
+  };
+}
+
+/**
+ * Wykonuje `fn`, gdy zamkną się wszystkie modale i ich wpisy znikną
+ * z historii. Do zmiany widoku z wnętrza modala.
+ */
+export function poZamknieciuModali(fn) {
+  if (oczekujace.length === 0) {
+    window.addEventListener('popstate', poPopstate);
+    // Bezpiecznik: gdyby popstate nie nadszedł, nawigacja i tak ma zadziałać.
+    setTimeout(() => sprawdzOczekujace(true), LIMIT_MS);
+  }
+  oczekujace.push(fn);
+  setTimeout(() => sprawdzOczekujace(), 0);
+}
