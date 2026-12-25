@@ -2,6 +2,7 @@ import { supabase, db } from '../lib/supabase';
 import { DEFAULT_KATEGORIE } from '../data/defaultKategorie';
 import { pozycjaZRekordu, brakMigracji014, brakMigracji } from '../lib/importPozycje';
 import { fetchAll } from '../lib/fetchAll';
+import { KOD_STAREGO_TOKENU } from '../lib/fetchSupabase';
 import { biezacyUzytkownik, sprawdzAutora } from '../lib/wlasciciel';
 import { kanonicznyRachunek } from '../lib/odciski';
 
@@ -28,9 +29,7 @@ async function fetchProfile(userId) {
     .eq('id', userId)
     .single();
 
-  if (profileError) {
-    throw profileError;
-  }
+  if (profileError) handleAuthError(profileError);
 
   if (!profile.household_id) {
     throw new Error('Profil użytkownika nie ma przypisanego gospodarstwa (household)');
@@ -121,6 +120,8 @@ function handleAuthError(error) {
     // Notify AuthContext to handle logout with session-expired reason
     window.dispatchEvent(new CustomEvent('auth:session-expired'));
     error.brakSesji = true;
+  } else if (error?.code === KOD_STAREGO_TOKENU) {
+    error.brakSesji = true; // tamtej sesji już nie ma, ale obecna jest dobra
   }
   throw error;
 }

@@ -55,7 +55,7 @@ export function AuthProvider({ children }) {
       return;
     }
     if (id) ostatniRef.current = id;
-    ustawBiezacego(id);
+    ustawBiezacego(id, nowa?.access_token ?? null);
     ustawSesje(nowa);
   }, []);
   // Dopiero po odmontowaniu widoków (isLoading niżej) — inaczej ostrzeżenie

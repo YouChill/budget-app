@@ -16,7 +16,7 @@ vi.mock('../../lib/przeladowanie', () => ({ przeladujStrone: () => zdarzenia.pus
 
 import { AuthProvider, useAuth } from '../AuthContext';
 import { supabase } from '../../lib/supabase';
-import { biezacyUzytkownik, ustawBiezacego } from '../../lib/wlasciciel';
+import { biezacyToken, biezacyUzytkownik, ustawBiezacego } from '../../lib/wlasciciel';
 import { seedDefaultKategorie } from '../../services/api';
 
 const KLUCZ = 'sb-atrapa-auth-token';
@@ -90,6 +90,14 @@ describe('zmiana osoby w karcie', () => {
     expect(screen.getByText('A')).toBeInTheDocument();
     expect(przeladowan()).toBe(0);
   });
+});
+
+it('bieżący token idzie za odświeżeniem i wylogowaniem (#222)', async () => {
+  const nowa = sesja('A', 7200);
+  await zdarzenie('TOKEN_REFRESHED', nowa);
+  expect(biezacyToken()).toBe(nowa.access_token);
+  await act(() => auth.logout());
+  expect(biezacyToken()).toBeNull();
 });
 
 describe('miejsca, których nie objął #211', () => {
