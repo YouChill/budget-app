@@ -124,8 +124,9 @@ def _linie_szacunkow_arkusza(s: SzacunkiArkusza) -> list[str]:
     if not s.godzin_w_arkuszu:
         linie.append("  UWAGA: żadna doba w arkuszu nie ma godzin szacowanych > 0 — sprawdź kolumnę „Godzin szacowanych…”")
     if s.czesciowe:  # pełna lista — te doby mają więcej godzin szacunku, niż podaje arkusz
-        linie.append("  Oznaczone z nadmiarem (cała doba, w arkuszu część godzin): "
-                     + ", ".join(f"{d} ({n:f} h)" for d, n in s.czesciowe.items()))
+        linie.append("  Doby częściowe (nie wiadomo, które godziny; oznaczono wszystkie spoza surowego eksportu): "
+                     + ", ".join(f"{d} (arkusz {n:f} h, oznaczono {s.oznaczone_w_dobie[d]} h)"
+                                 for d, n in s.czesciowe.items()))
     if s.z_surowych:
         linie.append(f"  W całości z surowego eksportu (status z eksportu, arkusz pominięty): {len(s.z_surowych)}: "
                      + ", ".join(_zakresy_dat(s.z_surowych)))
