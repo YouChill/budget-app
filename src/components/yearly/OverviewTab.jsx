@@ -3,6 +3,7 @@ import {
   AreaChart, Area, PieChart, Pie, Cell, Legend,
 } from 'recharts';
 import { formatCurrency } from '../../utils/calculations';
+import { formatOsKwot } from '../../utils/format';
 import {
   CATEGORY_COLORS,
   TrendUpIcon, TrendDownIcon, WalletIcon, PiggyIcon,
@@ -44,7 +45,7 @@ export default function OverviewTab({
             <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
             <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={{ stroke: '#e2e8f0' }} tickLine={false} />
             <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false}
-              tickFormatter={v => v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v} width={45} />
+              tickFormatter={formatOsKwot} width={45} />
             <Tooltip content={<MonthlyBarTooltip />} />
             <Bar dataKey="przychody" name="Przychody" fill="#10b981" radius={[4, 4, 0, 0]} />
             <Bar dataKey="wydatki" name="Wydatki" fill="#f43f5e" radius={[4, 4, 0, 0]} />
@@ -65,7 +66,7 @@ export default function OverviewTab({
             <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
             <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={{ stroke: '#e2e8f0' }} tickLine={false} />
             <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false}
-              tickFormatter={v => v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v} width={45} />
+              tickFormatter={formatOsKwot} width={45} />
             <Tooltip content={<AreaTooltip />} />
             <Area type="monotone" dataKey="savings" name="Oszczędności" stroke="#6366f1" strokeWidth={2}
               fill="url(#savingsGradient)" />

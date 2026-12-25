@@ -6,6 +6,15 @@ export const formatDate = (dateString) => {
   return date.toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric' });
 };
 
+// Etykieta osi kwot na wykresach (#195): poniżej 1000 pełna kwota, od 1000
+// w tysiącach („1,5k"), tak samo dla ujemnych. Do dwóch miejsc po przecinku,
+// żeby podziałka 1250 nie wyszła jako „1,3k".
+export const formatOsKwot = (kwota) => {
+  const wTysiacach = Math.abs(kwota) >= 1000;
+  const liczba = (wTysiacach ? kwota / 1000 : kwota).toLocaleString('pl-PL', { maximumFractionDigits: 2 });
+  return wTysiacach ? `${liczba}k` : liczba;
+};
+
 // Nagłówek grupy dziennej na liście transakcji, np. "czwartek, 10 lipca"
 export const formatDayHeader = (dateString) => {
   const date = new Date(dateString);

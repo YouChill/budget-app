@@ -3,6 +3,7 @@ import {
   PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer,
   BarChart, Bar, XAxis, YAxis, CartesianGrid
 } from 'recharts';
+import { formatOsKwot } from '../utils/format';
 
 // ============================================
 // PALETA KOLORÓW DLA KATEGORII
@@ -329,9 +330,7 @@ export default function CategoryCharts({
                 tick={{ fontSize: 11, fill: '#94a3b8' }}
                 axisLine={false}
                 tickLine={false}
-                tickFormatter={(v) =>
-                  `${(v / 1000).toFixed(v >= 1000 ? 1 : 0)}${v >= 1000 ? 'k' : ''}`
-                }
+                tickFormatter={formatOsKwot}
                 width={45}
               />
               <Tooltip content={<CustomBarTooltip />} />
