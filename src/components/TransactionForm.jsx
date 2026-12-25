@@ -22,7 +22,7 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
         kwota: String(editData.kwota || ''),
         kategoria: editData.kategoria || '',
         podkategoria: editData.podkategoria || '',
-        osoba: editData.osoba || osoby[0] || '',
+        osoba: editData.osoba || '',
         komentarz: editData.komentarz || ''
       };
     }
@@ -40,8 +40,9 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
   const [brakOsoby, setBrakOsoby] = useState(false);
 
   // Formularz otwarty bez sieci nie zna jeszcze osób. Domyślną ustawiamy, gdy
-  // słownik dojdzie — tylko jeśli żadna nie jest wybrana.
-  if (!formData.osoba && osoby.length > 0) {
+  // słownik dojdzie — tylko w nowej transakcji i jeśli żadna nie jest wybrana.
+  // Edytowanej bez osoby nie przypisujemy po cichu nikomu (#198).
+  if (!isEditMode && !formData.osoba && osoby.length > 0) {
     setFormData(prev => ({ ...prev, osoba: osoby[0] }));
   }
 
@@ -198,11 +199,17 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
                 </button>
               ))}
             </div>
-            {brakOsoby && !formData.osoba && (
-              <p role="alert" className="mt-2 text-sm text-rose-600">
-                Transakcja musi mieć osobę. Dodaj ją w Ustawieniach → Osoby albo poczekaj na połączenie z siecią.
+            {!formData.osoba && (brakOsoby ? (
+              <p key="blad" role="alert" className="mt-2 text-sm text-rose-600">
+                {osoby.length > 0
+                  ? 'Wybierz osobę, żeby zapisać transakcję.'
+                  : 'Transakcja musi mieć osobę. Dodaj ją w Ustawieniach → Osoby albo poczekaj na połączenie z siecią.'}
               </p>
-            )}
+            ) : isEditMode && (
+              <p key="podpowiedz" className="mt-2 text-sm text-amber-700">
+                Ta transakcja nie ma osoby. Wybierz ją przed zapisaniem.
+              </p>
+            ))}
           </div>
           
           {/* Komentarz */}

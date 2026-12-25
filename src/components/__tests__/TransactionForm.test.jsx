@@ -66,3 +66,40 @@ describe('TransactionForm — słowniki po otwarciu', () => {
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ osoba: 'Ala' }));
   });
 });
+
+describe('TransactionForm — edycja transakcji bez osoby', () => {
+  const bezOsoby = { id: 't', data: '2026-12-01', typ: 'Wydatek', kwota: 7, kategoria: 'Jedzenie', podkategoria: 'Zakupy', osoba: null, komentarz: '' };
+  const zadnaNieZaznaczona = () => ['Ala', 'Ola'].forEach(osoba =>
+    expect(screen.getByRole('button', { name: osoba })).not.toHaveClass('bg-indigo-500'));
+
+  it('żadna osoba nie jest zaznaczona, formularz prosi o wybór i bez niego nie zapisuje', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = otworz({ editData: bezOsoby });
+    zadnaNieZaznaczona();
+    expect(screen.getByText(/Ta transakcja nie ma osoby/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/Komentarz/), 'nowy');
+    await wyslij(user, /Zapisz zmiany/);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Wybierz osobę');
+    zadnaNieZaznaczona();
+
+    await user.click(screen.getByRole('button', { name: 'Ola' }));
+    expect(screen.queryByText(/Ta transakcja nie ma osoby/)).not.toBeInTheDocument();
+    await wyslij(user, /Zapisz zmiany/);
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ osoba: 'Ola', komentarz: 'nowy' }));
+  });
+
+  it('słownik osób, który dojdzie później, też niczego nie zaznacza', () => {
+    const { zmien } = otworz({ osoby: [], editData: bezOsoby });
+    zmien({ editData: bezOsoby });
+    zadnaNieZaznaczona();
+  });
+
+  it('nowa transakcja nadal ma domyślną osobę', () => {
+    otworz();
+    zaznaczona('Ala');
+    expect(screen.queryByText(/nie ma osoby/)).not.toBeInTheDocument();
+  });
+});
