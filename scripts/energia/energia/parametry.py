@@ -53,6 +53,37 @@ KLUCZ_FAKTURY_BEZ_NUMERU = ("typ", "data_wystawienia", "okres_od", "okres_do")
 PL = ZoneInfo(STREFA)
 
 
+# wartości, po których widać wiersz przepisany z szablonu (#197)
+ROK_SZABLONU = 2000
+NUMER_SZABLONU = "XX/0000/0000"
+ZERO_TO_SZABLON = {"koszt_netto", "zuzycie_bazowe_kwh", "cena_kwh_brutto", "cena_t_brutto",
+                   "szer_geo", "dl_geo"}
+
+
+def _pola_z_szablonu(w: dict) -> list[str]:
+    """Pola surowego wiersza TOML, w których została wartość z parametry.example.toml."""
+    def z_szablonu(k: str, v) -> bool:
+        if isinstance(v, date):  # także datetime
+            return v.year == ROK_SZABLONU
+        if k in ("rok", "rok_bazowy"):
+            return v == ROK_SZABLONU
+        if isinstance(v, str):
+            return v.strip() in ("…", NUMER_SZABLONU)
+        return k in ZERO_TO_SZABLON and v == 0
+    return [k for k, v in w.items() if z_szablonu(k, v)]
+
+
+def opis_klucza(tabela: str, w: dict) -> str:
+    """Klucz naturalny wiersza do raportu — bez kwot."""
+    if tabela == "inwestycja":
+        return "pola: " + ", ".join(w)
+    if tabela == "faktury":
+        if w.get("numer"):
+            return f"numer {w['numer']}"
+        return "bez numeru: " + ", ".join(f"{k} {w[k]}" for k in KLUCZ_FAKTURY_BEZ_NUMERU if w.get(k))
+    return ", ".join(f"{k} {w[k]}" for k in TABELE[tabela].on_conflict.split(",")[1:])
+
+
 def _wartosc(tabela: str, kolumna: str, v):
     """TOML → JSON dla PostgREST. Czas bez strefy w zmiany_ustawien = Europe/Warsaw."""
     if isinstance(v, float):
@@ -102,6 +133,10 @@ def wczytaj(sciezka: Path | str) -> dict[str, list[dict]]:
                 raise BladFormatu(f"{sciezka}: [[zmiany_ustawien]] nr {i}: parametry to tabela TOML, np. {{ obnizenie_k = 5 }}")
             if nazwa == "faktury" and isinstance(w.get("numer"), str) and not w["numer"].strip():
                 raise BladFormatu(f"{sciezka}: [[faktury]] nr {i}: pusty numer — pomiń pole zamiast \"\"")
+            szablon = _pola_z_szablonu(w)
+            if szablon:
+                raise BladFormatu(f"{sciezka}: [{nazwa}] nr {i}: wartości z szablonu w polach {szablon} — "
+                                  "wpisz prawdziwe albo usuń całą sekcję")
             wiersze.append({k: _wartosc(nazwa, k, v) for k, v in w.items()})
         _sprawdz_duplikaty(sciezka, nazwa, wiersze)
         wynik[nazwa] = wiersze

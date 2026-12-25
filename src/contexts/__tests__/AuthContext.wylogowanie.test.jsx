@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useLayoutEffect } from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 
@@ -34,7 +34,9 @@ const zostaw = () => localStorage.getItem(KLUCZ);
 let auth, serwer;
 function Sonda({ onAuth }) {
   const stan = useAuth();
-  useEffect(() => onAuth(stan));
+  // Layout effect: razem z ekranem. Zwykły efekt przychodzi później i test
+  // potrafił wywołać `logout` z renderu sprzed zalogowania.
+  useLayoutEffect(() => onAuth(stan));
   return <p>{stan.isLoading ? 'ładowanie' : stan.user?.id ?? 'wylogowany'}</p>;
 }
 const operacja = (userId) => addToQueue({ action: 'deleteTransakcja', userId, payload: { id: 'x' } });

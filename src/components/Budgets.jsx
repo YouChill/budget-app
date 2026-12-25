@@ -1,6 +1,7 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import * as api from '../services/api';
 import ConfirmDialog from './ConfirmDialog';
+import { useBudzetyRoku } from '../hooks/useBudzetyRoku';
 import { useToast } from '../contexts/ToastContext';
 import { logger } from '../utils/logger';
 
@@ -32,28 +33,16 @@ export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = 
     notatki: '',
   });
 
-  const [allBudgets, setAllBudgets] = useState([]);
-  const [isLoadingAll, setIsLoadingAll] = useState(false);
+  // Wszystkie budżety dla roku z formularza (do widoku zarządzania)
+  const {
+    budzety: allBudgets,
+    isLoading: isLoadingAll,
+    blad: bladPobrania,
+    refresh: fetchAllBudgets,
+  } = useBudzetyRoku(form.rok);
   const [isSaving, setIsSaving] = useState(false);
   const [confirmOverride, setConfirmOverride] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(null);
-
-  // Pobierz wszystkie budżety dla roku (do widoku zarządzania)
-  const fetchAllBudgets = async () => {
-    setIsLoadingAll(true);
-    try {
-      const data = await api.getAllBudgetsForYear(form.rok);
-      setAllBudgets(Array.isArray(data) ? data : []);
-    } catch (err) {
-      logger.warn('Budgets', 'Nie udało się pobrać budżetów rocznych', err);
-    } finally {
-      setIsLoadingAll(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchAllBudgets();
-  }, [form.rok]);
 
   // Grupowanie budżetów do widoku drzewa: { kategoria+osoba → { yearly, monthly: []} }
   const budgetTree = useMemo(() => {
@@ -342,7 +331,10 @@ export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = 
           </h2>
 
           {Object.keys(budgetTree).length === 0 ? (
-            <p className="text-sm text-gray-400 py-4 text-center">Brak budżetów na ten rok</p>
+            <p className="text-sm text-gray-400 py-4 text-center">
+              {isLoadingAll ? 'Wczytywanie budżetów…'
+                : bladPobrania ? 'Nie udało się pobrać budżetów na ten rok' : 'Brak budżetów na ten rok'}
+            </p>
           ) : (
             <div className="space-y-3">
               {Object.entries(budgetTree).map(([key, entry]) => (

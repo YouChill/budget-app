@@ -16,7 +16,7 @@ Kontrola:
   --dry-run           tylko raport, bez logowania i zapisu
   --raport            zapis raportu także do pliku
 
-Ostatnia linia: WYNIK: OK | ROZBIEŻNOŚCI: N | BŁĄD. Kod wyjścia: 0 = w porządku,
+Ostatnia linia: WYNIK: OK | ROZBIEŻNOŚCI: N | ZAPISANO MIMO ROZBIEŻNOŚCI: N | BŁĄD. Kod wyjścia: 0 = w porządku,
 1 = rozbieżności (bez zapisu), 2 = zły plik lub nieprzeliczalne doby (bez zapisu),
 3 = błąd konfiguracji, Supabase lub sieci.
 
@@ -29,7 +29,6 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import IO
 
 if sys.version_info < (3, 11):
     sys.exit(f"Wymagany Python ≥ 3.11 (jest {sys.version.split()[0]}) — README: brew install python@3.12")
@@ -39,14 +38,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from energia import aquarea, arkusz, elicznik, parametry, raport  # noqa: E402
 from energia.czas import SEMANTYKI  # noqa: E402
 from energia.pliki import BladFormatu, BrakPliku, data, miesiac  # noqa: E402
+from energia.wyjscie import Parser, Wyjscie  # noqa: E402
 
 TABELE_LICZONE = ["licznik_godzinowy", "pompa_dzienna", "odczyty_miesieczne", "taryfy", "faktury",
                   "inwestycja", "ceny_wegla", "instalacja", "zmiany_ustawien"]
 
 
 def argumenty(argv=None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Import historii modułu Prąd (#166)",
-                                formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    p = Parser(description="Import historii modułu Prąd (#166)",
+               formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     p.add_argument("--elicznik", type=Path)
     p.add_argument("--elicznik-godzina", choices=SEMANTYKI, default="poczatek",
                    help="semantyka godzina_od w pliku godzinowym: poczatek (0–23, potwierdzone — domyślnie) "
@@ -123,7 +123,9 @@ def raport_wczytanych(a, d: dict) -> tuple[list[str], int]:
         linie += raport.raport_odczyty(d["odczyty"])
     if "parametry" in d:
         linie += ["", "══ Parametry (TOML) ══"]
-        linie += [f"{t}: {len(w)} wiersz(y)" for t, w in d["parametry"].items()]
+        for t, w in d["parametry"].items():
+            linie.append(f"{t}: {len(w)} wiersz(y)")
+            linie += [f"  {parametry.opis_klucza(t, x)}" for x in w]
     if a.porownaj_elicznik_dziennie:
         l, n = raport.porownaj_elicznik(d["elicznik"], d.get("aquarea"),
                                         arkusz.wczytaj_elicznik_dziennie(a.porownaj_elicznik_dziennie))
@@ -134,18 +136,6 @@ def raport_wczytanych(a, d: dict) -> tuple[list[str], int]:
         linie += l
         rozbieznosci += n
     return linie, rozbieznosci
-
-
-class Wyjscie:
-    """Raport na ekran i (opcjonalnie) do pliku — bez `| tee`, które gubi kod wyjścia."""
-
-    def __init__(self, plik: IO[str] | None = None):
-        self.plik = plik
-
-    def pisz(self, tekst: str, blad: bool = False) -> None:
-        print(tekst, file=sys.stderr if blad else sys.stdout, flush=True)
-        if self.plik:
-            print(tekst, file=self.plik, flush=True)
 
 
 def zapisz(klient, d: dict, wy: Wyjscie, zapisane: dict[str, int]) -> None:
@@ -251,7 +241,9 @@ def uruchom(a: argparse.Namespace, wy: Wyjscie) -> tuple[int, str]:
     if kod:
         return kod, wynik
     kod = importuj(d, wy)
-    return kod, "BŁĄD" if kod else wynik
+    if kod:
+        return kod, "BŁĄD"
+    return 0, f"ZAPISANO MIMO ROZBIEŻNOŚCI: {problemy}" if problemy else "OK"
 
 
 def main(argv=None) -> int:
@@ -260,6 +252,7 @@ def main(argv=None) -> int:
         plik = a.raport.open("w", encoding="utf-8") if a.raport else None
     except OSError as e:
         print(f"BŁĄD: nie da się zapisać raportu {a.raport}: {e.strerror}", file=sys.stderr)
+        print("\nWYNIK: BŁĄD")
         return 2
     wy = Wyjscie(plik)
     try:

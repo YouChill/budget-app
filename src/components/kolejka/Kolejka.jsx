@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../../services/api';
 import * as categoryAI from '../../services/categoryAI';
 import { useToast } from '../../contexts/ToastContext';
@@ -94,11 +94,12 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     return zastosujPropozycje(wiersze, kontekstRef.current, kategorie);
   }, [rules, kategorie]);
 
-  // Najnowsze wartości dla kodu po `await`.
+  // Najnowsze wartości dla kodu po `await`. Layout effect: gotowe razem
+  // z ekranem, zanim przyjdzie następna odpowiedź.
   const propozycjeRef = useRef(zPropozycjami);
   const listaRef = useRef(lista);
-  useEffect(() => { propozycjeRef.current = zPropozycjami; }, [zPropozycjami]);
-  useEffect(() => { listaRef.current = lista; }, [lista]);
+  useLayoutEffect(() => { propozycjeRef.current = zPropozycjami; }, [zPropozycjami]);
+  useLayoutEffect(() => { listaRef.current = lista; }, [lista]);
 
   const zaladuj = useCallback(async () => {
     const przywrocone = new Map();

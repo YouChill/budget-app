@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -13,6 +14,18 @@ FIXTURES = KATALOG / "fixtures"
 @pytest.fixture
 def fixtures() -> Path:
     return FIXTURES
+
+
+@pytest.fixture
+def parametry_wypelnione(tmp_path) -> Path:
+    """Szablon z podmienionymi wartościami — sam szablon jest odrzucany (#197)."""
+    tekst = (KATALOG.parent / "parametry.example.toml").read_text(encoding="utf-8")
+    tekst = tekst.replace("2000", "2021").replace("XX/0000/0000", "TEST/1").replace('"…"', '"opis testowy"')
+    for pole in ("koszt_netto", "zuzycie_bazowe_kwh", "cena_kwh_brutto", "cena_t_brutto"):
+        tekst = re.sub(rf"^{pole} = [0.]+", f"{pole} = 1.5", tekst, flags=re.M)
+    p = tmp_path / "parametry_test.toml"
+    p.write_text(tekst, encoding="utf-8")
+    return p
 
 
 def plik_godzinowy(sciezka: Path, doby: dict[date, list[tuple]], semantyka: str = "koniec") -> Path:

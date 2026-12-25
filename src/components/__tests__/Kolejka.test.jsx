@@ -174,7 +174,8 @@ describe('Kolejka — ostrzeżenie o niezatwierdzonych zmianach', () => {
     fireEvent.click(screen.getByText('Zatwierdź 2'));
     await waitFor(() => expect(screen.queryByDisplayValue('BIEDRONKA 123')).not.toBeInTheDocument());
     expect(screen.getByDisplayValue(/XYZ/)).toBeInTheDocument();
-    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+    // Efekt zgłaszający zmianę przychodzi chwilę po zniknięciu wiersza.
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
     expect(ostrzega()).toBe(false);
   });
 
@@ -235,7 +236,7 @@ describe('Kolejka — ostrzeżenie o niezatwierdzonych zmianach', () => {
     wBazie = [D.play]; // Biedronkę rozliczono gdzie indziej
     fireEvent.click(screen.getByRole('button', { name: 'Wyklucz operację z 2026-10-05' }));
     await waitFor(() => expect(screen.queryByDisplayValue('BIEDRONKA 123')).not.toBeInTheDocument());
-    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
   });
 
   const dodajRegule = (fraza) => {
