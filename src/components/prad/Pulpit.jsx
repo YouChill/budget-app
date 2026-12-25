@@ -1,14 +1,14 @@
 import { Link } from 'react-router';
-import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ReferenceLine, Tooltip, XAxis, YAxis } from 'recharts';
 import * as api from '../../services/energia';
-import { formatCurrency } from '../../utils/calculations';
+import { useOffline } from '../../hooks/useOffline';
 import { formatOsKwot } from '../../utils/format';
 import { NAWIGACJA } from '../../nawigacja/konfiguracja';
 import Ikona from '../../nawigacja/ikony';
 import { ciagMiesiecy, ileDni, irr, oddanieMiesiaca, okresyFaktur, pelnyMiesiac, poborMiesiaca, stanZwrotu, sumaZnanych } from './obliczenia';
-import { KOLORY, dataPl, kwh, liczba, miesiacRok, okresPl, zl } from './format';
+import { KOLORY, dataPl, kwh, kwota, liczba, miesiacRok, okresPl, zl } from './format';
 import { useDanePradu } from './useDanePradu';
-import { Dymek, Kafelek, Karta, Legenda, MARGINES, OS, PustyStan, SIATKA, Stan, Szczegoly, Tabela, Znacznik } from './wspolne';
+import { Dymek, Kafelek, Karta, Legenda, MARGINES, OS, PustyStan, SIATKA, Stan, Szczegoly, Tabela, Wykres, Znacznik } from './wspolne';
 
 const NIESWIEZE_DNI = 14;
 
@@ -25,8 +25,8 @@ function KafelekZwrotu({ p, stan, horyzont }) {
 
 function KafelekSalda({ p, stan }) {
   if (stan.stan === 'zwrocona') {
-    const { kwota, rok, prognoza } = stan.zysk;
-    return <Kafelek tytul="Zysk po zwrocie" wartosc={zl(kwota)} opis={`na koniec ${rok}${prognoza ? ', prognoza' : ''}`} />;
+    const { kwota: zysk, rok, prognoza } = stan.zysk;
+    return <Kafelek tytul="Zysk po zwrocie" wartosc={zl(zysk)} opis={`na koniec ${rok}${prognoza ? ', prognoza' : ''}`} />;
   }
   const szacowane = p.lat_prognozy_w_historii;
   return (
@@ -51,7 +51,7 @@ function Naglowek({ p, model }) {
   );
 }
 
-const zostalo = (kwota) => (kwota < 0 ? `zysk ${liczba(-kwota)}` : liczba(kwota));
+const zostalo = (ile) => (ile < 0 ? `zysk ${liczba(-ile)}` : liczba(ile));
 
 function Zwrot({ model }) {
   const ostatni = model.filter(w => !w.czy_prognoza).at(-1)?.rok;
@@ -68,22 +68,22 @@ function Zwrot({ model }) {
   return (
     <Karta tytul="Zwrot rok po roku" opis={ostatni ? `Pełne dane do ${ostatni} r. Jasne słupki to prognoza` : 'Nie ma jeszcze pełnego roku danych, wszystkie lata to prognoza'}>
       <Legenda pozycje={[{ nazwa: 'Oszczędność w roku', kolor: KOLORY.pobor }, { nazwa: 'Prognoza', kolor: KOLORY.pobor, blady: true }]} />
-      <ResponsiveContainer width="100%" height={200}>
+      <Wykres opis="Oszczędność w kolejnych latach, dane i prognoza" wysokosc={200}>
         <BarChart data={model} margin={MARGINES}>
           {osie}
           <Bar dataKey="oszczednosc" maxBarSize={24} radius={[4, 4, 0, 0]}>
             {model.map(w => <Cell key={w.rok} fill={KOLORY.pobor} fillOpacity={w.czy_prognoza ? 0.35 : 1} />)}
           </Bar>
         </BarChart>
-      </ResponsiveContainer>
+      </Wykres>
       <div className="mt-6"><Legenda pozycje={[{ nazwa: 'Zostało do zwrotu (poniżej zera: zysk)', kolor: KOLORY.oddanie, linia: true }]} /></div>
-      <ResponsiveContainer width="100%" height={200}>
+      <Wykres opis="Kwota do zwrotu na koniec kolejnych lat" wysokosc={200}>
         <LineChart data={model} margin={MARGINES}>
           {osie}
           {ostatni && <ReferenceLine x={ostatni} stroke="#64748b" strokeDasharray="6 4" label={{ value: 'prognoza →', position: 'insideTopLeft', fontSize: 11, fill: '#64748b' }} />}
           <Line dataKey="pozostalo" stroke={KOLORY.oddanie} strokeWidth={2} dot={{ r: 3, fill: KOLORY.oddanie }} />
         </LineChart>
-      </ResponsiveContainer>
+      </Wykres>
       <Szczegoly>
         <p className="text-xs text-gray-500">Kwoty w zł, „Razem” i „Zostało” na koniec roku.</p>
         <Tabela naglowki={['Rok', 'Oszczędność', 'Razem', 'Zostało']} wiersze={model.map(w => ({
@@ -121,7 +121,7 @@ function Ostatnio({ miesieczne, faktury }) {
       {m && <OstatniMiesiac m={m} />}
       {okres && (
         <Karta tytul="Ostatni rachunek" opis={okresPl(okres.od, okres.do)}>
-          <p className="text-2xl font-bold text-gray-800">{okres.koszt === null ? 'brak kwoty' : formatCurrency(okres.koszt)}</p>
+          <p className="text-2xl font-bold text-gray-800">{kwota(okres.koszt)}</p>
         </Karta>
       )}
     </div>
@@ -148,19 +148,30 @@ function StanDanych({ stan }) {
 
 // Telefon: widoki modułu, których nie ma w dolnym pasku.
 const WEJSCIA = NAWIGACJA.moduly.find(m => m.id === 'prad').pozycje.filter(p => !NAWIGACJA.dolny.some(d => d.id === p.id));
-const Przejscia = () => (
-  <nav aria-label="Pozostałe widoki modułu Prąd" className="lg:hidden">
-    <ul className="grid grid-cols-2 gap-3">
-      {WEJSCIA.map(p => (
-        <li key={p.id} className="only:col-span-2">
-          <Link to={p.sciezka} className="flex items-center gap-2 min-h-14 rounded-2xl bg-white/80 border border-gray-100 shadow-sm px-3 text-sm font-medium text-gray-700">
-            <span className="text-indigo-600"><Ikona nazwa={p.id} /></span>{p.etykieta}
-          </Link>
-        </li>
-      ))}
-    </ul>
-  </nav>
-);
+const WEJSCIE = 'flex items-center gap-2 min-h-14 rounded-2xl bg-white/80 border border-gray-100 shadow-sm px-3 text-sm font-medium';
+
+function Przejscia() {
+  const { isOffline } = useOffline();
+  return (
+    <nav aria-label="Pozostałe widoki modułu Prąd" className="lg:hidden">
+      <ul className="grid grid-cols-2 gap-3">
+        {WEJSCIA.map(p => (
+          <li key={p.id} className="only:col-span-2">
+            {isOffline && p.offline === false ? (
+              <a role="link" aria-disabled="true" aria-label={`${p.etykieta} — niedostępne offline`} title="Niedostępne offline" className={`${WEJSCIE} text-gray-300`}>
+                <Ikona nazwa={p.id} />{p.etykieta}
+              </a>
+            ) : (
+              <Link to={p.sciezka} className={`${WEJSCIE} text-gray-700`}>
+                <span className="text-indigo-600"><Ikona nazwa={p.id} /></span>{p.etykieta}
+              </Link>
+            )}
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
 
 const BrakModelu = () => (
   <Karta tytul="Zwrot inwestycji">

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { DZIS, modelZwrotu, odpowiedziBazy } from '../../../test/atrapaEnergii';
@@ -99,6 +99,42 @@ describe('Pulpit', () => {
     expect(within(nav).getAllByRole('link').map(l => l.getAttribute('href'))).toEqual(['/prad/zuzycie', '/prad/pompa', '/prad/dziennik', '/prad/taryfy']);
   });
 
+  it('bez sieci wejścia są wyszarzone i nie prowadzą nigdzie', async () => {
+    renderuj('prad-pulpit');
+    await screen.findByRole('link', { name: 'Zużycie' });
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    const link = screen.getByRole('link', { name: 'Zużycie — niedostępne offline' });
+    expect(link).toHaveAttribute('aria-disabled', 'true');
+    expect(link).not.toHaveAttribute('href');
+    vi.restoreAllMocks();
+  });
+
+  it('ostatni rachunek: najnowszy okres z sumą dokumentów, bez prognozy', async () => {
+    baza.wiersze.faktury = [
+      { id: 'p', typ: 'prognoza', okres_od: '2026-11-01', okres_do: '2026-11-30', kwota_brutto: 777 },
+      { id: 'k', typ: 'korekta', okres_od: '2026-10-01', okres_do: '2026-10-31', kwota_brutto: -1000.5 },
+      { id: 'f', typ: 'rozliczeniowa', okres_od: '2026-10-01', okres_do: '2026-10-31', kwota_brutto: 3000 },
+      { id: 's', typ: 'rozliczeniowa', okres_od: '2026-09-01', okres_do: '2026-09-30', kwota_brutto: 1 },
+    ];
+    renderuj('prad-pulpit');
+    const karta = (await screen.findByRole('heading', { name: 'Ostatni rachunek' })).closest('section');
+    expect(tekst(karta)).toBe('Ostatni rachunek01.10.2026 – 31.10.20261 999,50 zł');
+  });
+
+  it('niepełne lata sprzed ostatniego roku danych są podane przy kwocie', async () => {
+    baza.wiersze.model_zwrotu_podsumowanie = [{ ...baza.wiersze.model_zwrotu_podsumowanie[0], lat_prognozy_w_historii: 2 }];
+    renderuj('prad-pulpit');
+    expect(await kafelek('Zostało do zwrotu')).toContain('stan na koniec 2025, lata oszacowane: 2');
+  });
+
+  it('stan danych: źródło bez danych i przeterminowane w przypomnieniu, świeże nie', async () => {
+    baza.wiersze.pompa_dzienna = [];
+    renderuj('prad-pulpit');
+    expect(await screen.findByText(/Brak danych z ostatnich 14 dni: Aquarea, Pogoda\./)).toBeInTheDocument();
+    expect(tekst(screen.getByText('brak danych').closest('li'))).toBe('Aquarea: brak danych');
+  });
+
   it('są odczyty, brak inwestycji: instrukcja zamiast kafelków, reszta działa', async () => {
     baza.wiersze.model_zwrotu = [];
     baza.wiersze.model_zwrotu_podsumowanie = [];
@@ -135,7 +171,86 @@ describe('Zużycie', () => {
   });
 });
 
+describe('Zużycie: sumy i rachunki', () => {
+  const m = (miesiac, bil, surowe, saldo) => ({
+    miesiac, zrodlo: 'licznik_godzinowy', pobor_bil_kwh: bil, oddanie_bil_kwh: bil / 2, pobor_kwh: surowe, oddanie_kwh: surowe,
+    saldo_rozliczenia_kwh: saldo, kompletnosc_bil_proc: 100, godziny_szacowane: 0,
+  });
+
+  it('sumy z wartości po bilansowaniu, saldo ze znakiem', async () => {
+    baza.wiersze.v_miesieczne = [m('2026-01-01', 1000, 7777, 600.4), m('2026-02-01', 500, 8888, -900)];
+    renderuj('prad-zuzycie');
+    expect(await kafelek('Pobór z sieci')).toBe('Pobór z sieci1 500 kWh');
+    expect(await kafelek('Oddanie do sieci')).toBe('Oddanie do sieci750 kWh');
+    expect(await kafelek('Saldo do rozliczenia')).toContain('-300 kWh');
+    expect(tekst(screen.getByRole('row', { name: /^luty/i }))).toBe('luty 500250-900');
+  });
+
+  it('rachunek z modelu: podpis o samej energii, „prognoza" tylko w roku prognozy', async () => {
+    renderuj('prad-zuzycie');
+    const zdanie = async () => tekst(await screen.findByText(/Sama energia według modelu zwrotu, bez opłat stałych/));
+    expect(await zdanie()).toMatch(/cały 2026: 1 700 zł prognoza$/);
+    await userEvent.click(screen.getByRole('button', { name: '2025' }));
+    expect(await zdanie()).toMatch(/cały 2025: 1 610 zł $/);
+  });
+
+  it('okres przez dwa lata widać w obu, w całości', async () => {
+    baza.wiersze.faktury = [{ id: 1, typ: 'rozliczeniowa', okres_od: '2024-11-01', okres_do: '2025-02-28', kwota_brutto: 1234.5 }];
+    renderuj('prad-zuzycie', '/?rok=2024');
+    expect(tekst(await screen.findByRole('row', { name: /01.11.2024/ }))).toContain('1 234,50 zł');
+    await userEvent.click(screen.getByRole('button', { name: '2025' }));
+    expect(tekst(screen.getByRole('row', { name: /01.11.2024/ }))).toContain('1 234,50 zł');
+    expect(screen.queryByRole('row', { name: /luty 2025 brak/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /marzec 2025 brak faktury/ })).toBeInTheDocument();
+  });
+
+  it('przed pierwszą fakturą jedno zdanie zamiast „brak faktury"', async () => {
+    renderuj('prad-zuzycie', '/?rok=2022');
+    expect(tekst(await screen.findByText(/^Faktury od/))).toBe('Faktury od 01.01.2024.');
+    expect(screen.queryByText('brak faktury')).not.toBeInTheDocument();
+  });
+
+  it('prognoza na przyszły rok nie zmienia domyślnego roku', async () => {
+    baza.wiersze.faktury = [...baza.wiersze.faktury, { id: 'p', typ: 'prognoza', okres_od: '2027-01-01', okres_do: '2027-02-28', kwota_brutto: 1 }];
+    renderuj('prad-zuzycie');
+    expect(await screen.findByRole('button', { name: '2026' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: '2027' })).not.toBeInTheDocument();
+  });
+});
+
 describe('Wydajność', () => {
+  it('spadek zużycia na zielono, wzrost na czerwono, brak porównania neutralnie', async () => {
+    const s = baza.wiersze.v_wydajnosc.at(-1);
+    baza.wiersze.v_wydajnosc = [{ ...s, kwh_na_stopniodzien_zmiana_proc: -2, cwu_zmiana_proc: 3 }];
+    const { unmount } = renderuj('prad-wydajnosc');
+    expect(await screen.findByText(/^-2,0% do/)).toHaveClass('text-emerald-700');
+    expect(screen.getByText(/^\+3,0% do/)).toHaveClass('text-rose-700');
+    unmount();
+    baza.wiersze.v_wydajnosc = [{ ...s, kwh_na_stopniodzien_zmiana_proc: null, cwu_zmiana_proc: null }];
+    renderuj('prad-wydajnosc');
+    for (const opis of await screen.findAllByText(/za mało danych do porównania/)) expect(opis).toHaveClass('text-gray-500');
+  });
+
+  it('niepełność pompy według jej danych, nie pogody', async () => {
+    const s = baza.wiersze.v_wydajnosc.at(-1);
+    baza.wiersze.v_wydajnosc = [
+      { ...s, sezon_od: '2024-07-01', sezon: '2024/25', kompletnosc_pompy_proc: 95, wskaznik_pelny_sezon: false },
+      { ...s, sezon_od: '2025-07-01', sezon: '2025/26', kompletnosc_pompy_proc: 94.9, wskaznik_pelny_sezon: true },
+    ];
+    renderuj('prad-wydajnosc');
+    const karta = (await screen.findByRole('heading', { name: 'Ogrzewanie i CWU' })).closest('section');
+    expect(within(karta).getAllByRole('row').slice(1).map(w => w.cells[0].textContent)).toEqual(['2025/26niepełny', '2024/25']);
+  });
+
+  it('wykresy mają opis dla czytników ekranu', async () => {
+    renderuj('prad-wydajnosc');
+    await screen.findByText('Ogrzewanie i CWU');
+    expect(screen.getAllByRole('figure').map(w => w.getAttribute('aria-label'))).toEqual([
+      'Zużycie na stopniodzień, sezon do sezonu', 'Zużycie na ogrzewanie i CWU w sezonach, kWh',
+      'Produkcja z 1 kWp na nasłonecznienie, sezon do sezonu', 'Oddanie z 1 kWp na nasłonecznienie, sezon do sezonu',
+    ]);
+  });
+
   it('produkcja i oddanie na osobnych wykresach, sezon z pełną produkcją tylko w pierwszym', async () => {
     renderuj('prad-wydajnosc');
     const karta = async (tytul) => (await screen.findByRole('heading', { name: tytul })).closest('section');
@@ -261,6 +376,15 @@ describe('Taryfy i faktury', () => {
     const okres = (await screen.findByText('84,50 zł', { normalizer: (t) => t.replace(/\s/g, ' ') })).closest('li');
     expect(okres).toHaveTextContent('dokumenty: 2');
     expect(baza.zapisy[0][2]).toMatchObject({ typ: 'korekta', kwota_brutto: -10.5, numer: null, zuzycie_kwh: null, data_wystawienia: DZIS });
+  });
+
+  it('prognoza jest na liście z oznaczeniem, poza kosztem okresu', async () => {
+    baza.wiersze.faktury = [...baza.wiersze.faktury, { id: 'p', typ: 'prognoza', numer: 'P1', data_wystawienia: '2026-10-05', okres_od: '2026-10-01', okres_do: '2026-10-31', kwota_brutto: 500 }];
+    renderuj('prad-taryfy');
+    const okres = (await screen.findAllByText(/01.10.2026/))[0].closest('li');
+    expect(tekst(okres)).toContain('dokumenty: 195,00 zł');
+    const prognozy = screen.getByRole('heading', { name: 'Prognozy, nie wchodzą do kosztów' }).nextElementSibling;
+    expect(tekst(prognozy)).toContain('Prognoza P1 01.10.2026 – 31.10.2026');
   });
 
   it('walidacja faktury i taryfy przed zapisem', async () => {

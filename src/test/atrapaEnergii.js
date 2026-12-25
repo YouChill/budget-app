@@ -139,6 +139,7 @@ const wydajnosc = sezony.map((s, i) => {
   const jest = poprz.length > 0;
   return {
     sezon_od: s.sezon_od, sezon: s.sezon, wskaznik_pelny_sezon: s.wskaznik_pelny_sezon,
+    kompletnosc_pompy_proc: (100 * w.length) / 365,
     ogrzewanie_kwh: s.ogrzewanie_kwh, cwu_kwh: s.cwu_kwh, cwu_dni_porown: poprz.length, udzial_cwu_proc: (100 * s.cwu_kwh) / (s.cwu_kwh + s.ogrzewanie_kwh),
     kwh_na_stopniodzien: hdd(w), kwh_na_stopniodzien_porown: jest ? hdd(w) : null, kwh_na_stopniodzien_poprz: jest ? hdd(poprz) : null,
     kwh_na_stopniodzien_zmiana_proc: jest ? zmiana(hdd(w), hdd(poprz)) : null, pompa_dni_porown: poprz.length,

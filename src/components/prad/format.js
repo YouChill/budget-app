@@ -9,6 +9,8 @@ export const liczba = (n, miejsca = 0) =>
   n == null ? '—' : Number(n).toLocaleString('pl-PL', { minimumFractionDigits: miejsca, maximumFractionDigits: miejsca, useGrouping: 'always' });
 // Podziałka osi: do dwóch miejsc, bez zaokrąglania 0,25 do 0,3.
 export const naOsi = (n) => n.toLocaleString('pl-PL', { maximumFractionDigits: 2, useGrouping: 'always' });
+export const naOsiTemperatury = (n) => `${naOsi(n)}°`;
+export const kwota = (n) => (n == null ? 'brak kwoty' : `${liczba(n, 2)} zł`);
 export const zl = (n) => (n == null ? '—' : `${liczba(n)} zł`);
 export const kwh = (n, miejsca = 0) => (n == null ? '—' : `${liczba(n, miejsca)} kWh`);
 export const zeZnakiem = (n, miejsca = 0) => (n == null ? '—' : `${n > 0 ? '+' : ''}${liczba(n, miejsca)}`);

@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis } from 'recharts';
+import { CartesianGrid, Line, LineChart, ReferenceLine, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis } from 'recharts';
 import * as api from '../../services/energia';
 import { czasWarszawski, ekstrapolacja, uzupelnijDni } from './obliczenia';
-import { KOLORY, dataPl, dzienKrotko, kwh, liczba, naOsi } from './format';
+import { KOLORY, dataPl, dzienKrotko, kwh, liczba, naOsi, naOsiTemperatury } from './format';
 import { useDanePradu } from './useDanePradu';
-import { Dymek, Karta, Legenda, MARGINES, OS, Przelacznik, PustyStan, SIATKA, Stan, Tabela, Znacznik } from './wspolne';
+import { Dymek, Karta, Legenda, MARGINES, OS, Przelacznik, PustyStan, SIATKA, Stan, Tabela, Wykres, Znacznik } from './wspolne';
 
 const PROG_GRZEWCZY_C = 12;
 const jestPompa = (d) => d.ogrzewanie_kwh != null || d.cwu_kwh != null;
@@ -23,11 +23,11 @@ function DzienPoDniu({ sezon, dni, zmiany }) {
   return (
     <>
       <Legenda pozycje={[{ nazwa: 'Ogrzewanie', kolor: KOLORY.ogrzewanie, linia: true }, { nazwa: 'CWU', kolor: KOLORY.cwu, linia: true }, naWykresie.length > 0 && { nazwa: 'Zmiana ustawień', kolor: '#64748b', linia: true }].filter(Boolean)} />
-      <ResponsiveContainer width="100%" height={240}>
+      <Wykres opis="Ogrzewanie i CWU dzień po dniu, kWh" wysokosc={240}>
         <LineChart data={uzupelnijDni(wSezonie, od, koniec)} margin={{ ...MARGINES, top: 20 }}>
           <CartesianGrid {...SIATKA} />
           <XAxis dataKey="data" tickFormatter={dzienKrotko} minTickGap={32} {...OS} axisLine={{ stroke: '#e2e8f0' }} />
-          <YAxis {...OS} axisLine={false} width={34} />
+          <YAxis {...OS} axisLine={false} width={34} tickFormatter={naOsi} />
           <Tooltip content={<Dymek tytul={d => dataPl(d.data)} wiersze={d => [
             { nazwa: 'Ogrzewanie', wartosc: kwh(d.ogrzewanie_kwh, 1), kolor: KOLORY.ogrzewanie },
             { nazwa: 'CWU', wartosc: kwh(d.cwu_kwh, 1), kolor: KOLORY.cwu },
@@ -39,7 +39,7 @@ function DzienPoDniu({ sezon, dni, zmiany }) {
           <Line dataKey="ogrzewanie_kwh" stroke={KOLORY.ogrzewanie} strokeWidth={2} dot={false} />
           <Line dataKey="cwu_kwh" stroke={KOLORY.cwu} strokeWidth={2} dot={false} />
         </LineChart>
-      </ResponsiveContainer>
+      </Wykres>
       {naWykresie.length > 0 && (
         <ol aria-label="Zmiany ustawień na wykresie" className="mt-3 space-y-1 text-sm text-gray-600">
           {naWykresie.map((z, i) => <li key={z.id}><strong>{i + 1}.</strong> {dataPl(z.dzien)} {z.opis}</li>)}
@@ -80,11 +80,11 @@ function Tresc({ sezony, profil, dni, zmiany }) {
       </Karta>
       <Karta tytul="Ogrzewanie a temperatura" opis="Kropka to jeden dzień poniżej 12°C, temperatura z czujnika pompy">
         <Legenda pozycje={legenda} />
-        <ResponsiveContainer width="100%" height={280}>
+        <Wykres opis="Ogrzewanie w zależności od temperatury, punkt na dzień" wysokosc={280}>
           <ScatterChart margin={MARGINES}>
             <CartesianGrid {...SIATKA} />
-            <XAxis type="number" dataKey="temp_pompy_c" domain={[podzialka[0], 12]} ticks={podzialka} tickFormatter={n => `${liczba(n)}°`} {...OS} axisLine={{ stroke: '#e2e8f0' }} />
-            <YAxis type="number" dataKey="ogrzewanie_kwh" {...OS} axisLine={false} width={34} />
+            <XAxis type="number" dataKey="temp_pompy_c" domain={[podzialka[0], 12]} ticks={podzialka} tickFormatter={naOsiTemperatury} {...OS} axisLine={{ stroke: '#e2e8f0' }} />
+            <YAxis type="number" dataKey="ogrzewanie_kwh" {...OS} axisLine={false} width={34} tickFormatter={naOsi} />
             <ZAxis range={[28, 28]} />
             <Tooltip content={<Dymek tytul={d => dataPl(d.data)} wiersze={d => [
               { nazwa: 'Ogrzewanie', wartosc: kwh(d.ogrzewanie_kwh, 1) }, { nazwa: 'Temperatura', wartosc: `${liczba(d.temp_pompy_c, 1)}°C` },
@@ -93,7 +93,7 @@ function Tresc({ sezony, profil, dni, zmiany }) {
               <Scatter key={s.sezon_od} name={s.sezon} data={grzewcze.filter(d => d.sezon_od === s.sezon_od)} fill={KOLORY.sezony[i]} fillOpacity={0.65} isAnimationActive={false} />
             )).reverse()}
           </ScatterChart>
-        </ResponsiveContainer>
+        </Wykres>
       </Karta>
       <Karta tytul="Dzień po dniu">
         <div className="mb-4">
@@ -103,7 +103,7 @@ function Tresc({ sezony, profil, dni, zmiany }) {
       </Karta>
       {profil.length > 0 && <Karta tytul="Profil doby" opis="Średni pobór z sieci w godzinie, dni poniżej 12°C">
         <Legenda pozycje={legenda.map(l => ({ ...l, linia: true }))} />
-        <ResponsiveContainer width="100%" height={220}>
+        <Wykres opis="Średni pobór z sieci w godzinach doby, kWh" wysokosc={220}>
           <LineChart data={godziny} margin={MARGINES}>
             <CartesianGrid {...SIATKA} />
             <XAxis dataKey="godzina" interval={2} tickFormatter={g => `${g}:00`} {...OS} axisLine={{ stroke: '#e2e8f0' }} />
@@ -111,7 +111,7 @@ function Tresc({ sezony, profil, dni, zmiany }) {
             <Tooltip content={<Dymek tytul={g => `${g.godzina}:00–${g.godzina + 1}:00`} wiersze={g => ostatnie.map((s, i) => ({ nazwa: s.sezon, wartosc: kwh(g[s.sezon_od], 2), kolor: KOLORY.sezony[i] }))} />} />
             {ostatnie.map((s, i) => <Line key={s.sezon_od} dataKey={s.sezon_od} stroke={KOLORY.sezony[i]} strokeWidth={2} dot={false} />)}
           </LineChart>
-        </ResponsiveContainer>
+        </Wykres>
       </Karta>}
     </>
   );

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
+import { ResponsiveContainer } from 'recharts';
 import Button from '../Button';
 import { Icons } from '../Icons';
 
@@ -55,6 +56,13 @@ export function Legenda({ pozycje }) {
     </ul>
   );
 }
+
+/** Kontener wykresu; `opis` mówi czytnikom ekranu, co na nim jest. */
+export const Wykres = ({ opis, wysokosc, children }) => (
+  <div role="figure" aria-label={opis}>
+    <ResponsiveContainer width="100%" height={wysokosc}>{children}</ResponsiveContainer>
+  </div>
+);
 
 /** Dymek wykresu: `wiersze(punkt)` → [{ nazwa, wartosc, kolor }]. */
 export function Dymek({ active, payload, tytul, wiersze }) {

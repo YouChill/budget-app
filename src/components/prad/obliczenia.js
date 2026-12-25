@@ -53,6 +53,10 @@ export function irr(przeplywy) {
   return (dol + gora) / 2;
 }
 
+// Dokument „prognoza" to zapowiedź, nie rachunek: nie wchodzi do kosztów.
+const jestRachunkiem = (f) => f.typ !== 'prognoza';
+export const rachunkiBezOkresu = (faktury) => faktury.filter(f => jestRachunkiem(f) && (!f.okres_od || !f.okres_do));
+
 /**
  * Koszt okresu = suma kwot wszystkich dokumentów o tym samym okresie, razem
  * z korektami i notami (decyzja z 2026-12-25). Bez dzielenia na miesiące.
@@ -60,7 +64,7 @@ export function irr(przeplywy) {
  */
 export function okresyFaktur(faktury) {
   const mapa = new Map();
-  for (const f of faktury) {
+  for (const f of faktury.filter(jestRachunkiem)) {
     if (!f.okres_od || !f.okres_do) continue;
     const klucz = `${f.okres_od}/${f.okres_do}`;
     if (!mapa.has(klucz)) mapa.set(klucz, { klucz, od: f.okres_od, do: f.okres_do, dokumenty: [] });
@@ -76,10 +80,15 @@ export function okresyFaktur(faktury) {
     .sort((a, b) => b.od.localeCompare(a.od));
 }
 
-/** Miesiące roku zakończone przed `dzis`, których żaden okres faktur nie dotyka. */
+/** Pierwszy dzień objęty fakturami albo null. */
+export const poczatekFaktur = (okresy) => okresy.map(o => o.od).sort()[0] ?? null;
+
+/** Miesiące roku od pierwszej faktury, zakończone przed `dzis`, bez żadnego okresu faktur. */
 export function miesiaceBezFaktury(okresy, rok, dzis) {
+  const poczatek = poczatekFaktur(okresy);
+  if (!poczatek) return [];
   return Array.from({ length: 12 }, (_, i) => `${rok}-${String(i + 1).padStart(2, '0')}-01`)
-    .filter(m => koniecMiesiaca(m) < dzis && !okresy.some(o => o.od <= koniecMiesiaca(m) && o.do >= m));
+    .filter(m => koniecMiesiaca(m) < dzis && koniecMiesiaca(m) >= poczatek && !okresy.some(o => o.od <= koniecMiesiaca(m) && o.do >= m));
 }
 
 /**

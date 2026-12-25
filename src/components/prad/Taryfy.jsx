@@ -1,15 +1,13 @@
 import { useState } from 'react';
 import * as api from '../../services/energia';
-import { formatCurrency } from '../../utils/calculations';
 import Button from '../Button';
 import FormularzWpisu, { PrzyciskEdycji } from './FormularzWpisu';
-import { okresyFaktur } from './obliczenia';
-import { dataPl, kwh, liczba, okresPl } from './format';
+import { okresyFaktur, rachunkiBezOkresu } from './obliczenia';
+import { dataPl, kwh, kwota, liczba, okresPl } from './format';
 import { useDanePradu } from './useDanePradu';
 import { Karta, Stan } from './wspolne';
 
 const TYPY = { rozliczeniowa: 'Faktura', prognoza: 'Prognoza', korekta: 'Korekta', nota: 'Nota' };
-const kwota = (n) => (n == null ? 'brak kwoty' : formatCurrency(n));
 
 const FAKTURA = {
   tabela: 'faktury',
@@ -62,7 +60,7 @@ function Dokument({ f, onEdytuj }) {
   return (
     <li className="flex items-center justify-between gap-2">
       <span className="flex-1 min-w-0 break-words">
-        {TYPY[f.typ]} {f.numer ?? 'bez numeru'}
+        {TYPY[f.typ]} {f.numer ?? 'bez numeru'}{f.typ === 'prognoza' && f.okres_od && f.okres_do && ` ${okresPl(f.okres_od, f.okres_do)}`}
         <span className="block text-xs text-gray-500">z {dataPl(f.data_wystawienia)}{f.zuzycie_kwh != null && `, ${kwh(f.zuzycie_kwh)}`}</span>
         {f.uwagi && <span className="block text-xs text-gray-500">{f.uwagi}</span>}
       </span>
@@ -73,7 +71,8 @@ function Dokument({ f, onEdytuj }) {
 }
 
 function Faktury({ faktury, onEdytuj }) {
-  const bezOkresu = faktury.filter(f => !f.okres_od || !f.okres_do);
+  const bezOkresu = rachunkiBezOkresu(faktury);
+  const prognozy = faktury.filter(f => f.typ === 'prognoza');
   const lista = (dokumenty) => (
     <ul className="pb-3 pl-3 space-y-1 text-sm text-gray-600">{dokumenty.map(f => <Dokument key={f.id} f={f} onEdytuj={() => onEdytuj(f)} />)}</ul>
   );
@@ -98,6 +97,12 @@ function Faktury({ faktury, onEdytuj }) {
         <>
           <h3 className="mt-4 mb-1 text-sm font-medium text-gray-700">Bez okresu, nie wchodzą do kosztów</h3>
           {lista(bezOkresu)}
+        </>
+      )}
+      {prognozy.length > 0 && (
+        <>
+          <h3 className="mt-4 mb-1 text-sm font-medium text-gray-700">Prognozy, nie wchodzą do kosztów</h3>
+          {lista(prognozy)}
         </>
       )}
     </Karta>

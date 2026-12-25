@@ -31,6 +31,26 @@ it('suma znanych: brak danych to null, nie 0', () => {
   expect(sumaZnanych([null, 2, 0])).toBe(2);
 });
 
+describe('granice „brak faktury"', () => {
+  const okresy = okresyFaktur([f('2025-03-20', '2025-04-15', 1)]);
+  it('od miesiąca pierwszej faktury; miesiąc dotknięty okresem ma fakturę', () => {
+    expect(miesiaceBezFaktury(okresy, 2025, '2025-07-01')).toEqual(['2025-05-01', '2025-06-01']);
+    expect(miesiaceBezFaktury(okresy, 2024, '2025-07-01')).toEqual([]);
+  });
+  it('miesiąc liczy się dopiero po swoim ostatnim dniu', () => {
+    expect(miesiaceBezFaktury(okresy, 2025, '2025-05-31')).toEqual([]);
+    expect(miesiaceBezFaktury(okresy, 2025, '2025-06-01')).toEqual(['2025-05-01']);
+  });
+  it('bez faktur nie ma miesięcy bez faktury', () => {
+    expect(miesiaceBezFaktury([], 2025, '2026-01-01')).toEqual([]);
+  });
+});
+
+it('prognoza nie jest rachunkiem', () => {
+  const prognoza = { ...f('2025-07-01', '2025-07-31', 99), typ: 'prognoza' };
+  expect(okresyFaktur([prognoza, f('2025-06-01', '2025-06-30', 5)]).map(o => o.koszt)).toEqual([5]);
+});
+
 describe('miesiące', () => {
   const licznik = (miesiac, kompletnosc_bil_proc, pobor_bil_kwh = 1) => ({ miesiac, zrodlo: 'licznik_godzinowy', pobor_bil_kwh, kompletnosc_bil_proc });
   it('ciąg bez dziur, bez miesięcy z samą pogodą na brzegach', () => {
@@ -60,6 +80,14 @@ describe('stan zwrotu', () => {
   });
 });
 
+it('oddanie: sezon jest pełny od 95% dni', () => {
+  const doby = (n) => Array.from({ length: n }, (_, i) => ({
+    data: new Date(Date.UTC(2023, 6, 1 + i)).toISOString().slice(0, 10), oddanie_kwh: 1, naslonecznienie_kwh_m2: 1, godziny_brak_odczytu: 0,
+  }));
+  const pelny = (n) => oddaniePv(doby(n), [{ od: '2023-01-01', moc_kw: 1 }], '2023-01-01')[0].pelny;
+  expect([346, 347].map(pelny)).toEqual([false, true]);
+});
+
 describe('fotowoltaika na 1 kWp', () => {
   it('początek: pierwszy pełny miesiąc po uruchomieniu', () => {
     const moce = [{ od: '2021-05-15', moc_kw: 4 }];
@@ -84,6 +112,11 @@ describe('fotowoltaika na 1 kWp', () => {
     ], '2021-06-01');
     expect(wynik.map(s => [s.sezon, s.miesiace, +s.wskaznik.toFixed(6)])).toEqual([['2020/21', 1, 0.8], ['2021/22', 2, 0.8]]);
     expect(wynik[0].autoProc).toBeCloseTo(10, 6);
+  });
+
+  it('produkcja bez pogody zostaje, wskaźnik pusty', () => {
+    const bezPogody = { ...miesiac('2021-07-01', 100, 4, 0.8), naslonecznienie_kwh_m2: null, produkcja_na_naslonecznienie: null };
+    expect(produkcjaPv([bezPogody], '2021-06-01')).toMatchObject([{ produkcja: 320, wskaznik: null, miesiaceWskaznika: 0 }]);
   });
 
   it('miesiąc bez kompletu nasłonecznienia nie wchodzi do wskaźnika, ale do produkcji tak', () => {
