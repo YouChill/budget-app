@@ -174,3 +174,41 @@ export function oddaniePv(dzienne, moce, poczatek) {
     };
   });
 }
+
+// ── Pompa ────────────────────────────────────────────────────────────────────
+
+/** Ciągła oś dat: v_dzienne nie ma wierszy dla dób bez danych. */
+export function uzupelnijDni(wiersze, od, doDnia) {
+  const mapa = new Map(wiersze.map(w => [w.data, w]));
+  return Array.from({ length: ileDni(od, doDnia) + 1 }, (_, i) => {
+    const data = dodajDni(od, i);
+    return mapa.get(data) ?? { data };
+  });
+}
+
+/** `temp` leży poniżej zakresu temperatur, z których powstała krzywa sezonu. */
+export const ekstrapolacja = (sezon, temp) => sezon.regresja_temp_min_c != null && sezon.regresja_temp_min_c > temp;
+
+// ── Czas w strefie Europe/Warsaw (dziennik ustawień) ─────────────────────────
+
+/** Chwila → 'RRRR-MM-DDTGG:MM' czasu warszawskiego (wartość pola datetime-local). */
+export const czasWarszawski = (chwila) =>
+  new Date(chwila).toLocaleString('sv-SE', { timeZone: 'Europe/Warsaw' }).slice(0, 16).replace(' ', 'T');
+
+/** Odwrotność `czasWarszawski`, niezależna od strefy urządzenia. */
+export function chwilaZWarszawy(lokalny) {
+  const cel = Date.parse(`${lokalny}:00Z`);
+  const przesuniecie = (czas) => Date.parse(`${czasWarszawski(czas)}:00Z`) - czas;
+  // Drugi krok poprawia godziny tuż przy zmianie czasu.
+  const przyblizenie = cel - przesuniecie(cel);
+  return new Date(cel - przesuniecie(przyblizenie)).toISOString();
+}
+
+// ── Formularze ───────────────────────────────────────────────────────────────
+
+/** '1 234,56' → 1234.56; puste → null; nieczytelne → NaN. */
+export function liczbaZPola(tekst) {
+  const czysty = String(tekst ?? '').replace(/\s/g, '').replace(',', '.').replace('−', '-');
+  if (czysty === '') return null;
+  return /^-?\d+(\.\d+)?$/.test(czysty) ? Number(czysty) : NaN;
+}

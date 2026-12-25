@@ -47,8 +47,7 @@ describe('konfiguracja nawigacji', () => {
     expect(adresPozycji(POZYCJE[0], okresy)).toBe('/wydatki/miesiac/2026-03');
     expect(pozycjaDlaAdresu('/WYDATKI/BUDZETY').id).toBe('budzety');
     expect(pozycjaDlaAdresu('/wydatki/rokoko')).toBeUndefined();
-    // Do drugiej części #170 te widoki nie istnieją.
-    for (const adres of ['/prad/nieznany', '/prad/pompa', '/prad/dziennik', '/prad/taryfy']) expect(pozycjaDlaAdresu(adres)).toBeUndefined();
+    expect(pozycjaDlaAdresu('/prad/nieznany')).toBeUndefined();
   });
 });
 
@@ -59,7 +58,7 @@ describe('PasekBoczny', () => {
     renderuj(Zwijany, { aktywnaId: 'budzety' });
     expect(nav().getAllByRole('link').map(l => l.getAttribute('aria-label'))).toEqual([
       'Miesiąc', 'Rok', 'Do rozliczenia (5)', 'Budżety', 'Import CSV',
-      'Pulpit', 'Wydajność', 'Zużycie', 'Ustawienia',
+      'Pulpit', 'Wydajność', 'Zużycie', 'Pompa ciepła', 'Dziennik ustawień', 'Taryfy i faktury', 'Ustawienia',
     ]);
     expect(nav().getAllByRole('link', { current: 'page' })).toEqual([nav().getByRole('link', { name: 'Budżety' })]);
   });

@@ -1,18 +1,30 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { DZIS, modelZwrotu, odpowiedziBazy } from '../../../test/atrapaEnergii';
 
 // Prawdziwy serwis i widoki, atrapa dopiero w miejscu klienta Supabase.
-const baza = vi.hoisted(() => ({ wiersze: {}, blad: null }));
+const baza = vi.hoisted(() => ({ wiersze: {}, blad: null, bladZapisu: null, zapisy: [] }));
 vi.mock('../../../lib/supabase', async () => {
   const { mockSupabase } = await import('../../../test/mocks/supabase');
   const odpowiedz = async (nazwa) => (baza.blad
     ? { data: null, error: { message: baza.blad } }
     : { data: baza.wiersze[nazwa] ?? [], error: null, count: baza.wiersze[nazwa]?.length ?? 0 });
+  const zapiszDoBazy = async (nazwa, zapis) => {
+    if (baza.bladZapisu) return { data: null, error: baza.bladZapisu };
+    baza.zapisy.push([nazwa, ...zapis]);
+    if (zapis[0] === 'insert') baza.wiersze[nazwa] = [{ id: 'nowy', ...zapis[1] }, ...baza.wiersze[nazwa]];
+    return { data: [{ id: 'nowy' }], error: null };
+  };
   const zapytanie = (nazwa) => {
-    const q = { then: (ok, zle) => odpowiedz(nazwa).then(ok, zle) };
+    let zapis = null;
+    const q = {
+      then: (ok, zle) => (zapis ? zapiszDoBazy(nazwa, zapis) : odpowiedz(nazwa)).then(ok, zle),
+      insert: (rekord) => { zapis = ['insert', rekord]; return q; },
+      update: (rekord) => { zapis = ['update', rekord]; return q; },
+      delete: () => { zapis = ['delete']; return q; },
+    };
     for (const m of ['select', 'eq', 'gte', 'order', 'limit', 'range']) q[m] = () => q;
     return q;
   };
@@ -20,9 +32,10 @@ vi.mock('../../../lib/supabase', async () => {
 });
 vi.mock('../../../services/api', async (oryginal) => ({ ...(await oryginal()), getUserProfile: async () => ({ household_id: 'h1' }) }));
 
+import { ToastProvider } from '../../../contexts/ToastContext';
 import Prad from '../Prad';
 
-const renderuj = (widok, adres = '/') => render(<MemoryRouter initialEntries={[adres]}><Prad widok={widok} /></MemoryRouter>);
+const renderuj = (widok, adres = '/') => render(<ToastProvider><MemoryRouter initialEntries={[adres]}><Prad widok={widok} /></MemoryRouter></ToastProvider>);
 const tekst = (el) => el.textContent.replace(/\s+/g, ' ');
 const kafelek = async (tytul) => tekst((await screen.findByText(tytul)).parentElement);
 const zModelem = (opcje) => {
@@ -33,6 +46,8 @@ const zModelem = (opcje) => {
 beforeEach(() => {
   baza.wiersze = odpowiedziBazy();
   baza.blad = null;
+  baza.bladZapisu = null;
+  baza.zapisy = [];
   vi.useFakeTimers({ now: new Date(`${DZIS}T12:00:00Z`), toFake: ['Date'] });
 });
 afterEach(() => { vi.useRealTimers(); });
@@ -81,7 +96,7 @@ describe('Pulpit', () => {
   it('wejście na telefonie do widoków spoza dolnego paska', async () => {
     renderuj('prad-pulpit');
     const nav = await screen.findByRole('navigation', { name: 'Pozostałe widoki modułu Prąd' });
-    expect(within(nav).getAllByRole('link').map(l => l.getAttribute('href'))).toEqual(['/prad/zuzycie']);
+    expect(within(nav).getAllByRole('link').map(l => l.getAttribute('href'))).toEqual(['/prad/zuzycie', '/prad/pompa', '/prad/dziennik', '/prad/taryfy']);
   });
 
   it('są odczyty, brak inwestycji: instrukcja zamiast kafelków, reszta działa', async () => {
@@ -147,7 +162,7 @@ it('Wydajność: brak mocy instalacji to instrukcja, nie wykres', async () => {
   expect(screen.queryByText(/nasłonecznienie/)).not.toBeInTheDocument();
 });
 
-describe.each(['prad-pulpit', 'prad-zuzycie', 'prad-wydajnosc'])('%s: stany', (widok) => {
+describe.each(['prad-pulpit', 'prad-zuzycie', 'prad-wydajnosc', 'prad-pompa'])('%s: stany', (widok) => {
   it('nowe gospodarstwo: instrukcja', async () => {
     baza.wiersze = {};
     renderuj(widok);
@@ -165,5 +180,121 @@ describe.each(['prad-pulpit', 'prad-zuzycie', 'prad-wydajnosc'])('%s: stany', (w
     await userEvent.click(screen.getByRole('button', { name: 'Spróbuj ponownie' }));
     expect((await screen.findAllByRole('heading')).length).toBeGreaterThan(1);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+describe('Pompa', () => {
+  it('ekstrapolacja oznaczona tylko tam, gdzie nie było tak zimno', async () => {
+    renderuj('prad-pompa');
+    expect(await screen.findByRole('row', { name: /^2024\/25/ })).toHaveTextContent('ekstrapolacja');
+    expect(screen.getByRole('row', { name: /^2025\/26/ })).not.toHaveTextContent('ekstrapolacja');
+    expect(screen.getByRole('row', { name: /^2026\/27/ })).toHaveTextContent('niepełny');
+  });
+
+  it('za mało dni na krzywą: „—", nie zero', async () => {
+    baza.wiersze.v_sezony = baza.wiersze.v_sezony.map(s => ({ ...s, kwadratowa_kwh_przy_0c: null, kwadratowa_kwh_przy_minus_5c: null, regresja_temp_min_c: null }));
+    renderuj('prad-pompa');
+    expect(tekst(await screen.findByRole('row', { name: /^2025\/26/ }))).toMatch(/^2025\/26 ——/);
+  });
+
+  it('wpis dodany w dzienniku jest znacznikiem na wykresie dziennym', async () => {
+    const { unmount } = renderuj('prad-dziennik');
+    await userEvent.click(await screen.findByRole('button', { name: 'Dodaj' }));
+    const okno = screen.getByRole('dialog');
+    fireEvent.change(within(okno).getByLabelText('Od kiedy'), { target: { value: '2026-10-05T00:30' } });
+    await userEvent.type(within(okno).getByLabelText('Co zmieniono'), 'Nowa zmiana');
+    await userEvent.click(within(okno).getByRole('button', { name: 'Zapisz' }));
+    expect(await screen.findByText('Nowa zmiana')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // 0:30 w Warszawie to jeszcze poprzednia doba w UTC.
+    expect(baza.zapisy).toEqual([['zmiany_ustawien', 'insert', {
+      household_id: 'h1', od: '2026-10-04T22:30:00.000Z', do: null, kategoria: 'krzywa', opis: 'Nowa zmiana', wynik: null,
+    }]]);
+    unmount();
+    renderuj('prad-pompa');
+    const znaczniki = within(await screen.findByRole('list', { name: 'Zmiany ustawień na wykresie' })).getAllByRole('listitem');
+    expect(znaczniki.map(tekst)).toEqual([
+      '1. 05.10.2026 Nowa zmiana', '2. 10.11.2026 Krzywa grzewcza niżej o 2°C', '3. 15.12.2026 Obniżenie nocne o 1°C, 22:00–5:00',
+    ]);
+  });
+});
+
+describe('Dziennik', () => {
+  it('efekt, zastrzeżenia i pusta lista', async () => {
+    const { unmount } = renderuj('prad-dziennik');
+    const wpis = (opis) => tekst(screen.getByText(opis).closest('li'));
+    await screen.findByText('Krzywa grzewcza niżej o 2°C');
+    expect(wpis('Krzywa grzewcza niżej o 2°C')).toContain('-9,6%');
+    expect(wpis('Obniżenie nocne o 1°C, 22:00–5:00')).toMatch(/15.12.2026 – nadal.*za mało danych.*14 przed zmianą i 3 po niej/);
+    expect(wpis('CWU raz na dobę, w południe')).toContain('inne zmiany (1)');
+    unmount();
+    baza.wiersze.zmiany_ustawien = [];
+    renderuj('prad-dziennik');
+    expect(await screen.findByText(/Nie ma jeszcze wpisów/)).toBeInTheDocument();
+  });
+
+  it('edycja: wartości w czasie warszawskim, koniec przed początkiem odrzucony', async () => {
+    renderuj('prad-dziennik');
+    await userEvent.click(await screen.findByRole('button', { name: 'Edytuj: CWU raz na dobę, w południe' }));
+    const okno = screen.getByRole('dialog');
+    expect(within(okno).getByLabelText('Od kiedy')).toHaveValue('2026-01-20T12:00');
+    fireEvent.change(within(okno).getByLabelText(/^Do kiedy/), { target: { value: '2026-01-20T12:00' } });
+    await userEvent.click(within(okno).getByRole('button', { name: 'Zapisz' }));
+    expect(within(okno).getByRole('alert')).toHaveTextContent('Koniec musi być później');
+    expect(baza.zapisy).toEqual([]);
+  });
+});
+
+describe('Taryfy i faktury', () => {
+  const otworz = async (przycisk) => {
+    renderuj('prad-taryfy');
+    await userEvent.click(await screen.findByRole('button', { name: przycisk }));
+    return within(screen.getByRole('dialog'));
+  };
+
+  it('korekta z minusem i przecinkiem trafia do kosztu swojego okresu', async () => {
+    const okno = await otworz('Dodaj fakturę');
+    await userEvent.selectOptions(okno.getByLabelText('Rodzaj'), 'korekta');
+    for (const [pole, value] of [['Okres od', '2026-10-01'], ['Okres do', '2026-10-31']]) fireEvent.change(okno.getByLabelText(new RegExp(`^${pole}`)), { target: { value } });
+    await userEvent.type(okno.getByLabelText(/^Kwota brutto/), '-10,50');
+    await userEvent.click(okno.getByRole('button', { name: 'Zapisz' }));
+    const okres = (await screen.findByText('84,50 zł', { normalizer: (t) => t.replace(/\s/g, ' ') })).closest('li');
+    expect(okres).toHaveTextContent('dokumenty: 2');
+    expect(baza.zapisy[0][2]).toMatchObject({ typ: 'korekta', kwota_brutto: -10.5, numer: null, zuzycie_kwh: null, data_wystawienia: DZIS });
+  });
+
+  it('walidacja faktury i taryfy przed zapisem', async () => {
+    const okno = await otworz('Dodaj taryfę');
+    const zapisz = () => userEvent.click(okno.getByRole('button', { name: 'Zapisz' }));
+    await zapisz();
+    expect(okno.getByRole('alert')).toHaveTextContent('Uzupełnij pole „Nazwa taryfy”');
+    await userEvent.type(okno.getByLabelText(/^Nazwa taryfy/), 'X');
+    await userEvent.type(okno.getByLabelText(/^Cena brutto/), 'abc');
+    await zapisz();
+    expect(okno.getByRole('alert')).toHaveTextContent('wpisz liczbę');
+    await userEvent.clear(okno.getByLabelText(/^Cena brutto/));
+    await userEvent.type(okno.getByLabelText(/^Cena brutto/), '1,1');
+    await userEvent.type(okno.getByLabelText(/^Limit/), '2000');
+    await zapisz();
+    expect(okno.getByRole('alert')).toHaveTextContent('Limit i cenę ponad limit podaj razem');
+    expect(baza.zapisy).toEqual([]);
+  });
+
+  it('nakładające się taryfy: komunikat z bazy po polsku, wpisane dane zostają', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    baza.bladZapisu = { code: '23P01', message: 'conflicting key value' };
+    const okno = await otworz(/^Edytuj: PRZYKŁAD od 01.01.2025/);
+    await userEvent.click(okno.getByRole('button', { name: 'Zapisz' }));
+    expect(await okno.findByRole('alert')).toHaveTextContent('nakłada się na inną taryfę');
+    expect(okno.getByLabelText(/^Cena brutto/)).toHaveValue('0,95');
+  });
+
+  it('usunięcie wymaga potwierdzenia', async () => {
+    const okno = await otworz(/^Edytuj: PRZYKŁAD od 01.01.2024/);
+    await userEvent.click(okno.getByRole('button', { name: 'Usuń' }));
+    expect(baza.zapisy).toEqual([]);
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Usunąć ten wpis?' })).getByRole('button', { name: 'Usuń' }));
+    expect(await screen.findByText('Wpis usunięty')).toBeInTheDocument();
+    expect(baza.zapisy).toEqual([['taryfy', 'delete']]);
   });
 });

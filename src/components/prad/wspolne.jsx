@@ -75,7 +75,19 @@ export function Dymek({ active, payload, tytul, wiersze }) {
 
 /** Dane, ładowanie albo błąd z ponowieniem — nigdy zera zamiast błędu (#219). */
 export function Stan({ zapytanie, children }) {
-  if (zapytanie.dane !== undefined) return children(zapytanie.dane);
+  if (zapytanie.dane !== undefined) {
+    return (
+      <>
+        {zapytanie.blad && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-rose-50 border border-rose-200 px-4 py-2 text-sm text-rose-700">
+            Nie udało się odświeżyć. Widać poprzednie dane.
+            <button onClick={zapytanie.refresh} className="min-h-11 font-medium hover:underline">Spróbuj ponownie</button>
+          </div>
+        )}
+        {children(zapytanie.dane)}
+      </>
+    );
+  }
   if (zapytanie.isLoading) {
     return <div role="status" className="flex items-center justify-center gap-3 py-20 text-gray-500"><Icons.Loader /><span>Ładowanie danych...</span></div>;
   }

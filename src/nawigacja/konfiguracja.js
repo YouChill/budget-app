@@ -29,7 +29,9 @@ export const MODULY = [
       { id: 'prad-pulpit', etykieta: 'Pulpit', sciezka: '/prad/pulpit', offline: false },
       { id: 'prad-wydajnosc', etykieta: 'Wydajność', sciezka: '/prad/wydajnosc', offline: false },
       { id: 'prad-zuzycie', etykieta: 'Zużycie', sciezka: '/prad/zuzycie', offline: false },
-      // Pompa ciepła, Dziennik ustawień oraz Taryfy i faktury: druga część #170.
+      { id: 'prad-pompa', etykieta: 'Pompa ciepła', sciezka: '/prad/pompa', offline: false },
+      { id: 'prad-dziennik', etykieta: 'Dziennik ustawień', sciezka: '/prad/dziennik', offline: false },
+      { id: 'prad-taryfy', etykieta: 'Taryfy i faktury', sciezka: '/prad/taryfy', offline: false },
     ],
   },
 ];

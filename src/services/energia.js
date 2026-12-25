@@ -39,7 +39,8 @@ export async function getDzienne(od) {
   const id = await gospodarstwo();
   return wynik(await fetchAll(() => db.energia
     .from('v_dzienne')
-    .select('data, sezon_od, sezon, oddanie_kwh, godziny_brak_odczytu, godziny_szacowane, naslonecznienie_kwh_m2', { count: 'exact' })
+    .select('data, sezon_od, sezon, oddanie_kwh, godziny_brak_odczytu, godziny_szacowane, naslonecznienie_kwh_m2, '
+      + 'ogrzewanie_kwh, cwu_kwh, temp_pompy_c', { count: 'exact' })
     .eq('household_id', id)
     .gte('data', od)
     .order('data')));
@@ -67,7 +68,7 @@ export async function getFaktury() {
   const id = await gospodarstwo();
   return wynik(await fetchAll(() => db.energia
     .from('faktury')
-    .select('id, numer, typ, okres_od, okres_do, data_wystawienia, kwota_brutto, uwagi', { count: 'exact' })
+    .select('id, numer, typ, okres_od, okres_do, data_wystawienia, kwota_brutto, zuzycie_kwh, uwagi', { count: 'exact' })
     .eq('household_id', id)
     .order('okres_od')
     .order('id')));
@@ -88,4 +89,56 @@ export async function getStanDanych() {
     { zrodlo: 'Aquarea', do: pompa },
     { zrodlo: 'Pogoda', do: pogoda },
   ];
+}
+
+export async function getSezony() {
+  const id = await gospodarstwo();
+  return wynik(await db.energia.from('v_sezony').select('*').eq('household_id', id).order('sezon_od'));
+}
+
+export async function getProfilDoby() {
+  const id = await gospodarstwo();
+  return wynik(await db.energia.from('v_profil_godzinowy')
+    .select('sezon_od, sezon, godzina, pobor_bil_sr_grzewcze_kwh').eq('household_id', id).order('sezon_od').order('godzina'));
+}
+
+export async function getTaryfy() {
+  const id = await gospodarstwo();
+  return wynik(await db.energia.from('taryfy')
+    .select('id, od, do, taryfa, cena_kwh_brutto, cena_ponad_limit_brutto, limit_kwh, uwagi')
+    .eq('household_id', id).order('od', { ascending: false }));
+}
+
+/** Dziennik ustawień razem z policzonym efektem, od najnowszej zmiany. */
+export async function getZmiany() {
+  const id = await gospodarstwo();
+  const [wpisy, efekty] = await Promise.all([
+    db.energia.from('zmiany_ustawien').select('id, od, do, kategoria, opis, wynik')
+      .eq('household_id', id).order('od', { ascending: false }).then(wynik),
+    db.energia.from('v_zmiany_efekt').select('*').eq('household_id', id).then(wynik),
+  ]);
+  const wgId = new Map(efekty.map(e => [e.zmiana_id, e]));
+  return wpisy.map(w => ({ ...w, efekt: wgId.get(w.id) ?? null }));
+}
+
+// ── Zapis: dziennik, taryfy, faktury ─────────────────────────────────────────
+
+const TABELE = {
+  zmiany: () => db.energia.from('zmiany_ustawien'),
+  taryfy: () => db.energia.from('taryfy'),
+  faktury: () => db.energia.from('faktury'),
+};
+
+/** Dodaje wpis albo — z `id` — zmienia podane pola istniejącego. */
+export async function zapiszWpis(tabela, pola, id = null) {
+  const household_id = await gospodarstwo();
+  const zapisane = wynik(await (id
+    ? TABELE[tabela]().update(pola).eq('id', id).eq('household_id', household_id).select('id')
+    : TABELE[tabela]().insert({ ...pola, household_id }).select('id')));
+  // Zmiana wpisu usuniętego na innym urządzeniu nie jest w bazie błędem.
+  if (!zapisane.length) throw Object.assign(new Error('Wpis już nie istnieje'), { code: 'BRAK_WPISU' });
+}
+
+export async function usunWpis(tabela, id) {
+  wynik(await TABELE[tabela]().delete().eq('id', id).eq('household_id', await gospodarstwo()).select('id'));
 }
