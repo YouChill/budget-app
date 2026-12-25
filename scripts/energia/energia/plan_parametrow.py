@@ -52,9 +52,9 @@ def _norm(tabela: str, kolumna: str, v):
         if tabela == "zmiany_ustawien" and kolumna in ("od", "do"):
             t = datetime.fromisoformat(v)
             return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
-    except (TypeError, ValueError, ArithmeticError):
+    except (ValueError, ArithmeticError):
         return str(v)  # zła wartość w pliku: odrzuci ją baza
-    return str(v)
+    return str(v).strip()
 
 
 def _klucz(tabela: str, w: dict) -> tuple:
@@ -114,7 +114,6 @@ def zaplanuj(tabela: str, wiersze: list[dict], w_bazie: list[dict], nadpisz: boo
             if kolizja:
                 plan.nachodzace.append((opis_klucza(tabela, w), _opis_okresu(kolizja)))
                 continue
-            zajete.append(w)
         plan.dodac.append(w)
     return plan
 

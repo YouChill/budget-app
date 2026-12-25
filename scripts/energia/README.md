@@ -430,7 +430,8 @@ python import_historii.py --parametry dane/parametry.toml --dry-run
 
 - **Sprawdź linie `DODANIE`.** Import nie odróżni wpisu brakującego od usuniętego w aplikacji albo takiego, któremu
   zmieniono tam datę lub numer: doda go jeszcze raz. Takie wpisy usuń z pliku.
-- Taryfa, której okres nachodzi na inną, jest pomijana z uwagą, także z przełącznikiem niżej.
+- Taryfa, której okres nachodzi na inną w bazie, jest pomijana z uwagą, także z przełącznikiem niżej. Okresy nachodzące na siebie
+  w samym pliku (np. poprzednia taryfa bez `do`) to `BŁĄD FORMATU`.
 - `--nadpisz-parametry` zmienia istniejące wiersze na wartości z pliku, czyli **cofa zmiany z aplikacji**. Pól, których
   nie ma w pliku, nie czyści. Najpierw obejrzyj linie `NADPISANIE`:
 

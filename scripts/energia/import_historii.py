@@ -233,7 +233,7 @@ def zalogowany_klient():
 
 def podglad_parametrow(d: dict, wy: Wyjscie, nadpisz: bool) -> bool | None:
     """Dry-run: co import zrobiłby z taryfami, fakturami i dziennikiem. False = nie porównano
-    (brak konfiguracji), None = błąd Supabase."""
+    (brak konfiguracji), None = błąd Supabase albo Ctrl+C."""
     from energia.supabase import BladSupabase
     if not any(d.get("parametry", {}).get(t) for t in plan_parametrow.EDYTOWANE_W_APLIKACJI):
         return True
@@ -244,6 +244,9 @@ def podglad_parametrow(d: dict, wy: Wyjscie, nadpisz: bool) -> bool | None:
         return False
     except BladSupabase as e:
         wy.pisz(f"BŁĄD SUPABASE: {e}", blad=True)
+        return None
+    except KeyboardInterrupt:
+        wy.pisz("PRZERWANO z klawiatury.", blad=True)
         return None
     return True
 

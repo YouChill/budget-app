@@ -122,3 +122,13 @@ def test_blad_zapisu_z_komunikatem_bez_tokenu():
     with pytest.raises(BladSupabase) as e:
         k.upsert("taryfy", [{"household_id": "hh-1", "taryfa": "ZLE"}], "household_id,od")
     assert "duplicate key value" in str(e.value) and "TOKEN" not in str(e.value)
+
+
+@pytest.mark.parametrize("kod,on_conflict", [("23503", None), ("23505", "household_id,od")])
+def test_dodaj_inny_konflikt_to_blad(kod, on_conflict):
+    """Pomijany jest tylko duplikat (23505) faktury bez numeru."""
+    k = klient(Atrapa())
+    k.http = httpx.Client(base_url=URL, transport=httpx.MockTransport(
+        lambda r: httpx.Response(409, json={"code": kod, "message": "konflikt"})))
+    with pytest.raises(BladSupabase, match="HTTP 409: konflikt"):
+        k.dodaj("faktury", [{"typ": "nota"}], on_conflict)

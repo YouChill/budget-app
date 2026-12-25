@@ -8,7 +8,7 @@ import json
 import os
 import uuid
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from urllib.parse import urlparse
 
 import httpx
@@ -72,8 +72,8 @@ class Pamiec:
     @staticmethod
     def _typy(w):
         """Jak w bazie: numeric zaokrąglone do skali kolumny (liczba, nie tekst), timestamptz w UTC."""
-        skale = {"cena_kwh_brutto": 4, "kwota_brutto": 2}
-        return {k: round(float(v), skale[k]) if k in skale else
+        skale = {"cena_kwh_brutto": 4, "kwota_brutto": 2, "limit_kwh": 1, "cena_ponad_limit_brutto": 4, "zuzycie_kwh": 1}
+        return {k: float(Decimal(str(v)).quantize(Decimal(1).scaleb(-skale[k]), ROUND_HALF_UP)) if k in skale and v is not None else
                 datetime.fromisoformat(v).astimezone(timezone.utc).isoformat() if k == "od" and "T" in v else v
                 for k, v in w.items()}
 
@@ -271,3 +271,49 @@ def test_dry_run_blad_supabase(sr, monkeypatch):
     out = sr.importuj(PLIK, "--dry-run", kod=3)
     assert "BŁĄD SUPABASE" in out and "WYNIK: BŁĄD" in out
     monkeypatch.undo()
+
+
+def test_dry_run_przerwany_z_klawiatury(sr, monkeypatch):
+    def przerwij():
+        raise KeyboardInterrupt
+    monkeypatch.setattr(konfiguracja, "dane_logowania", przerwij)
+    out = sr.importuj(PLIK, "--dry-run", kod=3)
+    assert "PRZERWANO z klawiatury" in out and "WYNIK: BŁĄD" in out
+
+
+def test_taryfa_stykajaca_sie_tym_samym_dniem(sr):
+    sr.wstaw("taryfy", od="2030-06-01", do="2031-01-01", taryfa="G11", cena_kwh_brutto=1)
+    out = sr.importuj('[[taryfy]]\nod = 2030-01-01\ndo = 2030-06-01\ntaryfa = "G12"\ncena_kwh_brutto = 1\n'
+                      '[[taryfy]]\nod = 2031-01-01\ntaryfa = "G12"\ncena_kwh_brutto = 1\n')
+    assert out.count("POMINIĘTO, okres nachodzi na taryfę 2030-06-01 – 2031-01-01") == 2 and sr.zapisy == 0
+
+
+NOTY = "".join(f'[[faktury]]\ndata_wystawienia = 2030-0{m}-01\nkwota_brutto = {m}.00\ntyp = "nota"\n' for m in (1, 2, 3))
+
+
+def test_kilka_faktur_bez_numeru(sr):
+    """Jedna pojawia się w trakcie importu — pozostałe i tak są dodane."""
+    sr.przed_zapisem = lambda: sr.wstaw("faktury", data_wystawienia="2030-01-01", kwota_brutto=99, typ="nota")
+    out = sr.importuj(NOTY)
+    assert "faktury: dodano 2, nadpisano 0" in out and "1 wiersz(y) pojawiło się" in out
+    assert sr.baza("faktury", "data_wystawienia", "kwota_brutto") == [("2030-01-01", 99), ("2030-02-01", 2), ("2030-03-01", 3)]
+
+
+def test_zaokraglenie_do_skali_kolumn_to_nie_roznica(sr):
+    toml = ('[[taryfy]]\nod = 2030-01-01\ntaryfa = "G11"\ncena_kwh_brutto = 1.00005\ncena_ponad_limit_brutto = 2.00005\n'
+            'limit_kwh = 100.05\n[[faktury]]\nnumer = "S/1"\ndata_wystawienia = 2030-01-01\nzuzycie_kwh = 10.16\n'
+            'kwota_brutto = 1.006\ntyp = "nota"\n')
+    sr.importuj(toml)
+    out = sr.importuj(toml)
+    assert "taryfy: w bazie 1, do dodania 0, do nadpisania 0, pominięte 0, bez zmian 1" in out
+    assert "faktury: w bazie 1, do dodania 0, do nadpisania 0, pominięte 0, bez zmian 1" in out
+    # różnica w ostatniej cyfrze skali jest pokazana
+    out = sr.importuj(toml.replace("10.16", "10.3").replace("100.05", "100.3"))
+    assert "pola: zuzycie_kwh" in out and "pola: limit_kwh" in out
+
+
+@pytest.mark.parametrize("w_pliku,w_bazie", [("S/1 ", "S/1"), ("S/1", "S/1 ")])
+def test_spacje_w_numerze_nie_dodaja_faktury(sr, w_pliku, w_bazie):
+    sr.wstaw("faktury", numer=w_bazie, data_wystawienia="2030-01-01", typ="nota")
+    out = sr.importuj(f'[[faktury]]\nnumer = "{w_pliku}"\ndata_wystawienia = 2030-01-01\ntyp = "nota"\n')
+    assert "bez zmian 1" in out and sr.zapisy == 0
