@@ -115,7 +115,7 @@ describe('Kolejka — zatwierdzanie', () => {
         transakcja: { data: '2026-10-04', typ: 'Wydatek', kwota: 59.99, kategoria: 'Rachunki', podkategoria: 'Telefon', osoba: 'Paweł', komentarz: 'PRZELEW F/60345080/09/26 [udział 1/2 z 119,98 zł]', kwota_pelna: 119.98, udzial: '1/2' },
       },
     ]);
-    expect(await screen.findByText('Zatwierdzono 2 operacji')).toBeInTheDocument();
+    expect(await screen.findByText('Zatwierdzono 2 operacje')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByDisplayValue('BIEDRONKA 123')).not.toBeInTheDocument());
     expect(screen.getByDisplayValue(/XYZ/)).toBeInTheDocument();
     expect(onZmiana).toHaveBeenCalled();
@@ -131,7 +131,7 @@ describe('Kolejka — zatwierdzanie', () => {
     });
     await otworz();
     fireEvent.click(screen.getByText('Zatwierdź 2'));
-    expect(await screen.findByText(/już rozliczonych na innym urządzeniu/)).toBeInTheDocument();
+    expect(await screen.findByText(/1 operacja była już rozliczona na innym urządzeniu/)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     await waitFor(() => expect(screen.queryByDisplayValue(/F\/60345080/)).not.toBeInTheDocument());
     expect(api.getKolejka).toHaveBeenCalledTimes(2);
@@ -224,7 +224,7 @@ describe('Kolejka — ostrzeżenie o niezatwierdzonych zmianach', () => {
     await otworz({ onDirtyChange });
     zmienOsobe('BIEDRONKA 123');
     fireEvent.click(screen.getByText('Zatwierdź 2'));
-    expect(await screen.findByRole('alert')).toHaveTextContent('sieć');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nie udało się zatwierdzić');
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
   });
 

@@ -1,6 +1,6 @@
 import { useLayoutEffect } from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 // Wylogowanie (#200) na prawdziwym kliencie supabase-js i podstawionym `fetch`:
 // to zachowanie biblioteki przy błędach jest tu źródłem usterki.
@@ -14,7 +14,9 @@ vi.mock('../../lib/supabase', async () => {
 });
 
 import { AuthProvider, useAuth } from '../AuthContext';
+import LoginPage from '../../components/LoginPage';
 import { supabase } from '../../lib/supabase';
+import { RULES_STORAGE_KEY } from '../../lib/lokalneReguly';
 import { biezacyUzytkownik } from '../../lib/wlasciciel';
 import { addToQueue, getQueuedOperations } from '../../services/offlineQueue';
 
@@ -54,6 +56,7 @@ beforeEach(async () => {
   sessionStorage.setItem('yearly_transakcje_2026', '[1]');
   operacja('A');
   operacja('B');
+  localStorage.setItem(RULES_STORAGE_KEY, '[{"keyword":"orlen","kategoria":"Transport"}]');
 });
 afterEach(() => {
   cleanup();
@@ -65,6 +68,7 @@ const wylogowanyDoCzysta = () => {
   expect(screen.getByText('wylogowany')).toBeInTheDocument();
   expect(zostaw()).toBeNull();
   expect(sessionStorage.length).toBe(0);
+  expect(localStorage.getItem(RULES_STORAGE_KEY)).toBeNull();
   expect(getQueuedOperations().map(op => op.userId)).toEqual(['B']); // cudzych nie ruszamy
 };
 
@@ -157,11 +161,73 @@ describe('poza przyciskiem', () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  it('„Anuluj" przy nowym haśle kończy sesję mimo milczącego serwera i nie pokazuje wcześniej aplikacji (#216)', async () => {
+    serwer.mockReturnValue(new Promise(() => {}));
+    await act(() => supabase.auth._notifyAllSubscribers('PASSWORD_RECOVERY', sesja('A')));
+    expect(auth.isRecoveringPassword).toBe(true);
+    let koniec;
+    act(() => { koniec = auth.cancelPasswordRecovery(); });
+    expect(screen.getByText('wylogowany')).toBeInTheDocument();
+    expect(zostaw()).toBeNull();
+    await act(() => koniec);
+    expect(auth.isRecoveringPassword).toBe(false);
+    expect(getQueuedOperations('A')).toHaveLength(1); // nie pytaliśmy, więc zostają
+  });
+
+  it('dwa wygaśnięcia naraz dają jedno /logout', async () => {
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('auth:session-expired'));
+      window.dispatchEvent(new CustomEvent('auth:session-expired'));
+    });
+    await vi.waitFor(() => expect(serwer).toHaveBeenCalled());
+    await new Promise(r => setTimeout(r, 20));
+    expect(serwer.mock.calls.filter(([url]) => url.includes('/logout'))).toHaveLength(1);
+  });
+
   it('wygaśnięcie sesji nie usuwa niewysłanych zmian', async () => {
     serwer.mockImplementation(async () => odpowiedz(401, { message: 'JWT expired' }));
     await act(async () => { window.dispatchEvent(new CustomEvent('auth:session-expired')); });
     expect(await screen.findByText('wylogowany')).toBeInTheDocument();
     expect(auth.sessionExpired).toBe(true);
     expect(getQueuedOperations('A')).toHaveLength(1);
+  });
+});
+
+// Prawdziwy LoginPage: po #214 nie jest odmontowywany, więc sam musi wyjść
+// z ustawiania hasła.
+describe('ekran nowego hasła', () => {
+  const zdarzenie = (nazwa) => act(() => supabase.auth._notifyAllSubscribers(nazwa, nazwa === 'SIGNED_OUT' ? null : sesja('A')));
+  const nowe = () => screen.queryByText('Nowe hasło');
+  beforeEach(async () => {
+    cleanup();
+    render(<AuthProvider><LoginPage /></AuthProvider>);
+    await screen.findByText('Hasło');
+    await zdarzenie('PASSWORD_RECOVERY');
+    expect(nowe()).toBeInTheDocument();
+  });
+
+  it('„Anuluj" wraca do logowania', async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Anuluj' }));
+    expect(await screen.findByRole('button', { name: 'Zaloguj się' })).toBeInTheDocument();
+    expect(nowe()).not.toBeInTheDocument();
+  });
+
+  it('„Anuluj" jest nieaktywne, dopóki wysyła się nowe hasło', async () => {
+    let zwolnij;
+    serwer.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
+    document.querySelectorAll('input[type=password]').forEach(p => fireEvent.change(p, { target: { value: 'nowe-haslo' } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ustaw nowe hasło' }));
+    expect(screen.getByRole('button', { name: 'Anuluj' })).toBeDisabled();
+    await vi.waitFor(() => expect(serwer).toHaveBeenCalled());
+    await act(async () => { zwolnij(odpowiedz(500, { message: 'awaria' })); });
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Anuluj' })).toBeEnabled());
+    expect(screen.getByText(/Nie udało się zmienić hasła/)).toBeInTheDocument();
+    expect(screen.queryByText(/awaria/)).not.toBeInTheDocument();
+  });
+
+  it.each(['USER_UPDATED', 'SIGNED_OUT'])('%s z drugiej karty wraca do logowania', async (nazwa) => {
+    await zdarzenie(nazwa);
+    expect(screen.getByRole('button', { name: 'Zaloguj się' })).toBeInTheDocument();
+    expect(nowe()).not.toBeInTheDocument();
   });
 });
