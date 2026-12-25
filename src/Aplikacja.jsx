@@ -84,9 +84,12 @@ const Wczytywanie = () => (
 // ============================================
 // GŁÓWNA APLIKACJA
 // ============================================
-export default function Aplikacja({ user, onLogout }) {
+export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = false, onNiezapisane }) {
   const { addToast } = useToast();
-  const { isOffline } = useOffline();
+  // Bez sesji (okno logowania nad aplikacją, #214) działamy jak bez sieci: nic
+  // nie jest wysyłane, a po zalogowaniu dane i zaległe zmiany się odświeżają.
+  const brakSieci = useOffline().isOffline;
+  const isOffline = brakSieci || bezSesji;
 
   // Widok i okres wynikają z adresu. Poza widokami Miesiąc/Rok zostaje okres
   // oglądany ostatnio — do niego wraca pasek i z niego korzystają budżety.
@@ -131,6 +134,10 @@ export default function Aplikacja({ user, onLogout }) {
   // Widok kolejki z niezatwierdzonymi edycjami — wyjście wymaga potwierdzenia
   // (edycje żyją tylko w pamięci, bez localStorage).
   const [kolejkaDirty, setKolejkaDirty] = useState(false);
+  useEffect(() => {
+    onNiezapisane?.(kolejkaDirty);
+    return () => onNiezapisane?.(false);
+  }, [kolejkaDirty, onNiezapisane]);
   // Blokada routera obejmuje pasek, przyciski i „wstecz"/„dalej" przeglądarki;
   // odświeżenie i wpisanie innego adresu łapie beforeunload w Kolejka.jsx.
   const blokada = useBlocker(({ currentLocation, nextLocation }) =>
@@ -403,6 +410,7 @@ export default function Aplikacja({ user, onLogout }) {
                   <Kolejka
                     kategorie={kategorie}
                     osoby={osoby}
+                    bezSesji={bezSesji}
                     onDirtyChange={setKolejkaDirty}
                     onZmiana={() => {
                       kolejka.refresh();

@@ -134,6 +134,21 @@ describe('poza przyciskiem', () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  it('„Anuluj" przy nowym haśle kończy sesję bez sieci i nie pokazuje wcześniej aplikacji (#216)', async () => {
+    let zwolnij;
+    serwer.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
+    await act(() => supabase.auth._notifyAllSubscribers('PASSWORD_RECOVERY', sesja('A')));
+    expect(auth.isRecoveringPassword).toBe(true);
+    let koniec;
+    await act(async () => { koniec = auth.cancelPasswordRecovery(); });
+    expect(auth.isRecoveringPassword).toBe(true); // sesja jeszcze trwa
+    await act(async () => { zwolnij(odpowiedz(503, { message: 'awaria' })); await koniec; });
+    expect(auth.isRecoveringPassword).toBe(false);
+    expect(screen.getByText('wylogowany')).toBeInTheDocument();
+    expect(zostaw()).toBeNull();
+    expect(getQueuedOperations('A')).toHaveLength(1); // nie pytaliśmy, więc zostają
+  });
+
   it('wygaśnięcie sesji nie usuwa niewysłanych zmian', async () => {
     serwer.mockImplementation(async () => odpowiedz(401, { message: 'JWT expired' }));
     await act(async () => { window.dispatchEvent(new CustomEvent('auth:session-expired')); });

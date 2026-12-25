@@ -40,7 +40,7 @@ const MODES = {
   NEW_PASSWORD: 'new_password',
 };
 
-export default function LoginPage() {
+export default function LoginPage({ niezapisaneZmiany = false }) {
   const {
     isLoading, error, setError, infoMessage, setInfoMessage, sessionExpired,
     isRecoveringPassword,
@@ -166,6 +166,13 @@ export default function LoginPage() {
                 <polyline points="12 6 12 12 16 14"></polyline>
               </svg>
               <span>Twoja sesja wygasła. Zaloguj się ponownie, aby kontynuować.</span>
+            </div>
+          )}
+
+          {niezapisaneZmiany && (
+            <div role="status" className="rounded-xl bg-indigo-50 border border-indigo-200 px-4 py-3 text-sm text-indigo-800">
+              Niezatwierdzone zmiany w kolejce czekają. Zaloguj się na to samo konto, żeby do nich wrócić.
+              Zalogowanie na inne konto albo odświeżenie strony je usunie.
             </div>
           )}
 

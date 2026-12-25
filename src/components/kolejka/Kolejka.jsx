@@ -34,6 +34,9 @@ const nalozRegule = (regula, lista) => {
 
 const wgDaty = (a, b) => a.data.localeCompare(b.data);
 
+const BLAD_KOLEJKI = 'Nie udało się wczytać kolejki. Sprawdź połączenie i spróbuj ponownie.';
+const BLAD_WYKLUCZONYCH = 'Nie udało się wczytać wykluczonych operacji.';
+
 const FILTRY_POCZATKOWE = { status: 'wszystkie', miesiac: '', zrodlo: '' };
 
 /**
@@ -48,7 +51,7 @@ const FILTRY_POCZATKOWE = { status: 'wszystkie', miesiac: '', zrodlo: '' };
  * nigdy tę sprzed zapisu. Stan wiersza jest w nim samym: `_zmieniony` — ma
  * niezatwierdzone zmiany (#194), `_zapis` — trwa jego zapis, zablokowany.
  */
-export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyChange }) {
+export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, onZmiana, onDirtyChange }) {
   const { addToast } = useToast();
   const aiEnabled = categoryAI.isAIEnabled();
   const {
@@ -79,6 +82,10 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
   const { aiLoading, aiMatchCount } = useAiCategorization({
     uruchom: ladowania, aiEnabled, transactions: lista, setTransactions: setLista, kategorie,
   });
+
+  // Nowa próba zdejmuje komunikat po poprzedniej (#216). Błąd wczytania
+  // kolejki zostaje: pusta lista bez niego wyglądałaby na rozliczoną.
+  const nowaProba = () => setError(prev => (prev === BLAD_KOLEJKI ? prev : null));
 
   // ── Ładowanie ────────────────────────────────────────────────────────────────
 
@@ -114,7 +121,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
       logger.error('Kolejka', 'ładowanie kolejki nie powiodło się:', err);
       setError(err.brakMigracji
         ? 'Baza nie ma migracji kolejki importu.'
-        : 'Nie udało się wczytać kolejki. Sprawdź połączenie i spróbuj ponownie.');
+        : BLAD_KOLEJKI);
     } finally {
       pobraniaRef.current.delete(przywrocone);
       setIsLoading(false);
@@ -134,10 +141,14 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
     if (zakladka !== 'wykluczony') return;
     let anulowane = false;
     api.getKolejka({ status: 'wykluczony' }).then(
-      d => { if (!anulowane) setWykluczone(d); },
+      d => {
+        if (anulowane) return;
+        setWykluczone(d);
+        setError(prev => (prev === BLAD_WYKLUCZONYCH ? null : prev));
+      },
       err => {
         logger.error('Kolejka', 'ładowanie wykluczonych nie powiodło się:', err);
-        if (!anulowane) setError('Nie udało się wczytać wykluczonych operacji.');
+        if (!anulowane) setError(BLAD_WYKLUCZONYCH);
       }
     );
     return () => { anulowane = true; };
@@ -193,6 +204,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
     if (keyword.trim().length < MIN_KEYWORD) { setError(`Warunek musi mieć co najmniej ${MIN_KEYWORD} znaki`); return false; }
     if (!kategoria) { setError('Wybierz kategorię'); return false; }
     const regula = { keyword: keyword.trim(), kategoria, podkategoria: podkategoria || '', typ };
+    nowaProba();
     try {
       const wynik = await addRule(regula);
       if (wynik.duplikat) { setError(`Reguła „${regula.keyword}” już istnieje`); return false; }
@@ -212,10 +224,13 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
     return true;
   };
 
-  const handleDeleteRule = (id) => deleteRule(id).catch(err => {
-    logger.error('Kolejka', 'deleteRule failed:', err);
-    setError('Nie udało się usunąć reguły');
-  });
+  const handleDeleteRule = (id) => {
+    nowaProba();
+    return deleteRule(id).catch(err => {
+      logger.error('Kolejka', 'deleteRule failed:', err);
+      setError('Nie udało się usunąć reguły');
+    });
+  };
 
   // ── Zatwierdzanie i wykluczanie ─────────────────────────────────────────────
 
@@ -242,12 +257,27 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
     }
   };
 
+  // Powrót po zalogowaniu (#214): zamiast technicznego błędu z wygasłej sesji
+  // mówimy, co się stało, i sprawdzamy, co w międzyczasie rozliczono.
+  const [bylaBezSesji, setBylaBezSesji] = useState(bezSesji);
+  if (bezSesji !== bylaBezSesji) {
+    setBylaBezSesji(bezSesji);
+    if (!bezSesji && error) setError('Sesja skończyła się, zanim zapis się udał. Sprawdź listę i spróbuj ponownie.');
+  }
+  const odswiezRef = useRef(odswiez);
+  useEffect(() => { odswiezRef.current = odswiez; });
+  useEffect(() => {
+    if (!bezSesji) return;
+    return () => { odswiezRef.current(); };
+  }, [bezSesji]);
+
   const handleZatwierdz = async () => {
     if (doZatwierdzenia.length === 0) return;
     if (doZatwierdzenia.some(tx => !tx.osoba)) { setError('Każda zatwierdzana operacja musi mieć osobę'); return; }
     if (doZatwierdzenia.some(tx => !tx.kategoria)) { setError('Każda zatwierdzana operacja musi mieć kategorię'); return; }
 
     const ids = doZatwierdzenia.map(tx => tx.dowodId);
+    nowaProba();
     setIsSaving(true);
     ustawZapis(ids, 'zatwierdzanie');
     let wynik;
@@ -277,6 +307,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
   };
 
   const handleWyklucz = async (id) => {
+    nowaProba();
     ustawZapis([id], 'wykluczanie');
     let n;
     try {
@@ -296,6 +327,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
 
   const handlePrzywroc = async (dowod) => {
     const nowy = { ...dowod, status: 'nowy' };
+    nowaProba();
     setPrzywracane(prev => new Set(prev).add(dowod.id));
     try {
       const n = await api.ustawStatusKolejki([dowod.id], 'nowy');

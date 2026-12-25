@@ -136,15 +136,24 @@ export function AuthProvider({ children }) {
     return true;
   }, []);
 
+  // Koniec sesji na tym urządzeniu niezależnie od odpowiedzi serwera (#200).
+  const zakonczSesje = useCallback(async () => {
+    await wylogujNaSerwerze();
+    wyczyscDaneKarty();
+    setSession(null);
+    await usunSesjeZUrzadzenia();
+  }, []);
+
+  // Najpierw koniec sesji: bez nowego hasła aplikacja nie może się pokazać.
   const cancelPasswordRecovery = useCallback(async () => {
+    await zakonczSesje();
     setIsRecoveringPassword(false);
     setError(null);
     setInfoMessage(null);
     if (typeof window !== 'undefined' && window.location.hash) {
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
     }
-    await supabase.auth.signOut();
-  }, []);
+  }, [zakonczSesje]);
 
   const user = useMemo(() => normalizeUser(session?.user), [session]);
 
@@ -157,28 +166,25 @@ export function AuthProvider({ children }) {
     wylogowanieRef.current = true;
     setIsLoggingOut(true);
     try {
-      await wylogujNaSerwerze();
+      await zakonczSesje();
       if (userId) usunOperacjeUzytkownika(userId);
       usunLokalneReguly();
-      wyczyscDaneKarty();
-      setSession(null);
-      await usunSesjeZUrzadzenia();
     } finally {
       wylogowanieRef.current = false;
       setIsLoggingOut(false);
     }
-  }, [userId]);
+  }, [userId, zakonczSesje]);
 
   // Wygaśnięcie sesji: niewysłane zmiany offline zostają do ponownego zalogowania.
   useEffect(() => {
-    const handler = async () => {
+    let trwa = null; // kilka zapytań naraz zgłasza to samo wygaśnięcie
+    const handler = () => {
       setSessionExpired(true);
-      await supabase.auth.signOut();
-      wyczyscDaneKarty();
+      trwa ??= zakonczSesje().finally(() => { trwa = null; });
     };
     window.addEventListener('auth:session-expired', handler);
     return () => window.removeEventListener('auth:session-expired', handler);
-  }, []);
+  }, [zakonczSesje]);
 
   const value = {
     user,

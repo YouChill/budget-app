@@ -7,15 +7,13 @@ import { RouterProvider } from 'react-router/dom';
 // Test dymny złożenia App z hooków i komponentów: zalogowany użytkownik,
 // API zamockowane, offline wyłączony.
 
-const auth = vi.hoisted(() => ({ user: null, powiadom: null, logout: vi.fn() }));
+const auth = vi.hoisted(() => ({ user: null, isLoggingOut: false, powiadom: null, logout: vi.fn() }));
 vi.mock('../contexts/AuthContext', () => ({
-  useAuth: () => ({
-    user: useSyncExternalStore((fn) => { auth.powiadom = fn; return () => {}; }, () => auth.user),
-    isAuthenticated: true,
-    isLoading: false,
-    isRecoveringPassword: false,
-    logout: auth.logout,
-  }),
+  useAuth: () => {
+    const user = useSyncExternalStore((fn) => { auth.powiadom = fn; return () => {}; }, () => auth.user);
+    const isLoggingOut = auth.isLoggingOut;
+    return { user, isAuthenticated: !!user, isLoading: false, isRecoveringPassword: false, isLoggingOut, logout: auth.logout };
+  },
 }));
 
 vi.mock('../lib/supabase', () => {
@@ -555,6 +553,59 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
       await screen.findByText('Transakcje (3)');
       await wylogujZPaska(user);
       expect(auth.logout).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('koniec sesji bez „Wyloguj" (#214)', () => {
+    const zaloguj = (id) => act(() => { auth.user = id && { id, email: `${id}@test` }; auth.powiadom(); });
+    const powloka = () => screen.getByLabelText('edycja').closest('[inert]');
+
+    it('zmiany w kolejce zostają pod oknem logowania i wracają po zalogowaniu na to samo konto', async () => {
+      await otworzZeZmianami();
+      const pobran = api.getAllData.mock.calls.length;
+      zaloguj(null);
+      expect(screen.getByRole('button', { name: 'Zaloguj się' })).toBeInTheDocument();
+      expect(screen.getByText(/Niezatwierdzone zmiany w kolejce czekają/)).toBeInTheDocument();
+      expect(powloka()).toHaveClass('invisible');
+      nietkniete();
+      // Bez sesji nic nie jest pobierane ani wysyłane, także po powrocie sieci.
+      setOffline(true);
+      setOffline(false);
+      expect(api.getAllData).toHaveBeenCalledTimes(pobran);
+
+      zaloguj('u1');
+      expect(screen.queryByRole('button', { name: 'Zaloguj się' })).not.toBeInTheDocument();
+      expect(powloka()).toBeNull();
+      nietkniete();
+      await waitFor(() => expect(api.getAllData).toHaveBeenCalledTimes(pobran + 1));
+    });
+
+    it('zalogowanie na inne konto czyści wszystko', async () => {
+      await otworzZeZmianami();
+      zaloguj(null);
+      zaloguj('u2');
+      expect(await screen.findByLabelText('edycja')).toHaveValue('');
+      zaloguj(null); // nowe konto nie ma zmian — nic nie zostaje w pamięci
+      expect(screen.queryByLabelText('edycja')).not.toBeInTheDocument();
+    });
+
+    it('bez zmian jest zwykły ekran logowania', async () => {
+      renderApp(KOLEJKA);
+      await screen.findByLabelText('edycja');
+      zaloguj(null);
+      expect(screen.queryByLabelText('edycja')).not.toBeInTheDocument();
+      expect(screen.queryByText(/czekają/)).not.toBeInTheDocument();
+    });
+
+    it('po „Wyloguj" zmiany nie zostają w pamięci', async () => {
+      await otworzZeZmianami();
+      auth.isLoggingOut = true;
+      zaloguj('u1');
+      expect(screen.getByText('Wylogowywanie…')).toBeInTheDocument();
+      auth.isLoggingOut = false;
+      zaloguj(null);
+      expect(screen.queryByLabelText('edycja')).not.toBeInTheDocument();
+      expect(screen.queryByText(/czekają/)).not.toBeInTheDocument();
     });
   });
 

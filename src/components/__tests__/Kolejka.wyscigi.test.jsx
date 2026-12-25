@@ -56,12 +56,14 @@ beforeEach(() => {
   api.getKontekstParowania.mockResolvedValue(null);
 });
 
-const renderuj = (props = {}) => render(
+const widok = (props) => (
   <ToastProvider><Kolejka kategorie={kategorie} osoby={['Ala', 'Ola']} {...props} /></ToastProvider>
 );
+const renderuj = (props = {}) => render(widok(props));
 const otworz = async (props) => {
-  renderuj(props);
+  const { rerender } = renderuj(props);
   await screen.findByDisplayValue('BIEDRONKA');
+  return (noweProps) => rerender(widok(noweProps));
 };
 const wiersz = (opis) => within(screen.getByDisplayValue(opis).closest('tr'));
 const pola = (opis) => [...screen.getByDisplayValue(opis).closest('tr').querySelectorAll('input, select, button')];
@@ -364,5 +366,48 @@ describe('przywracanie w toku', () => {
     await spozniona.zwolnij(przedPrzywroceniem);
     await waitFor(() => expect(screen.queryByText('WYKLUCZONY')).not.toBeInTheDocument());
     expect(screen.getByText('Brak wykluczonych operacji.')).toBeInTheDocument();
+  });
+});
+
+describe('powrót po zalogowaniu (#214)', () => {
+  it('zachowuje edycje, usuwa rozliczone gdzie indziej i wyjaśnia nieudany zapis', async () => {
+    api.zatwierdzKolejke.mockRejectedValue(new Error('JWT expired'));
+    const zmienProps = await otworz();
+    zmien('XYZ', 'Osoba', 'Ola');
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('JWT expired');
+    zmienProps({ bezSesji: true });
+    nowe = nowe.slice(1);
+    zmienProps({ bezSesji: false });
+    await waitFor(() => niema('BIEDRONKA'));
+    expect(wiersz('XYZ').getByLabelText('Osoba')).toHaveValue('Ola');
+    expect(screen.getByRole('alert')).toHaveTextContent('Sesja skończyła się');
+  });
+});
+
+describe('komunikat błędu (#216)', () => {
+  it('znika przy ponowieniu', async () => {
+    api.zatwierdzKolejke.mockRejectedValueOnce(new Error('sieć'));
+    await otworz();
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    await screen.findByRole('alert');
+    api.zatwierdzKolejke.mockResolvedValue(wynikZatwierdzenia('bie', 'orl'));
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    await waitFor(() => niema('BIEDRONKA'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('nieudane wczytanie kolejki zostaje widoczne mimo innych działań', async () => {
+    api.ustawStatusKolejki.mockResolvedValue(1);
+    api.getKolejka.mockImplementation(async ({ status = 'nowy' } = {}) => {
+      if (status === 'nowy') throw new Error('sieć');
+      return wykluczone;
+    });
+    renderuj();
+    await screen.findByRole('alert');
+    zakladka('Wykluczone');
+    fireEvent.click(await screen.findByRole('button', { name: /Przywróć/ }));
+    await waitFor(() => expect(api.ustawStatusKolejki).toHaveBeenCalled());
+    expect(screen.getByRole('alert')).toHaveTextContent('Nie udało się wczytać kolejki');
   });
 });
