@@ -75,7 +75,7 @@ def pobierz(szer: str, dl: str, od: date, do: date, transport: httpx.BaseTranspo
     except httpx.HTTPError as e:
         raise BladZrodla(f"brak połączenia z Open-Meteo ({type(e).__name__}) — sprawdź internet") from e
     if r.status_code == 429:  # przed odczytem treści: bywa nie-JSON; bez ponawiania, limit liczy też próby
-        raise BladZrodla("Open-Meteo: wyczerpany dzienny limit zapytań (HTTP 429) — spróbuj jutro")
+        raise BladZrodla("Open-Meteo: limit zapytań (HTTP 429), spróbuj później, najdalej jutro")
     try:
         dane = r.json()
     except ValueError as e:

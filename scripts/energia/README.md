@@ -50,6 +50,7 @@ Idź po kolei i przejdź dalej dopiero, gdy krok się powiedzie. Kroki 4–6 ł�
    ```
 
    W linii „Zakres” początek powinien być 14 dni przed ostatnim dniem pogody w bazie. Kilka zmienionych dni jest w porządku.
+   Jeśli zmieniona jest większość z pobranych dni, nie przechodź do pełnej synchronizacji (krok 7), tylko to zgłoś.
    Jeśli zobaczysz `brak współrzędnych domu`, [uzupełnij je](#współrzędne-domu) i powtórz ten krok.
 
 5. **Próba: eLicznik. Tylko jedna.** Przy błędzie logowania **nie powtarzaj polecenia**: najpierw zaloguj się na stronie
@@ -150,7 +151,7 @@ Tauron i Panasonic nie udostępniają oficjalnego API, więc po zmianach na ich 
 | `konto Panasonic widzi 0 pomp` | udostępnij pompę temu kontu w aplikacji |
 | `Brak danych logowania w pęku kluczy` | `python -m energia setup` |
 | `brak biblioteki …` | `pip install -r requirements-lock.txt` |
-| `Open-Meteo: wyczerpany dzienny limit zapytań` | spróbuj jutro; pozostałe źródła się zapisały |
+| `Open-Meteo: limit zapytań (HTTP 429)` | spróbuj później, najdalej jutro; pozostałe źródła się zapisały |
 | `brak współrzędnych domu` | [Współrzędne domu](#współrzędne-domu) |
 | `nie oddał żadnych odczytów za: …` | reszta zakresu się zapisała; spróbuj później z `--od` i pierwszą z podanych dat |
 | `wierszy z pustym statusem` | nic się nie zapisało; wyeksportuj dane ponownie albo zgłoś błąd |

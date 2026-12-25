@@ -639,7 +639,7 @@ def test_pogoda_korekta_ostatnich_dni_a_null_nie_nadpisuje(swiat):
 
     swiat.meteo = skorygowana
     kod, out = swiat.uruchom("--zrodlo", "pogoda")
-    assert kod == 0 and "nowe 0, zmienione 2" in out
+    assert kod == 0 and "nowe 0, zmienione 2" in out and "zmienione dni pompy" not in out
     assert D(t["2029-12-31"]["temp_sr_c"]) == -7
     assert (D(t["2030-01-13"]["temp_sr_c"]), D(t["2030-01-13"]["naslonecznienie_kwh_m2"])) == (2, 1)
     assert D(t["2030-01-12"]["temp_sr_c"]) == D("1.3")
@@ -687,6 +687,15 @@ def test_pogoda_pelna_historia_dociaga_tylko_koniec(swiat, dzien, start, rodzaj)
     assert swiat.meteo.zapytania[0]["start_date"] == "2023-05-06"
 
 
+def test_pogoda_luka_sprzed_roku_uruchomienia_nie_cofa_poczatku(swiat):
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": "2029-06-15"})
+    for d in dni(date(2028, 1, 1), date(2030, 1, 14)):
+        if d != date(2028, 5, 10):
+            swiat.baza.wstaw("pogoda_dzienna", {"household_id": "hh-1", "data": str(d), "temp_sr_c": 1})
+    kod, out = swiat.uruchom("--zrodlo", "pogoda")
+    assert kod == 0 and "minus 14 dni" in out and swiat.meteo.zapytania[0]["start_date"] == "2029-12-31"
+
+
 @pytest.mark.parametrize("tresc", [
     {"json": {"error": True, "reason": "Daily API request limit exceeded. Please try again tomorrow."}},
     {"text": "<html>Too Many Requests</html>"},
@@ -701,7 +710,7 @@ def test_pogoda_limit_zapytan_bez_ponawiania(swiat, tresc):
     swiat.meteo = limit
     kod, out = swiat.uruchom()
     assert kod == 1 and len(proby) == 1 and "WYNIK: BŁĄD W ŹRÓDŁACH: Open-Meteo\n" in out
-    assert "wyczerpany dzienny limit zapytań (HTTP 429) — spróbuj jutro" in out
+    assert "Open-Meteo: limit zapytań (HTTP 429), spróbuj później, najdalej jutro" in out
     assert {x for x, _ in swiat.baza.zapisy} == {"licznik_godzinowy", "pompa_dzienna"}
 
 
