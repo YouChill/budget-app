@@ -74,7 +74,8 @@ WHERE household_id = :hc AND (od AT TIME ZONE 'Europe/Warsaw')::date = '2022-12-
 INSERT INTO energia.odczyty_miesieczne (household_id, miesiac, pobor_kwh, produkcja_kwh, oddanie_kwh) VALUES
   (:hc, '2020-06-01', NULL, 50, NULL),
   (:hc, '2022-02-01', 300, 100, NULL), (:hc, '2022-03-01', 200, 80, 50), (:hc, '2022-04-01', 9999, 1000, 9999),
-  (:hc, '2023-01-01', NULL, 500, NULL), (:hc, '2023-02-01', NULL, 600, NULL), (:hc, '2023-03-01', NULL, 700, NULL);
+  (:hc, '2023-01-01', NULL, 500, NULL), (:hc, '2023-02-01', NULL, 600, NULL), (:hc, '2023-03-01', NULL, 700, NULL),
+  (:hc, '2024-08-01', 500, 300, 100);  -- miesiąc bez licznika: pobór i oddanie nie mogą się pojawić
 -- PV 4 kWp, od 11.03.2022 10 kWp; moc pompy nie może się liczyć
 INSERT INTO energia.instalacja (household_id, od, typ, moc_kw) VALUES
   (:hc, '2020-01-01', 'pv', 4), (:hc, '2022-03-11', 'pv', 10), (:hc, '2022-06-01', 'pompa', 9);
@@ -90,7 +91,7 @@ SELECT household_id, data,
        temp_sr_c
 FROM energia.pogoda_dzienna WHERE household_id = :hc AND data >= '2023-01-25';
 
--- D: czujnik pompy pokazuje o 1°C więcej niż ERA5, więc ogrzewanie = 12,5 − 0,5·czujnik.
+-- D: czujnik pompy pokazuje o 1°C więcej niż pogoda (Open-Meteo), więc ogrzewanie = 12,5 − 0,5·czujnik.
 -- Sezon 2022/23 — zależność idealnie liniowa, po zmianie dużo zimniej (efekt = 0);
 -- sezon 2023/24 — te same temperatury, po zmianie ogrzewanie −2 kWh, CWU 4 → 3.
 INSERT INTO energia.pogoda_dzienna (household_id, data, temp_sr_c)
@@ -126,6 +127,25 @@ UNION ALL SELECT :hd::uuid, DATE '2016-11-01' + n, 30 + n - 15, n - 15 FROM gene
 INSERT INTO energia.zmiany_ustawien (household_id, od, "do", kategoria, opis)
 SELECT :hd, d::timestamp AT TIME ZONE 'Europe/Warsaw', (d + 30)::timestamp AT TIME ZONE 'Europe/Warsaw', 'krzywa', o
 FROM (VALUES (DATE '2021-11-14', 'm-kwadrat'), (DATE '2019-11-14', 'm-wierzcholek'), (DATE '2018-07-05', 'm-zakres'), (DATE '2016-11-14', 'm-rosnie')) x(d, o);
+--   2015/16: 20 − 0,5t − 0,1t² — rośnie po zimnej stronie (wierzchołek −2,5°C) → liniowa;
+--   2014/15: stroma zależność, a po zmianie zero ogrzewania przy 5°C → wartość znormalizowana ujemna
+INSERT INTO energia.pompa_dzienna (household_id, data, ogrzewanie_kwh, temp_zewn_c)
+SELECT :hd::uuid, DATE '2015-11-01' + n, 20 - 0.5 * (n - 15) - 0.1 * (n - 15) ^ 2, n - 15 FROM generate_series(0, 26) n
+UNION ALL SELECT :hd::uuid, DATE '2014-10-01' + n, 40 - 4 * (n % 10), n % 10 FROM generate_series(0, 39) n
+UNION ALL SELECT :hd::uuid, DATE '2014-11-10' + n, 4, 9 FROM generate_series(0, 13) n
+UNION ALL SELECT :hd::uuid, DATE '2014-11-24' + n, 0, 5 FROM generate_series(0, 13) n
+-- 2013/14: stała temperatura; 2012/13: wąski zakres 9,9–10,1°C, ale prawdziwa parabola
+UNION ALL SELECT :hd::uuid, DATE '2013-11-01' + n, 9 + n % 3, 5.3 FROM generate_series(0, 29) n
+UNION ALL SELECT :hd::uuid, DATE '2012-11-01' + n, (ARRAY[5.5, 5.0, 4.9])[n % 3 + 1], (ARRAY[9.9, 10.0, 10.1])[n % 3 + 1] FROM generate_series(0, 29) n;
+INSERT INTO energia.zmiany_ustawien (household_id, od, "do", kategoria, opis)
+SELECT :hd, a::timestamp AT TIME ZONE 'Europe/Warsaw', b::timestamp AT TIME ZONE 'Europe/Warsaw', k, o
+FROM (VALUES ('2015-11-14', '2015-12-14', 'krzywa', 'm-zimny'), ('2014-11-24', '2014-12-24', 'krzywa', 'm-ujemny'),
+  -- łańcuch: l1 kończy się w chwili startu l2, l2 — o północy pierwszego dnia okna l3; l4 kończy się w oknie l3
+  ('2010-01-01', '2010-02-01 12:00', 'krzywa', 'l1'), ('2010-02-01 12:00', '2010-06-10', 'krzywa', 'l2'),
+  ('2010-06-24', '2010-08-01', 'krzywa', 'l3'), ('2010-05-01', '2010-06-15 12:00', 'cwu', 'l4')) x(a, b, k, o);
+-- moc PV zmieniona 2. dnia miesiąca; w czerwcu 2024 D ma pogodę tylko z jednego dnia
+INSERT INTO energia.instalacja (household_id, od, typ, moc_kw) VALUES (:hd, '2024-01-01', 'pv', 4), (:hd, '2024-06-02', 'pv', 10);
+INSERT INTO energia.odczyty_miesieczne (household_id, miesiac, produkcja_kwh) VALUES (:hd, '2024-06-01', 100);
 -- sezon 2020/21: dwie temperatury z ułamkami — wyznacznik paraboli bliski zera, ale nie zero
 INSERT INTO energia.pompa_dzienna (household_id, data, ogrzewanie_kwh, temp_zewn_c)
 SELECT :hd, DATE '2020-11-01' + n, CASE WHEN n % 3 = 0 THEN 9.87 ELSE 9.43 END, CASE WHEN n % 3 = 0 THEN -3.6 ELSE 8.3 END
@@ -246,6 +266,9 @@ BEGIN
   SELECT * INTO r FROM energia.v_miesieczne WHERE miesiac = '2023-10-01';
   ASSERT r.godziny_miesiaca = 745 AND r.pobor_kwh = 745, 'październik: 745 h';
   ASSERT r.stopniodni_pompa = 31 AND r.ogrzewanie_kwh = 31 AND r.kwh_na_stopniodzien IS NULL, 'mało stopniodni → bez wskaźnika';
+  SELECT * INTO r FROM energia.v_miesieczne WHERE miesiac = '2024-08-01';
+  ASSERT r.pobor_kwh IS NULL AND r.oddanie_kwh IS NULL AND r.saldo_rozliczenia_kwh IS NULL AND r.autokonsumpcja_kwh IS NULL
+     AND r.zuzycie_domu_kwh IS NULL AND r.produkcja_kwh = 300 AND r.kompletnosc_bil_proc = 0, 'od 04.2022 bez licznika: NULL mimo poboru w odczytach';
   ASSERT NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'energia' AND table_name LIKE 'v\_%'
                      AND column_name ~ '(koszt|cena|zl$)'), 'widoki bez kwot — koszt pochodzi z faktur';
 END $$;
@@ -335,7 +358,7 @@ BEGIN
           FROM energia.v_sezony WHERE sezon = '2020/21'), 'zaokrąglenia nie udają paraboli';
   ASSERT r.stopniodni IS NULL AND r.kwh_na_stopniodzien IS NULL AND r.dni_ogrzewanie = 30 AND r.dni_wskaznika = 0, 'sezon bez pogody';
   SELECT * INTO r FROM energia.v_sezony WHERE sezon = '2022/23';
-  ASSERT r.liniowa_wyraz_wolny = 12.5 AND r.regresja_dni = 61, 'regresja od czujnika pompy, nie ERA5';
+  ASSERT r.liniowa_wyraz_wolny = 12.5 AND r.regresja_dni = 61, 'regresja od czujnika pompy, nie z pogody';
   SELECT * INTO r FROM energia.v_wydajnosc WHERE sezon = '2024/25';
   ASSERT r.pompa_dni_porown = 10 AND r.kwh_na_stopniodzien_zmiana_proc IS NULL
      AND r.cwu_dni_porown = 10 AND r.cwu_zmiana_proc IS NULL, 'za mało wspólnych dni → bez porównania';
@@ -354,7 +377,7 @@ BEGIN
   ASSERT (SELECT aktywna_zmiana_ustawien FROM energia.v_dzienne WHERE data = '2024-06-30') = 'd0000000-0000-0000-0000-000000000004'
      AND (SELECT aktywna_zmiana_ustawien FROM energia.v_dzienne WHERE data = '2024-07-01') = 'd0000000-0000-0000-0000-000000000001', 'koniec o północy nie obejmuje nowej doby';
 
-  ASSERT (SELECT count(*) FROM energia.v_zmiany_efekt) = 8, 'wiersz na każdą zmianę';
+  ASSERT (SELECT count(*) FROM energia.v_zmiany_efekt) = 14, 'wiersz na każdą zmianę';
   -- z1 (czujnik): przed śr. 10°C (7,5 kWh), po śr. −2°C (13,5 kWh); w 4°C oba okna 10,5 → efekt 0
   SELECT * INTO r FROM energia.v_zmiany_efekt WHERE opis = 'z1';
   ASSERT r.ogrzewanie_dni_przed = 14 AND r.ogrzewanie_dni_po = 14 AND r.temp_odniesienia_c = 4, 'okna 14 dni, zmiana o północy';
@@ -370,6 +393,19 @@ BEGIN
   ASSERT r.model = 'liniowa', 'okno poza zakresem dopasowania → liniowa';
   SELECT * INTO r FROM energia.v_zmiany_efekt WHERE opis = 'm-rosnie';
   ASSERT r.model IS NULL AND r.ogrzewanie_zmiana_proc IS NULL AND r.ogrzewanie_dni_po = 14, 'model bez sensu fizycznego → bez wyniku';
+  SELECT * INTO r FROM energia.v_zmiany_efekt WHERE opis = 'm-zimny';
+  ASSERT r.model = 'liniowa', 'parabola rosnąca po zimnej stronie → liniowa';
+  SELECT * INTO r FROM energia.v_zmiany_efekt WHERE opis = 'm-ujemny';
+  ASSERT r.ogrzewanie_dni_po = 14 AND r.ogrzewanie_po_kwh_dobe < 0 AND r.ogrzewanie_zmiana_proc IS NULL, 'ujemne ogrzewanie po normalizacji → bez różnicy';
+  ASSERT (SELECT array_agg(inne_zmiany_w_oknie ORDER BY opis) FROM energia.v_zmiany_efekt WHERE opis IN ('l1', 'l2', 'l3')) = ARRAY[0, 0, 1],
+    'łańcuch zmian: poprzedniczka to nie „inna”, l4 w oknie l3 — tak';
+  SELECT * INTO r FROM energia.v_sezony WHERE sezon = '2013/14';
+  ASSERT r.regresja_dni = 30 AND r.liniowa_nachylenie IS NULL AND r.liniowa_kwh_przy_0c IS NULL AND r.kwadratowa_a IS NULL, 'stała temperatura → bez regresji';
+  SELECT * INTO r FROM energia.v_sezony WHERE sezon = '2012/13';
+  ASSERT r.kwadratowa_a IS NOT NULL AND r.kwadratowa_r2 = 1, 'wąski zakres temperatur to wciąż parabola';
+  SELECT * INTO r FROM energia.v_miesieczne WHERE miesiac = '2024-06-01';
+  ASSERT r.moc_pv_kwp = 9.8 AND r.uzysk_kwh_kwp = 10.2, 'zmiana mocy 2. dnia miesiąca'; -- (1×4 + 29×10)/30
+  ASSERT r.naslonecznienie_kwh_m2 = 1 AND r.produkcja_na_naslonecznienie IS NULL, 'niepełna pogoda → bez produkcji na nasłonecznienie';
   ASSERT (SELECT regresja_temp_min_c = -15 AND regresja_temp_max_c = 11 FROM energia.v_sezony WHERE sezon = '2021/22'), 'zakres dopasowania';
   -- okno 1 dnia: 30.11 (11°C) i 1.12 (−3°C); pominięcie 1.12 dałoby odniesienie 5°C
   ASSERT (SELECT temp_odniesienia_c FROM energia.zmiany_efekt(1) WHERE opis = 'z1') = 4, 'zmiana o północy: jej doba jest już „po”';
@@ -408,7 +444,7 @@ END $$;
 BEGIN;
 CREATE TEMP TABLE przed ON COMMIT DROP AS
   SELECT miesiac, pobor_kwh, oddanie_kwh, saldo_rozliczenia_kwh, godziny_bil, ogrzewanie_kwh, udzial_pompy_w_poborze_proc
-  FROM energia.v_miesieczne WHERE household_id = :hc AND miesiac >= '2022-04-01';
+  FROM energia.v_miesieczne WHERE household_id = :hc AND miesiac BETWEEN '2022-04-01' AND '2024-06-01';
 CREATE TEMP TABLE przed_efekt ON COMMIT DROP AS SELECT * FROM energia.v_zmiany_efekt;
 DELETE FROM energia.pogoda_dzienna;
 DELETE FROM energia.odczyty_miesieczne WHERE miesiac >= '2022-04-01';

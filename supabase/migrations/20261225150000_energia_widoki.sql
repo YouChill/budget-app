@@ -12,7 +12,7 @@
 --    bilansowaniu). Z odczytów od 2022-04 brana jest tylko produkcja PV, o ile jest;
 --  * wskaźniki pompy liczone tylko z dni, w których są jednocześnie dane pompy
 --    i pogody — licznik i mianownik obejmują te same dni;
---  * temperatura: stopniodni i dni grzewcze z pogody (ERA5), regresja i efekt
+--  * temperatura: stopniodni i dni grzewcze z pogody (Open-Meteo), regresja i efekt
 --    zmian z czujnika pompy (jak w arkuszu). Bez pogody wskaźniki są NULL.
 --
 -- Progi (świadomie w jednym opisie, w SQL są literałami):
@@ -285,7 +285,10 @@ WITH d AS (
 ), w AS (
   -- wyznacznik względem iloczynu wariancji: przy < 3 różnych temperaturach jest zerem
   -- z dokładnością do zaokrągleń, więc sprawdzenie = 0 nie wystarczy
-  SELECT s.*, CASE WHEN stt * szz - stz * stz > 1e-9 * stt * szz THEN stt * szz - stz * stz END AS det FROM s
+  SELECT s.*, CASE WHEN stt * szz - stz * stz > 1e-9 * stt * szz THEN stt * szz - stz * stz END AS det,
+         -- przy stałej temperaturze zaokrąglenia dają nachylenie rzędu 1e13 zamiast NULL
+         n >= 20 AND tmin < tmax AS ok
+  FROM s
 ), k AS (
   SELECT w.*, (syz * stt - syt * stz) / det AS k2, (syt * szz - syz * stz) / det AS k1 FROM w
 )
@@ -304,17 +307,17 @@ SELECT household_id, sezon_od, sezon,
        n AS regresja_dni,
        round(tmin::numeric, 1) AS regresja_temp_min_c,
        round(tmax::numeric, 1) AS regresja_temp_max_c,
-       CASE WHEN n >= 20 THEN round(a1::numeric, 4) END AS liniowa_nachylenie,
-       CASE WHEN n >= 20 THEN round(a0::numeric, 3) END AS liniowa_wyraz_wolny,
-       CASE WHEN n >= 20 THEN round(r2::numeric, 3) END AS liniowa_r2,
-       CASE WHEN n >= 20 THEN round(a0::numeric, 2) END AS liniowa_kwh_przy_0c,
-       CASE WHEN n >= 20 THEN round((a0 - 5 * a1)::numeric, 2) END AS liniowa_kwh_przy_minus_5c,
-       CASE WHEN n >= 20 THEN round(k2::numeric, 5) END AS kwadratowa_a,
-       CASE WHEN n >= 20 THEN round(k1::numeric, 4) END AS kwadratowa_b,
-       CASE WHEN n >= 20 THEN round((my - k1 * mt - k2 * mz)::numeric, 3) END AS kwadratowa_c,
-       CASE WHEN n >= 20 THEN round(((k1 * syt + k2 * syz) / nullif(syy, 0))::numeric, 3) END AS kwadratowa_r2,
-       CASE WHEN n >= 20 THEN round((my - k1 * mt - k2 * mz)::numeric, 2) END AS kwadratowa_kwh_przy_0c,
-       CASE WHEN n >= 20 THEN round((my - k1 * mt - k2 * mz - 5 * k1 + 25 * k2)::numeric, 2) END AS kwadratowa_kwh_przy_minus_5c
+       CASE WHEN ok THEN round(a1::numeric, 4) END AS liniowa_nachylenie,
+       CASE WHEN ok THEN round(a0::numeric, 3) END AS liniowa_wyraz_wolny,
+       CASE WHEN ok THEN round(r2::numeric, 3) END AS liniowa_r2,
+       CASE WHEN ok THEN round(a0::numeric, 2) END AS liniowa_kwh_przy_0c,
+       CASE WHEN ok THEN round((a0 - 5 * a1)::numeric, 2) END AS liniowa_kwh_przy_minus_5c,
+       CASE WHEN ok THEN round(k2::numeric, 5) END AS kwadratowa_a,
+       CASE WHEN ok THEN round(k1::numeric, 4) END AS kwadratowa_b,
+       CASE WHEN ok THEN round((my - k1 * mt - k2 * mz)::numeric, 3) END AS kwadratowa_c,
+       CASE WHEN ok THEN round(((k1 * syt + k2 * syz) / nullif(syy, 0))::numeric, 3) END AS kwadratowa_r2,
+       CASE WHEN ok THEN round((my - k1 * mt - k2 * mz)::numeric, 2) END AS kwadratowa_kwh_przy_0c,
+       CASE WHEN ok THEN round((my - k1 * mt - k2 * mz - 5 * k1 + 25 * k2)::numeric, 2) END AS kwadratowa_kwh_przy_minus_5c
 FROM k;
 
 COMMENT ON VIEW energia.v_sezony IS 'Pompa ciepła w sezonie lipiec–czerwiec: zużycie, stopniodni, kWh/stopniodzień, regresja liniowa i kwadratowa ogrzewania od temperatury z czujnika pompy';
@@ -323,7 +326,7 @@ COMMENT ON COLUMN energia.v_sezony.pompa_pelny_sezon IS 'Co najmniej 95% dni sez
 COMMENT ON COLUMN energia.v_sezony.wskaznik_pelny_sezon IS 'Co najmniej 95% dni sezonu ma dane pompy i pogody';
 COMMENT ON COLUMN energia.v_sezony.stopniodni IS 'Ze wszystkich dni z pogodą — nie dzielić przez to ogrzewania';
 COMMENT ON COLUMN energia.v_sezony.stopniodni_pompa IS 'Tylko z dni z danymi pompy — mianownik kwh_na_stopniodzien';
-COMMENT ON COLUMN energia.v_sezony.regresja_dni IS 'Dni < 12°C (czujnik pompy) z ogrzewaniem; poniżej 20 obie regresje NULL';
+COMMENT ON COLUMN energia.v_sezony.regresja_dni IS 'Dni < 12°C (czujnik pompy) z ogrzewaniem; poniżej 20 albo przy stałej temperaturze obie regresje NULL';
 COMMENT ON COLUMN energia.v_sezony.liniowa_nachylenie IS 'kWh/dobę na 1°C';
 COMMENT ON COLUMN energia.v_sezony.kwadratowa_a IS 'Współczynnik przy t² (kWh/dobę/°C²)';
 
@@ -468,7 +471,10 @@ SELECT n.household_id, n.id, n.od, n."do", n.kategoria, n.opis,
        (SELECT count(*)::int FROM energia.zmiany_ustawien i
         WHERE i.household_id = n.household_id AND i.id <> n.id
           AND ((i.od   AT TIME ZONE 'Europe/Warsaw')::date BETWEEN n.przed_od AND n.po_do
-            OR (i."do" AT TIME ZONE 'Europe/Warsaw')::date BETWEEN n.przed_od AND n.po_do))
+            -- koniec: ostatnia doba obowiązywania; poprzedniczka kończąca się w chwili
+            -- startu tej zmiany (łańcuch krzywych) to ta sama zmiana stanu, nie „inna”
+            OR (i."do" <> n.od AND ((i."do" AT TIME ZONE 'Europe/Warsaw') - interval '1 microsecond')::date
+                                   BETWEEN n.przed_od AND n.po_do)))
 FROM n
 $$;
 COMMENT ON FUNCTION energia.zmiany_efekt(int) IS 'Efekt zmian ustawień: kWh/dobę przed i po zmianie (okno p_dni), ogrzewanie w tej samej temperaturze';
