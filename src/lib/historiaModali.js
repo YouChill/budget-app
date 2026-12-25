@@ -45,16 +45,19 @@ function poPopstate() {
 
 /** Odkłada wpis modala; zwraca funkcję sprzątającą przy odmontowaniu. */
 export function otworzWpisModala(zamknij) {
+  const idx = (window.history.state?.idx ?? 0) + 1;
   const wpis = { zamknij, zamknietyWstecz: false };
   stos.push(wpis);
   if (stos.length === 1) window.addEventListener('popstate', onPopState);
-  const stan = window.history.state;
-  window.history.pushState({ ...stan, idx: (stan?.idx ?? 0) + 1, modal: true }, '');
+  window.history.pushState({ ...window.history.state, idx, modal: true }, '');
 
   return () => {
     stos.splice(stos.indexOf(wpis), 1);
     if (stos.length === 0) window.removeEventListener('popstate', onPopState);
-    if (!wpis.zamknietyWstecz) {
+    // Skok o kilka wpisów mógł już opuścić wpis modala, zanim modal się o tym
+    // dowiedział — kolejne back() zmieniłoby cel tego skoku (#204).
+    const opuszczony = (window.history.state?.idx ?? 0) < idx;
+    if (!wpis.zamknietyWstecz && !opuszczony) {
       // Tłumienie potrzebne tylko, gdy pod spodem został inny modal —
       // przy pustym stosie popstate i tak nic nie zamknie.
       if (stos.length > 0) doSkonsumowania++;

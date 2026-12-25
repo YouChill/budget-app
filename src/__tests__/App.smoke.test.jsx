@@ -426,6 +426,64 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
       nietkniete();
     });
 
+    // Skok z listy historii przeglądarki (#204): przy otwartym pytaniu wpisy
+    // to miesiąc, [ustawienia,] kolejka i okno — więc 2 i 3 opuszczają kolejkę.
+    describe.each([2, 3])('skok o %i wpisy wstecz przy otwartym pytaniu', (ile) => {
+      const skocz = async (user) => {
+        await wyloguj(user);
+        await waitFor(() => expect(pytanie()).toBeInTheDocument());
+        await waitFor(() => expect(window.history.state?.modal).toBe(true));
+        window.history.go(-ile);
+        await new Promise(r => setTimeout(r, 60)); // nie w act() — opóźniłby renderowanie
+        expect(pytanie()).toBeInTheDocument();
+      };
+      // Przeglądarka opróżnia mikrozadania między słuchaczami popstate, więc
+      // React renderuje po routerze, a przed modalem. jsdom tego nie robi —
+      // bez act() wokół każdego słuchacza usterki tu nie widać.
+      beforeEach(() => {
+        const opakowane = new Map();
+        const dodaj = window.addEventListener.bind(window);
+        const usun = window.removeEventListener.bind(window);
+        vi.spyOn(window, 'addEventListener').mockImplementation((typ, fn, opcje) => {
+          if (typ !== 'popstate') return dodaj(typ, fn, opcje);
+          opakowane.set(fn, (e) => act(() => { fn(e); }));
+          dodaj(typ, opakowane.get(fn), opcje);
+        });
+        vi.spyOn(window, 'removeEventListener').mockImplementation((typ, fn, opcje) =>
+          usun(typ, typ === 'popstate' ? opakowane.get(fn) ?? fn : fn, opcje));
+      });
+      const otworzPrzezUstawienia = async () => {
+        const user = userEvent.setup();
+        renderApp();
+        await screen.findByText('Transakcje (3)');
+        await user.click(pasek().getByRole('link', { name: 'Ustawienia' }));
+        await user.click(pasek().getByRole('link', { name: 'Do rozliczenia' }));
+        await user.click(await screen.findByText('edytuj kolejkę'));
+        await user.type(screen.getByLabelText('edycja'), 'moje');
+        return user;
+      };
+
+      it('„Zostań" zamyka pytanie za pierwszym razem', async () => {
+        const user = await otworzPrzezUstawienia();
+        await skocz(user);
+        await user.click(screen.getByRole('button', { name: 'Zostań' }));
+        await new Promise(r => setTimeout(r, 60));
+        expect(pytanie()).not.toBeInTheDocument();
+        expect(auth.logout).not.toHaveBeenCalled();
+        nietkniete();
+      });
+
+      it('„Porzuć" przechodzi do wybranego widoku i nie zostawia pytania', async () => {
+        const user = await otworzPrzezUstawienia();
+        await skocz(user);
+        await user.click(screen.getByRole('button', { name: 'Porzuć' }));
+        await waitFor(() => expect(adres()).toBe(ile === 2 ? '/ustawienia' : `/wydatki/miesiac/${okres}`));
+        await new Promise(r => setTimeout(r, 60));
+        expect(pytanie()).not.toBeInTheDocument();
+        expect(auth.logout).not.toHaveBeenCalled();
+      });
+    });
+
     it('bez zmian wylogowuje od razu', async () => {
       const user = userEvent.setup();
       renderApp(KOLEJKA);

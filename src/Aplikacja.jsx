@@ -302,15 +302,21 @@ export default function Aplikacja({ user, onLogout }) {
   const nawigacja = { user, onLogout: wyloguj, isOffline, kolejkaLiczba: kolejka.wszystkie, aktywnaId: widok?.id, okresy };
   // Jedno okno dla zmiany widoku i wylogowania. Przy zablokowanej nawigacji
   // historię przestawia router, więc okno nie dokłada wtedy własnego wpisu.
-  const porzucenie = blokada.state === 'blocked'
-    ? { historia: false, onConfirm: () => blokada.proceed(), onCancel: () => blokada.reset() }
-    : pytaOWylogowanie && {
-      onConfirm: () => {
-        setPytaOWylogowanie(false);
-        onLogout();
-      },
-      onCancel: () => setPytaOWylogowanie(false),
-    };
+  // Skok o kilka wpisów wstecz przy pytaniu o wylogowanie zatrzymuje blokada,
+  // więc oba pytania są wtedy otwarte i każda decyzja zamyka oba (#204).
+  const zablokowana = blokada.state === 'blocked';
+  const porzucenie = (zablokowana || pytaOWylogowanie) && {
+    historia: !zablokowana,
+    onConfirm: () => {
+      setPytaOWylogowanie(false);
+      if (zablokowana) blokada.proceed();
+      else onLogout();
+    },
+    onCancel: () => {
+      setPytaOWylogowanie(false);
+      if (zablokowana) blokada.reset();
+    },
+  };
   const doMiesiaca = <Navigate to={adresPozycji(POZYCJA.miesiac, okresy)} replace />;
 
   return (
