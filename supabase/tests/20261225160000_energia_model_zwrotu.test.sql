@@ -98,6 +98,23 @@ BEGIN
   ASSERT (SELECT x.czy_prognoza AND x.pobor = 100 AND x.oddanie = 10 FROM energia.model_zwrotu_rdzen(
     '[{"rok":2001,"pobor":100,"oddanie":10,"cena_kwh":1},{"rok":2002,"pobor":900}]',
     2001, 2002, 10, 0.8, 3, NULL, NULL, NULL, NULL, NULL) x WHERE x.rok = 2002), 'rok bez oddania to prognoza';
+  -- bez żadnego pełnego roku: puste wyniki, nie rachunek 0 zł i fikcyjny zwrot
+  ASSERT (SELECT count(*) = 3 AND count(x.rachunek) = 0 AND count(x.oszczednosc) = 0 AND count(x.skumulowana) = 0
+                 AND count(x.pozostalo) = 0
+          FROM energia.model_zwrotu_rdzen('[{"rok":2001,"cena_kwh":1,"cena_wegla":1000}]',
+                                          2001, 2003, 10, 0.8, 3, 2001, 4000, 3, 0, 0) x), 'brak danych: wszystko puste';
+  ASSERT (SELECT p.data_zwrotu IS NULL AND p.zaoszczedzone IS NULL FROM energia.model_zwrotu_podsumowanie_rdzen(
+    (SELECT jsonb_agg(to_jsonb(x)) FROM energia.model_zwrotu_rdzen('[{"rok":2001,"cena_kwh":1,"cena_wegla":1000}]',
+                                          2001, 2003, 10, 0.8, 3, 2001, 4000, 3, 0, 0) x), 10, '2001-01-01', 3) p), 'brak danych: brak zwrotu';
+  ASSERT (SELECT max(x.rok) FROM energia.model_zwrotu_rdzen('[]', 2095, 99999, 1, 0.8, 3, NULL, 1, 1, 0, 0) x) = 2100, 'horyzont najwyżej 2100';
+  ASSERT (SELECT max(x.rok) FROM energia.model_zwrotu_rdzen('[]', 2030, NULL, 1, 0.8, 3, NULL, 1, 1, 0, 0) x) = 2035, 'horyzont NULL = 2035';
+  -- zwrot w roku uruchomienia nie wypada przed uruchomieniem; prognoza w środku historii
+  ASSERT (SELECT p.data_zwrotu = '2001-10-01' AND p.okres_zwrotu_lat = 0 AND p.lat_prognozy_w_historii = 1
+          FROM energia.model_zwrotu_podsumowanie_rdzen(
+            '[{"rok":2001,"czy_prognoza":false,"oszczednosc":100,"skumulowana":100},
+              {"rok":2002,"czy_prognoza":true,"oszczednosc":100,"skumulowana":200},
+              {"rok":2003,"czy_prognoza":false,"oszczednosc":100,"skumulowana":300},
+              {"rok":2004,"czy_prognoza":true,"oszczednosc":100,"skumulowana":400}]', 50, '2001-10-01', 3) p), 'zwrot ≥ uruchomienie, 1 rok prognozy w historii';
   ASSERT m.suma = ARRAY[0, NULL, NULL, NULL]::numeric[], 'suma pusta od roku bez ceny';
 END $$;
 
@@ -200,6 +217,7 @@ BEGIN
 
   ASSERT (SELECT array_agg(c.metoda ORDER BY c.rok) FROM energia.model_zwrotu_ceny_pradu() c)
        = ARRAY['pobor','pobor','limit','limit'], 'metoda ważenia: limit w części roku obejmuje cały rok';
+  ASSERT (SELECT sum(c.dni_bez_taryfy) FROM energia.model_zwrotu_ceny_pradu() c) = 0, 'pełne pokrycie taryfami';
 
   -- podsumowanie zgodne z modelem
   SELECT * INTO r FROM energia.model_zwrotu_podsumowanie();
@@ -216,6 +234,9 @@ DO $$
 DECLARE przed record; po record;
 BEGIN
   SELECT * INTO przed FROM energia.model_zwrotu(2025) m WHERE m.rok = 2025;
+  ASSERT (SELECT round(p.oszczednosc_roczna, 6) FROM energia.model_zwrotu_podsumowanie() p)
+       = (SELECT round(avg(m.oszczednosc), 6) FROM energia.model_zwrotu() m WHERE m.rok IN (2022, 2023)), 'oszczędność roczna z lata_sredniej = 2';
+  ASSERT (SELECT max(m.rok) FROM energia.model_zwrotu(NULL) m) = 2035, 'p_horyzont NULL';
   UPDATE energia.inwestycja SET koszt_netto = koszt_netto + 1;
   SELECT * INTO po FROM energia.model_zwrotu(2025) m WHERE m.rok = 2025;
   ASSERT po.pozostalo = przed.pozostalo + 1, 'koszt_netto';
@@ -245,6 +266,42 @@ BEGIN
     SELECT * INTO d FROM energia.model_zwrotu_dane_roczne() x WHERE x.rok = 2023;
     ASSERT NOT d.pelny AND d.miesiecy_pelnych = 11, '73 h luki: miesiąc niepełny';
     ASSERT (SELECT m.czy_prognoza AND m.pobor = (1800 + 7000) / 2.0 FROM energia.model_zwrotu(2025) m WHERE m.rok = 2023), 'rok z niepełnym miesiącem: prognoza z lat pełnych';
+    RAISE EXCEPTION 'cofnij' USING ERRCODE = 'P0001';
+  EXCEPTION WHEN raise_exception THEN NULL;
+  END;
+  BEGIN  -- wiersz z pustym samym oddaniem też jest brakiem odczytu
+    UPDATE energia.licznik_godzinowy SET oddanie_bil_kwh = NULL WHERE od = '2023-02-20 00:00Z';
+    ASSERT (SELECT x.godzin_bez_odczytu FROM energia.model_zwrotu_dane_roczne() x WHERE x.rok = 2023) = 1, 'puste oddanie = brak odczytu';
+    RAISE EXCEPTION 'cofnij' USING ERRCODE = 'P0001';
+  EXCEPTION WHEN raise_exception THEN NULL;
+  END;
+  BEGIN  -- limit roczny: 56 h w trzech miesiącach = 168 h, potem jedna więcej
+    DELETE FROM energia.licznik_godzinowy l USING (VALUES ('2023-02-10 00:00Z'::timestamptz), ('2023-04-10 00:00Z'), ('2023-06-10 00:00Z')) v(o)
+    WHERE l.od >= v.o AND l.od < v.o + interval '56 hours';
+    ASSERT (SELECT x.pelny AND x.godzin_bez_odczytu = 168 FROM energia.model_zwrotu_dane_roczne() x WHERE x.rok = 2023), '168 h w roku: jeszcze pełny';
+    DELETE FROM energia.licznik_godzinowy WHERE od = '2023-10-10 00:00Z';
+    ASSERT (SELECT NOT x.pelny AND x.miesiecy_pelnych = 12 FROM energia.model_zwrotu_dane_roczne() x WHERE x.rok = 2023), '169 h w roku: niepełny';
+    RAISE EXCEPTION 'cofnij' USING ERRCODE = 'P0001';
+  EXCEPTION WHEN raise_exception THEN NULL;
+  END;
+  BEGIN  -- miesiąc bez żadnego wiersza (czerwiec 2022 = 720 h) liczy się do braków
+    DELETE FROM energia.licznik_godzinowy WHERE od >= '2022-06-01 00:00 Europe/Warsaw' AND od < '2022-07-01 00:00 Europe/Warsaw';
+    ASSERT (SELECT NOT x.pelny AND x.miesiecy_pelnych = 11 AND x.godzin_bez_odczytu = 721
+            FROM energia.model_zwrotu_dane_roczne() x WHERE x.rok = 2022), 'miesiąc bez wierszy w godzinach bez odczytu';
+    ASSERT (SELECT p.lat_prognozy_w_historii FROM energia.model_zwrotu_podsumowanie() p) = 1, '2022 to prognoza w środku historii';
+    RAISE EXCEPTION 'cofnij' USING ERRCODE = 'P0001';
+  EXCEPTION WHEN raise_exception THEN NULL;
+  END;
+  BEGIN  -- luki w taryfach: część roku i cały rok
+    DELETE FROM energia.taryfy WHERE od IN ('2022-07-01', '2023-01-01');
+    ASSERT (SELECT array_agg(c.dni_bez_taryfy ORDER BY c.rok) FROM energia.model_zwrotu_ceny_pradu() c) = ARRAY[0, 184, 365, 0], 'dni bez taryfy';
+    ASSERT (SELECT c.cena_kwh IS NULL FROM energia.model_zwrotu_ceny_pradu() c WHERE c.rok = 2023), 'rok bez taryfy: cena pusta';
+    RAISE EXCEPTION 'cofnij' USING ERRCODE = 'P0001';
+  EXCEPTION WHEN raise_exception THEN NULL;
+  END;
+  BEGIN  -- druga pompa (wymiana) nie przesuwa pierwszego roku z pompą
+    INSERT INTO energia.instalacja (household_id, od, typ) VALUES ('33333333-3333-3333-3333-333333333333', '2024-02-01', 'pompa');
+    ASSERT (SELECT min(m.rok) FROM energia.model_zwrotu(2025) m WHERE m.z_pompa) = 2023, 'liczy się pierwsza pompa';
     RAISE EXCEPTION 'cofnij' USING ERRCODE = 'P0001';
   EXCEPTION WHEN raise_exception THEN NULL;
   END;

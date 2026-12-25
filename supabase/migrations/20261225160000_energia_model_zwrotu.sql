@@ -75,8 +75,8 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
                 THEN wo.cena_wegla * (1 + coalesce(p_wzrost_cen_wegla, 0) / 100) ^ (g.rok - wo.rok)
                 ELSE w.cena_wegla END AS cena_wegla,
            coalesce(g.rok >= p_rok_pompy, false) AS z_pompa
-    -- górna granica 2100 jak w CHECK na ceny_wegla.rok
-    FROM generate_series(p_rok_od, least(p_horyzont, 2100)) AS g(rok)
+    -- NULL = domyślny horyzont; górna granica 2100 jak w CHECK na ceny_wegla.rok
+    FROM generate_series(p_rok_od, least(coalesce(p_horyzont, 2035), 2100)) AS g(rok)
     CROSS JOIN srednia s
     LEFT JOIN dane d ON d.rok = g.rok
     LEFT JOIN wej w ON w.rok = g.rok
@@ -89,7 +89,9 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
   ),
   kwoty AS (
     SELECT z.*,
-           greatest(0, z.pobor - z.oddanie * p_wspolczynnik) * z.cena_kwh AS rachunek,
+           -- nie greatest(0, …): pomija NULL, więc brak danych dałby rachunek 0 zł
+           CASE WHEN z.pobor < z.oddanie * p_wspolczynnik THEN 0
+                ELSE z.pobor - z.oddanie * p_wspolczynnik END * z.cena_kwh AS rachunek,
            z.cena_kwh * CASE WHEN z.z_pompa THEN p_zuzycie_bazowe
                              ELSE coalesce(z.zuzycie, z.pobor) END AS rachunek_bez,
            CASE WHEN z.z_pompa THEN p_wegiel_t_rok * z.cena_wegla ELSE 0 END AS wegiel
@@ -118,7 +120,10 @@ $$;
 -- Zwrot następuje w pierwszym roku, w którym suma narastająca pokrywa koszt;
 -- część roku = brakująca kwota z początku roku / oszczędność tego roku.
 -- data_zwrotu = 1 stycznia tego roku + część roku × 365 dni; okres_zwrotu_lat =
--- dni od uruchomienia / 365,25. Obie NULL, gdy zwrotu nie ma do horyzontu.
+-- dni od uruchomienia / 365,25. Obie NULL, gdy zwrotu nie ma do horyzontu; data nie
+-- jest wcześniejsza niż uruchomienie.
+-- lat_prognozy_w_historii: ile lat przed ostatnim rokiem danych to prognoza (rok
+-- niepełny w środku historii) — tyle lat szacunku jest w zaoszczedzone.
 -- IRR liczy front (#169, #170) z tablicy przeplywy: [−koszt, oszczędność roku 1, 2, …].
 CREATE OR REPLACE FUNCTION energia.model_zwrotu_podsumowanie_rdzen(
   p_model              jsonb,
@@ -128,7 +133,7 @@ CREATE OR REPLACE FUNCTION energia.model_zwrotu_podsumowanie_rdzen(
 ) RETURNS TABLE (
   koszt_netto numeric, ostatni_rok_danych int, zaoszczedzone numeric, pozostalo numeric,
   data_zwrotu date, okres_zwrotu_lat numeric, oszczednosc_roczna numeric,
-  krotnosc numeric, przeplywy numeric[]
+  krotnosc numeric, przeplywy numeric[], lat_prognozy_w_historii int
 )
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
   WITH m AS (
@@ -153,10 +158,12 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
          (SELECT avg(a.oszczednosc)
           FROM (SELECT d.oszczednosc FROM m d WHERE NOT d.czy_prognoza ORDER BY d.rok DESC LIMIT p_lata_sredniej) a),
          (SELECT k.skumulowana FROM m k ORDER BY k.rok DESC LIMIT 1) / nullif(p_koszt_netto, 0),
-         (SELECT -p_koszt_netto || array_agg(f.oszczednosc ORDER BY f.rok) FROM m f)
+         (SELECT -p_koszt_netto || array_agg(f.oszczednosc ORDER BY f.rok) FROM m f),
+         (SELECT count(*)::int FROM m h WHERE h.czy_prognoza AND h.rok < o.rok)
   FROM (SELECT 1) jeden
   LEFT JOIN ostatni o ON true
-  LEFT JOIN (SELECT make_date(z.rok, 1, 1) + round(z.czesc * 365)::int AS data_zwrotu FROM zwrot z) d ON true
+  LEFT JOIN (SELECT greatest(make_date(z.rok, 1, 1) + round(z.czesc * 365)::int, p_data_uruchomienia) AS data_zwrotu
+             FROM zwrot z) d ON true
 $$;
 
 -- ═══════════════════════════════════════════
@@ -172,7 +179,9 @@ $$;
 --     godziny miesiąca (miesiąc w toku nigdy nie jest pełny), a w środku brakuje
 --     najwyżej 72 godzin. Szacunki i dni bez wartości surowych się liczą;
 --     brakująca godzina jesiennej zmiany czasu mieści się w limicie.
--- Rok pełny = 12 pełnych miesięcy. Dla niepełnego roku pobor/oddanie to suma tego,
+-- Rok pełny = 12 pełnych miesięcy i najwyżej 168 brakujących godzin łącznie.
+-- godzin_bez_odczytu obejmuje też miesiące bez żadnego wiersza, do końca ostatniego
+-- miesiąca z danymi licznika. Dla niepełnego roku pobor/oddanie to suma tego,
 -- co jest (kontrola danych) — model ich nie używa. Produkcja tylko z 12 miesięcy.
 CREATE OR REPLACE FUNCTION energia.model_zwrotu_dane_roczne()
 RETURNS TABLE (
@@ -197,16 +206,26 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' SET jit = off AS $$
            min(h.od) AS pierwsza, max(h.od) AS ostatnia
     FROM godziny h GROUP BY h.miesiac
   ),
-  zakres AS (SELECT min(z.pierwsza) AS pierwsza, max(z.ostatnia) AS ostatnia FROM z_licznika z),
-  miesiace AS (
-    SELECT z.miesiac, z.pobor, z.oddanie, z.szacunku, b.brak,
-           q.pierwsza <= b.poczatek AND q.ostatnia >= b.koniec - interval '1 hour' AND b.brak <= 72 AS pelny
+  zakres AS (
+    SELECT min(z.pierwsza) AS pierwsza, max(z.ostatnia) AS ostatnia,
+           greatest(date '2022-04-01', date_trunc('year', min(z.miesiac)::timestamp)::date) AS od_miesiaca,
+           max(z.miesiac) AS do_miesiaca
     FROM z_licznika z
+  ),
+  kalendarz AS (
+    SELECT g.m::date AS miesiac
+    FROM zakres q CROSS JOIN LATERAL generate_series(q.od_miesiaca::timestamp, q.do_miesiaca::timestamp, interval '1 month') AS g(m)
+  ),
+  miesiace AS (
+    SELECT c.miesiac, z.pobor, z.oddanie, coalesce(z.szacunku, 0) AS szacunku, b.brak,
+           q.pierwsza <= b.poczatek AND q.ostatnia >= b.koniec - interval '1 hour' AND b.brak <= 72 AS pelny
+    FROM kalendarz c
+    LEFT JOIN z_licznika z ON z.miesiac = c.miesiac
     CROSS JOIN zakres q
     CROSS JOIN LATERAL (
-      SELECT k.poczatek, k.koniec, extract(epoch FROM k.koniec - k.poczatek) / 3600 - z.godzin AS brak
-      FROM (SELECT z.miesiac::timestamp AT TIME ZONE 'Europe/Warsaw' AS poczatek,
-                   (z.miesiac + interval '1 month') AT TIME ZONE 'Europe/Warsaw' AS koniec) k
+      SELECT k.poczatek, k.koniec, extract(epoch FROM k.koniec - k.poczatek) / 3600 - coalesce(z.godzin, 0) AS brak
+      FROM (SELECT c.miesiac::timestamp AT TIME ZONE 'Europe/Warsaw' AS poczatek,
+                   (c.miesiac + interval '1 month') AT TIME ZONE 'Europe/Warsaw' AS koniec) k
     ) b
     UNION ALL
     SELECT o.miesiac, o.pobor_kwh, o.oddanie_kwh, 0, 0,
@@ -226,7 +245,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' SET jit = off AS $$
     WHERE o.household_id = (SELECT g.household_id FROM gosp g)
     GROUP BY 1
   )
-  SELECT s.rok, s.pelnych = 12, s.pobor, CASE WHEN pv.miesiecy = 12 THEN pv.produkcja END, s.oddanie,
+  SELECT s.rok, s.pelnych = 12 AND s.brak <= 168, s.pobor, CASE WHEN pv.miesiecy = 12 THEN pv.produkcja END, s.oddanie,
          s.pelnych, coalesce(pv.miesiecy, 0), s.brak, s.szacunku
   FROM siec s LEFT JOIN pv ON pv.rok = s.rok
   ORDER BY s.rok
@@ -248,8 +267,10 @@ $$;
 -- Taryfa bez daty końca jest znana do końca bieżącego roku; dalsze lata wylicza
 -- rdzeń ze wzrostu cen. Limit okresu przechodzącego przez Nowy Rok dzieli się
 -- proporcjonalnie do miesięcy, a limit taryfy bez daty końca obowiązuje co rok.
+-- dni_bez_taryfy > 0: cena roku pochodzi tylko z dni objętych taryfą (rok w całości
+-- bez taryfy między taryfami ma cenę NULL).
 CREATE OR REPLACE FUNCTION energia.model_zwrotu_ceny_pradu()
-RETURNS TABLE (rok int, cena_kwh numeric, metoda text)
+RETURNS TABLE (rok int, cena_kwh numeric, metoda text, dni_bez_taryfy int)
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' SET jit = off AS $$
   WITH gosp AS (
     SELECT p.household_id FROM public.profiles p WHERE p.id = (SELECT auth.uid())
@@ -303,11 +324,15 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' SET jit = off AS $$
            END AS kwh
     FROM okresy o
   )
-  SELECT w.rok,
+  SELECT y.rok,
          sum(CASE WHEN w.kwh > w.limit_kwh THEN w.limit_kwh * w.cena + (w.kwh - w.limit_kwh) * w.cena_ponad
                   ELSE w.kwh * w.cena END) / nullif(sum(w.kwh), 0),
-         min(w.metoda)
-  FROM wagi w GROUP BY w.rok ORDER BY w.rok
+         min(w.metoda),
+         (extract(doy FROM make_date(y.rok, 12, 31)) - coalesce(sum(w.do_ - w.od + 1), 0))::int
+  FROM (SELECT min(k.rok) AS od, max(k.rok) AS do_ FROM wagi k) z
+  CROSS JOIN LATERAL generate_series(z.od, z.do_) AS y(rok)
+  LEFT JOIN wagi w ON w.rok = y.rok
+  GROUP BY y.rok ORDER BY y.rok
 $$;
 
 -- ═══════════════════════════════════════════
@@ -356,7 +381,7 @@ CREATE OR REPLACE FUNCTION energia.model_zwrotu_podsumowanie(p_horyzont int DEFA
 RETURNS TABLE (
   koszt_netto numeric, ostatni_rok_danych int, zaoszczedzone numeric, pozostalo numeric,
   data_zwrotu date, okres_zwrotu_lat numeric, oszczednosc_roczna numeric,
-  krotnosc numeric, przeplywy numeric[]
+  krotnosc numeric, przeplywy numeric[], lat_prognozy_w_historii int
 )
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' SET jit = off AS $$
   SELECT s.*
