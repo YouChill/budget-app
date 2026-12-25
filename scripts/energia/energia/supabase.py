@@ -7,6 +7,7 @@ Zapis: PostgREST, schemat `energia` (nagłówki Accept-/Content-Profile), upsert
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from decimal import Decimal
 
 import httpx
@@ -17,6 +18,10 @@ PACZKA = 1000
 
 class BladSupabase(RuntimeError):
     pass
+
+
+class BladSieci(BladSupabase):
+    """Brak połączenia, timeout, błędny adres — odpowiedź nie dotarła."""
 
 
 def _domyslny(x):
@@ -51,19 +56,34 @@ class Klient:
         self.user_id: str | None = None
         self.household_id: str | None = None
 
+    def _wyslij(self, metoda: str, sciezka: str, co: str, **kw) -> httpx.Response:
+        try:
+            return self.http.request(metoda, sciezka, **kw)
+        except httpx.TimeoutException as e:
+            raise BladSieci(f"{co}: serwer nie odpowiedział na czas ({type(e).__name__})") from e
+        except (httpx.HTTPError, httpx.InvalidURL) as e:
+            raise BladSieci(f"{co}: brak połączenia z Supabase ({type(e).__name__}: {e})") from e
+
+    @staticmethod
+    def _tresc(r: httpx.Response, co: str):
+        try:
+            return r.json()
+        except ValueError as e:
+            raise BladSupabase(f"{co}: odpowiedź to nie JSON — sprawdź adres Supabase i sieć (np. strona logowania Wi-Fi)") from e
+
     def zaloguj(self, email: str, haslo: str) -> None:
-        r = self.http.post("/auth/v1/token", params={"grant_type": "password"},
-                           json={"email": email, "password": haslo})
+        r = self._wyslij("POST", "/auth/v1/token", "logowanie", params={"grant_type": "password"},
+                         json={"email": email, "password": haslo})
         if r.status_code in (400, 401):
             raise BladSupabase("logowanie do Supabase nieudane — sprawdź email/hasło (`python -m energia setup`)")
         _sprawdz(r, "logowanie")
-        dane = r.json()
+        dane = self._tresc(r, "logowanie")
         self.token = dane["access_token"]
         self.user_id = dane["user"]["id"]
         self.http.headers["Authorization"] = f"Bearer {self.token}"
-        r = _sprawdz(self.http.get("/rest/v1/profiles", params={"select": "household_id", "id": f"eq.{self.user_id}"}),
-                     "odczyt profilu")
-        wiersze = r.json()
+        r = _sprawdz(self._wyslij("GET", "/rest/v1/profiles", "odczyt profilu",
+                                  params={"select": "household_id", "id": f"eq.{self.user_id}"}), "odczyt profilu")
+        wiersze = self._tresc(r, "odczyt profilu")
         if not wiersze or not wiersze[0].get("household_id"):
             raise BladSupabase("profil użytkownika nie ma przypisanego gospodarstwa (household_id)")
         self.household_id = wiersze[0]["household_id"]
@@ -78,7 +98,8 @@ class Klient:
         return h
 
     def policz(self, tabela: str) -> int:
-        r = _sprawdz(self.http.get(f"/rest/v1/{tabela}", params={"select": "household_id", "limit": "1"},
+        r = _sprawdz(self._wyslij("GET", f"/rest/v1/{tabela}", f"liczenie {tabela}",
+                                   params={"select": "household_id", "limit": "1"},
                                    headers={**self._naglowki("count=exact"), "Range-Unit": "items", "Range": "0-0"}),
                      f"liczenie {tabela}")
         zakres = r.headers.get("content-range", "")
@@ -87,10 +108,11 @@ class Klient:
         except (IndexError, ValueError) as e:
             raise BladSupabase(f"liczenie {tabela}: brak Content-Range ({zakres!r})") from e
 
-    def upsert(self, tabela: str, wiersze: list[dict], on_conflict: str, paczka: int = PACZKA) -> int:
+    def upsert(self, tabela: str, wiersze: list[dict], on_conflict: str, paczka: int = PACZKA,
+               postep: Callable[[str, int, int], None] | None = None) -> int:
         """Idempotentny upsert. Wiersze grupowane po zestawie kluczy — PostgREST
         wymaga jednakowych kluczy w paczce, a brakujące pole nie może nadpisać
-        wartości domyślnej NULL-em."""
+        wartości domyślnej NULL-em. `postep(tabela, zapisane, wszystkie)` — po każdej paczce."""
         grupy: dict[tuple, list[dict]] = {}
         for w in wiersze:
             grupy.setdefault(tuple(sorted(w)), []).append(w)
@@ -98,10 +120,13 @@ class Klient:
         for grupa in grupy.values():
             for i in range(0, len(grupa), paczka):
                 kawalek = grupa[i:i + paczka]
-                _sprawdz(self.http.post(f"/rest/v1/{tabela}", params={"on_conflict": on_conflict}, content=_json(kawalek),
-                                        headers=self._naglowki("resolution=merge-duplicates,return=minimal", zapis=True)),
+                _sprawdz(self._wyslij("POST", f"/rest/v1/{tabela}", f"zapis {tabela}",
+                                      params={"on_conflict": on_conflict}, content=_json(kawalek),
+                                      headers=self._naglowki("resolution=merge-duplicates,return=minimal", zapis=True)),
                          f"zapis {tabela}")
                 n += len(kawalek)
+                if postep:
+                    postep(tabela, n, len(wiersze))
         return n
 
     def zapisz_fakture_bez_numeru(self, wiersz: dict) -> str:
@@ -112,14 +137,16 @@ class Klient:
         for k in ("typ", "data_wystawienia", "okres_od", "okres_do"):
             v = wiersz.get(k)
             filtr[k] = "is.null" if v is None else f"eq.{v}"
-        r = _sprawdz(self.http.get("/rest/v1/faktury", params=filtr, headers=self._naglowki()), "szukanie faktury")
-        znalezione = r.json()
+        r = _sprawdz(self._wyslij("GET", "/rest/v1/faktury", "szukanie faktury", params=filtr,
+                                  headers=self._naglowki()), "szukanie faktury")
+        znalezione = self._tresc(r, "szukanie faktury")
         if len(znalezione) > 1:
             raise BladSupabase(f"kilka faktur bez numeru o tym samym kluczu: {filtr}")
         if znalezione:
-            _sprawdz(self.http.patch("/rest/v1/faktury", params={"id": f"eq.{znalezione[0]['id']}"}, content=_json(wiersz),
-                                     headers=self._naglowki("return=minimal", zapis=True)), "aktualizacja faktury")
+            _sprawdz(self._wyslij("PATCH", "/rest/v1/faktury", "aktualizacja faktury",
+                                  params={"id": f"eq.{znalezione[0]['id']}"}, content=_json(wiersz),
+                                  headers=self._naglowki("return=minimal", zapis=True)), "aktualizacja faktury")
             return "zaktualizowano"
-        _sprawdz(self.http.post("/rest/v1/faktury", content=_json(wiersz),
-                                headers=self._naglowki("return=minimal", zapis=True)), "dodanie faktury")
+        _sprawdz(self._wyslij("POST", "/rest/v1/faktury", "dodanie faktury", content=_json(wiersz),
+                              headers=self._naglowki("return=minimal", zapis=True)), "dodanie faktury")
         return "dodano"

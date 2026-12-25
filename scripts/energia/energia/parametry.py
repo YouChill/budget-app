@@ -15,7 +15,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import STREFA
-from .pliki import BladFormatu
+from .pliki import BladFormatu, bajty
 
 
 @dataclass(frozen=True)
@@ -72,11 +72,10 @@ def _wartosc(tabela: str, kolumna: str, v):
 
 def wczytaj(sciezka: Path | str) -> dict[str, list[dict]]:
     """Zwraca {tabela: [wiersz, …]} bez household_id. Błąd przy nieznanym kluczu."""
-    with open(sciezka, "rb") as f:
-        try:
-            dane = tomllib.load(f)
-        except tomllib.TOMLDecodeError as e:
-            raise BladFormatu(f"{sciezka}: {e}") from e
+    try:
+        dane = tomllib.loads(bajty(sciezka).decode("utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        raise BladFormatu(f"{sciezka}: {e}") from e
     nieznane = set(dane) - set(TABELE)
     if nieznane:
         raise BladFormatu(f"{sciezka}: nieznane sekcje {sorted(nieznane)}; dozwolone: {sorted(TABELE)}")

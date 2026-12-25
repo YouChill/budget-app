@@ -15,6 +15,7 @@ from .elicznik import BILANSOWANIE_OD, STATUS_ODCZYTU, SzacunkiArkusza, WynikEli
 TOLERANCJA_DZIEN = Decimal("0.1")       # kWh/dzień (kryteria akceptacji #166)
 TOLERANCJA_MIESIAC_AQUAREA = Decimal("1")  # zakładka Aquarea ma liczby całkowite
 MAX_LISTA = 15
+PROG_UDZIALU = Decimal("0.05")  # powyżej: to nie pojedyncze przypadki, tylko zły plik albo kolumna
 
 
 def _s(x: Decimal | None) -> str:
@@ -42,7 +43,23 @@ def _linie_wiecej(puste: list[str], jesien: list[str] | None = None) -> list[str
     if jesien is not None:
         opis += f"; jesienna godzina CEST dodana z surowego eksportu: {len(jesien)}"
     return ([f"Import ma więcej niż arkusz (nie liczone do rozbieżności): {len(puste) + len(jesien or [])} ({opis})"]
-            + _wiersze(jesien or []) + _wiersze(puste))
+            + ["  " + x for x in (jesien or []) + puste])  # pełna lista
+
+
+def _puste_kolumny(puste: Counter, porownane: Counter, okres: str) -> list[str]:
+    """Kolumny arkusza puste zbyt często, żeby uznać je za „import ma więcej”."""
+    return [f"{k}: puste w arkuszu {n} z {porownane[k]} {okres}, dla których import ma wartość "
+            f"— niewypełniona albo źle wyeksportowana kolumna?"
+            for k, n in puste.items() if n > PROG_UDZIALU * porownane[k]]
+
+
+def kontrola_scalania(wynik: WynikElicznika) -> list[str]:
+    """Rozbieżność, gdy surowe eksporty zmieniły zbyt wiele godzin pliku połączonego."""
+    x, y = wynik.z_surowych_nadpisane, wynik.z_surowych_wspolne
+    if x <= PROG_UDZIALU * y:
+        return []
+    return [f"surowe eksporty zmieniły {x} z {y} wspólnych godzin (> 5%) — możliwe przesunięcie godzin w dobie "
+            "(sprawdź --elicznik-godzina)"]
 
 
 def _zakresy_dat(dni: list[date]) -> list[str]:
@@ -104,6 +121,8 @@ def _linie_szacunkow_arkusza(s: SzacunkiArkusza) -> list[str]:
     linie = [f"Szacunki z arkusza (godziny bez surowego eksportu): dób pełnych {len(s.pelne)}, "
              f"częściowych {len(s.czesciowe)}; godzin według arkusza: {s.godzin_w_arkuszu:f}, "
              f"godzin oznaczonych: {s.oznaczone_godziny}"]
+    if not s.godzin_w_arkuszu:
+        linie.append("  UWAGA: żadna doba w arkuszu nie ma godzin szacowanych > 0 — sprawdź kolumnę „Godzin szacowanych…”")
     if s.czesciowe:  # pełna lista — te doby mają więcej godzin szacunku, niż podaje arkusz
         linie.append("  Oznaczone z nadmiarem (cała doba, w arkuszu część godzin): "
                      + ", ".join(f"{d} ({n:f} h)" for d, n in s.czesciowe.items()))
@@ -151,8 +170,9 @@ def raport_elicznik(wynik: WynikElicznika) -> list[str]:
         nieznane = [k for k in wynik.statusy if k != STATUS_ODCZYTU]
         if nieznane:
             linie.append(f"UWAGA: statusy inne niż „{STATUS_ODCZYTU}” (liczone jako szacunek): {nieznane}")
-    if wynik.z_surowych_nadpisane or wynik.z_surowych_dodane:
-        linie.append(f"Scalanie z surowymi eksportami: godzin zmienionych {wynik.z_surowych_nadpisane}, "
+    if wynik.z_surowych_wspolne or wynik.z_surowych_dodane:
+        linie.append(f"Scalanie z surowymi eksportami: zmienionych {wynik.z_surowych_nadpisane} z "
+                     f"{wynik.z_surowych_wspolne} wspólnych godzin, "
                      f"dodanych (np. zgubiona godzina CEST jesienią) {wynik.z_surowych_dodane}")
     niepelne = sorted(d for d, n in Counter(lokalna_doba(x.od) for x in g).items() if n < godzin_w_dobie(d))
     if niepelne:
@@ -188,6 +208,8 @@ def raport_aquarea(wynik: WynikAquarea) -> list[str]:
                  + (": " + _lista(_zakresy_dat(wynik.wyzerowane_przerwy)) if wynik.wyzerowane_przerwy else ""))
     linie.append(f"Podejrzane zera (z temperaturą, bez przyległej przerwy; zostaje 0, do sprawdzenia): {len(wynik.podejrzane_zera)}"
                  + (": " + _lista(_zakresy_dat(wynik.podejrzane_zera)) if wynik.podejrzane_zera else ""))
+    linie.append(f"Dni z danymi pompy bez temperatury: {len(wynik.bez_temperatury)}"
+                 + (": " + _lista(_zakresy_dat(wynik.bez_temperatury)) if wynik.bez_temperatury else ""))
     obecne = {d.data for d in wynik.dni}
     if obecne:
         brak = [wynik.dni[0].data + timedelta(days=i)
@@ -247,13 +269,18 @@ def porownaj_elicznik(wynik: WynikElicznika, aquarea: WynikAquarea | None,
         v = getattr(g, nazwa, None)  # pompa nie ma godzin
         return None not in (v, x, y) and abs((x - y) - v) <= TOLERANCJA_DZIEN
 
+    puste: Counter = Counter()      # kolumna → dni z pustą komórką przy wartości w imporcie
+    porownane: Counter = Counter()  # kolumna → dni z wartością w imporcie
+
     def sprawdz(d, nazwa, x, y):
+        porownane[nazwa] += bool(x)
         if x is None and y == 0 and z_reguly(d, nazwa):
             oczekiwane.append(f"{d}: {nazwa} import — (NULL) / arkusz 0")
         elif (x is None) != (y is None) or (x is not None and abs(x - y) > TOLERANCJA_DZIEN):
             opis = f"{d}: {nazwa} import {_s(x)} ≠ arkusz {_s(y)}"
             if y is None and x != 0:
                 wiecej_puste.append(opis)
+                puste[nazwa] += 1
             elif z_godziny_jesiennej(d, nazwa, x, y):
                 wiecej_jesien.append(opis)
             else:
@@ -273,6 +300,7 @@ def porownaj_elicznik(wynik: WynikElicznika, aquarea: WynikAquarea | None,
         if pompa and d in pompa:
             for p, y in (("ogrzewanie", a.ogrzewanie), ("cwu", a.cwu)):
                 sprawdz(d, f"pompa {p}", getattr(pompa[d], p), y)
+    roznice = _puste_kolumny(puste, porownane, "dni") + roznice
     bez_statusu = sum(1 for d in nasze if d in arkusz and d not in ze_statusem)
     linie = ["", "══ Porównanie z zakładką „eLicznik dziennie” (tolerancja 0,1 kWh/dzień) ══",
              f"Dni w arkuszu: {len(arkusz)}, w imporcie: {len(nasze)}; rozbieżności: {len(roznice)}"]
@@ -292,6 +320,8 @@ def porownaj_aquarea(wynik: WynikAquarea, arkusz: dict[date, MiesiacAquarea]) ->
         mies[d.data.replace(day=1)].append(d)
     roznice: list[str] = []
     wiecej: list[str] = []
+    puste: Counter = Counter()
+    porownane: Counter = Counter()
     for m in sorted(set(mies) | set(arkusz)):
         a = arkusz.get(m)
         if a is None or m not in mies:
@@ -299,9 +329,12 @@ def porownaj_aquarea(wynik: WynikAquarea, arkusz: dict[date, MiesiacAquarea]) ->
             continue
         for p in ("ogrzewanie", "cwu"):
             x, y = _suma(getattr(d, p) for d in mies[m]), getattr(a, p)
+            porownane[p] += bool(x)
             if (x is None) != (y is None) or (x is not None and abs(x - y) > TOLERANCJA_MIESIAC_AQUAREA):
-                (wiecej if y is None and x != 0 else roznice).append(
-                    f"{m:%Y-%m}: {p} import {_s(x)} ≠ arkusz {_s(y)}")
+                tylko_import = y is None and x != 0
+                puste[p] += tylko_import
+                (wiecej if tylko_import else roznice).append(f"{m:%Y-%m}: {p} import {_s(x)} ≠ arkusz {_s(y)}")
+    roznice = _puste_kolumny(puste, porownane, "miesięcy") + roznice
     linie = ["", "══ Porównanie z zakładką „Aquarea” (tolerancja 1 kWh/miesiąc) ══",
              f"Miesięcy w arkuszu: {len(arkusz)}, w imporcie: {len(mies)}; rozbieżności: {len(roznice)}"]
     linie += _wiersze(roznice, MAX_LISTA * 3)

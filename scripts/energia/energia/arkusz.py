@@ -110,7 +110,13 @@ def wczytaj_elicznik_dziennie(sciezka: Path | str, wymagaj_szacunkow: bool = Fal
     for nr, w in t.wiersze:
         try:
             d = parsuj_date(komorka(w, kol[0]))
-            wynik[d] = DzienArkusza(*(liczba(komorka(w, i)) for i in kol[1:]))
+            if d in wynik:
+                raise BladFormatu(f"data {d} powtórzona")
+            dz = DzienArkusza(*(liczba(komorka(w, i)) for i in kol[1:]))
+            n = dz.godzin_szacowanych
+            if n is not None and (n != int(n) or not 0 <= n <= 25):
+                raise BladFormatu(f"godziny szacowane: {n} — oczekiwano liczby całkowitej 0–25")
+            wynik[d] = dz
         except BladFormatu as e:
             raise BladFormatu(f"{sciezka}:{nr}: {e}") from e
     return wynik
@@ -152,6 +158,8 @@ def wczytaj_aquarea_miesiecznie(sciezka: Path | str) -> dict[date, MiesiacAquare
     for nr, w in _tylko_tabela_miesiecy(t.wiersze, kol[0]):
         try:
             m = parsuj_miesiac(komorka(w, kol[0]))
+            if m in wynik:
+                raise BladFormatu(f"miesiąc {m:%Y-%m} powtórzony")
             wynik[m] = MiesiacAquarea(*(liczba(komorka(w, i)) for i in kol[1:]))
         except BladFormatu as e:
             raise BladFormatu(f"{sciezka}:{nr}: {e}") from e

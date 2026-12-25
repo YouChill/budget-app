@@ -1,6 +1,6 @@
 # Parametry modułu Prąd — SZABLON (#166, decyzja D1). Bez prawdziwych danych.
 #
-#   cp scripts/energia/parametry.example.toml scripts/energia/dane/parametry.toml
+#   cp -n scripts/energia/parametry.example.toml scripts/energia/dane/parametry.toml
 #
 # Wypełnij kopię w dane/ (katalog jest w .gitignore — repo jest publiczne).
 # Liczby przepisz z arkusza, nie przeliczaj. Daty: RRRR-MM-DD bez cudzysłowu.

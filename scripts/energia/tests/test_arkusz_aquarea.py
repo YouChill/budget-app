@@ -4,8 +4,8 @@ from decimal import Decimal
 import pytest
 
 from conftest import kolejne_dni
-from energia import aquarea, arkusz
-from energia.pliki import BladFormatu, liczba
+from energia import aquarea, arkusz, elicznik, parametry, raport
+from energia.pliki import BladFormatu, BrakPliku, liczba, miesiac
 
 
 @pytest.mark.parametrize("tekst,wynik", [("345,0", Decimal("345.0")), ("1 234,5", Decimal("1234.5")),
@@ -123,6 +123,65 @@ def test_aquarea_niezerowy_dzien_przy_przerwie_i_bez_temperatury_zostaje(tmp_pat
     assert dni[date(2023, 5, 1)].cwu == 1 and dni[date(2023, 5, 3)].ogrzewanie == 2
 
 
+def test_aquarea_samo_chlodzenie_to_dane(tmp_path):
+    p = tmp_path / "d.csv"
+    p.write_text("data,ogrzewanie_kwh,cwu_kwh,chlodzenie_kwh,temp_zewn_c\n2024-07-01,1,1,0,25\n2024-07-02,0,0,3.5,\n"
+                 "2024-07-03,0,0,0,\n2024-07-04,1,1,0,25\n", encoding="utf-8")
+    w = aquarea.wczytaj_dzienne(p, do_dnia=date(2024, 7, 4))
+    assert w.wyzerowane_przerwy == [date(2024, 7, 3)] and w.bez_temperatury == [date(2024, 7, 2)]
+    assert (w.dni[1].ogrzewanie, w.dni[1].chlodzenie) == (0, Decimal("3.5"))
+    assert "Dni z danymi pompy bez temperatury: 1: 2024-07-02" in "\n".join(raport.raport_aquarea(w))
+
+
+def test_aquarea_temperatura_wymagana(tmp_path):
+    p = tmp_path / "d.csv"
+    p.write_text("data,ogrzewanie_kwh,cwu_kwh\n2024-07-01,1,1\n", encoding="utf-8")
+    with pytest.raises(BladFormatu, match="brak kolumny 'temp_zewn_c'"):
+        aquarea.wczytaj_dzienne(p)
+    with pytest.raises(BladFormatu, match="temperatury jest pusta we wszystkich"):
+        _dzienne(tmp_path, ["2024-07-01,1,1,", "2024-07-02,0,0,"])
+
+
+@pytest.mark.parametrize("tekst", ["2023-13", "2022-23", "2023-00"])
+def test_miesiac_spoza_zakresu(tekst):
+    with pytest.raises(BladFormatu, match="nieznany format miesiąca"):
+        miesiac(tekst)
+
+
+def test_powtorzony_miesiac_i_doba_w_arkuszu(tmp_path):
+    with pytest.raises(BladFormatu, match="m.csv:3: miesiąc 2023-01 powtórzony"):
+        _mies(tmp_path, "2023-01;1;1;2\n2023-01;1;1;2\n")
+    with pytest.raises(BladFormatu, match="e.csv:3: data 2023-01-01 powtórzona"):
+        _dziennie(tmp_path, ["0", "0"], dni=["2023-01-01"] * 2)
+
+
+def _dziennie(tmp_path, szacunki, dni=None):
+    p = tmp_path / "e.csv"
+    dni = dni or [f"2023-01-{i:02}" for i in range(1, len(szacunki) + 1)]
+    p.write_text("Data;Pobór (kWh);Oddanie (kWh);Pobór po zbilansowaniu (kWh);Oddanie po zbilansowaniu (kWh);"
+                 "Godzin szacowanych przez Tauron (CBP)\n"
+                 + "".join(f"{d};1;1;1;1;{n}\n" for d, n in zip(dni, szacunki)), encoding="utf-8")
+    return arkusz.wczytaj_elicznik_dziennie(p, wymagaj_szacunkow=True)
+
+
+@pytest.mark.parametrize("wartosc", ["26", "-1", "2,5"])
+def test_godziny_szacowane_spoza_zakresu(tmp_path, wartosc):
+    with pytest.raises(BladFormatu, match="e.csv:3: godziny szacowane"):
+        _dziennie(tmp_path, ["0", wartosc])
+
+
+def test_godziny_szacowane_granice(tmp_path):
+    assert [d.godzin_szacowanych for d in _dziennie(tmp_path, ["0", "25", "24,0", ""]).values()] == [0, 25, 24, None]
+
+
+def test_brak_pliku(tmp_path):
+    for f in (lambda p: arkusz.wczytaj_odczyty(p), lambda p: parametry.wczytaj(p), lambda p: elicznik.wczytaj_surowe([p])):
+        with pytest.raises(BrakPliku, match="nie ma.csv — nie ma takiego pliku"):
+            f(tmp_path / "nie ma.csv")
+    with pytest.raises(BrakPliku, match="nie da się odczytać"):
+        arkusz.wczytaj_odczyty(tmp_path)
+
+
 def test_aquarea_puste_dni_z_przyszlosci_to_nie_przerwa(tmp_path):
     wiersze = ["2024-07-01,1,1,20", "2024-07-02,0,0,20", "2024-07-03,0,0,", "2024-07-04,0,0,"]
     w, _ = _dzienne(tmp_path, wiersze, do_dnia=date(2024, 7, 2))
@@ -161,6 +220,6 @@ def test_aquarea_do_dnia_obcina(fixtures):
 
 def test_aquarea_duplikat(tmp_path):
     p = tmp_path / "dup.csv"
-    p.write_text("data,ogrzewanie_kwh,cwu_kwh\n2023-06-01,1,1\n2023-06-01,1,1\n", encoding="utf-8")
+    p.write_text("data,ogrzewanie_kwh,cwu_kwh,temp_zewn_c\n2023-06-01,1,1,9\n2023-06-01,1,1,9\n", encoding="utf-8")
     with pytest.raises(BladFormatu, match="powtórzona"):
         aquarea.wczytaj_dzienne(p)

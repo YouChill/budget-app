@@ -1,4 +1,5 @@
-from datetime import date
+import shlex
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -6,6 +7,7 @@ import pytest
 import import_historii
 from conftest import pelna_doba, plik_godzinowy
 from energia import konfiguracja
+from energia.supabase import BladSieci
 
 SZABLON = import_historii.Path(import_historii.__file__).parent / "parametry.example.toml"
 
@@ -70,8 +72,10 @@ def test_dry_run_f1_i_f2(fixtures, capsys):
     kod = import_historii.main(["--elicznik", str(fixtures / "elicznik_godzinowe.csv"),
                                 "--elicznik-surowe", str(fixtures / "elicznik_surowy_jesien.csv"), "--dry-run"])
     out = capsys.readouterr().out
-    assert kod == 0
-    assert "godzin zmienionych 48, dodanych (np. zgubiona godzina CEST jesienią) 1" in out
+    # syntetyczny surowy eksport różni się w każdej godzinie → podejrzenie przesunięcia
+    assert kod == 1 and "WYNIK: ROZBIEŻNOŚCI: 1" in out
+    assert "zmienionych 48 z 48 wspólnych godzin, dodanych (np. zgubiona godzina CEST jesienią) 1" in out
+    assert "ROZBIEŻNOŚĆ: surowe eksporty zmieniły 48 z 48 wspólnych godzin (> 5%)" in out
     assert "Godzin do zapisu: 72;" in out
 
 
@@ -122,12 +126,29 @@ def test_porownanie_odwrotna_para_to_rozbieznosc(tmp_path):
     assert n == 1  # import 0, arkusz puste
 
 
-def test_porownanie_import_ma_wiecej_puste_w_arkuszu(tmp_path, capsys):
+def _styczen(n: int) -> list[date]:
+    return [date(2023, 1, 1) + timedelta(days=i) for i in range(n)]
+
+
+def _z_pustymi(tmp_path, dni: int, puste: int):
+    """`dni` zgodnych dób, w pierwszych `puste` arkusz nie ma poboru."""
     from energia import raport
-    d = date(2023, 1, 10)
-    g = plik_godzinowy(tmp_path / "g.csv", {d: pelna_doba(oddanie="0,001", pbil="", obil="0")})
+    ds = _styczen(dni)
+    w = import_historii.elicznik.wczytaj_godzinowe(
+        plik_godzinowy(tmp_path / "g.csv", {d: pelna_doba() for d in ds}), "koniec")
+    return raport.porownaj_elicznik(w, None, {
+        d: _dzien(None if i < puste else Decimal(24), Decimal("2.4"), pbil=Decimal("21.6")) for i, d in enumerate(ds)})
+
+
+def test_porownanie_import_ma_wiecej_puste_w_arkuszu(tmp_path):
+    from energia import raport
+    ds = _styczen(20)
+    g = plik_godzinowy(tmp_path / "g.csv", {
+        ds[0]: pelna_doba(oddanie="0,001", pbil="", obil="0"), **{d: pelna_doba() for d in ds[1:]}})
     w = import_historii.elicznik.wczytaj_godzinowe(g, "koniec")
-    linie, n = raport.porownaj_elicznik(w, None, {d: _dzien(None, None, pbil=Decimal(5), obil=None)})
+    ark = {d: _dzien(Decimal(24), Decimal("2.4"), pbil=Decimal("21.6")) for d in ds}
+    ark[ds[0]] = _dzien(None, None, pbil=Decimal(5), obil=None)
+    linie, n = raport.porownaj_elicznik(w, None, ark)
     tekst = "\n".join(linie)
     # pobór i oddanie (także mniejsze niż tolerancja) — import ma więcej;
     # bil: import NULL przy wartości i import 0 przy pustym — nadal rozbieżności
@@ -137,15 +158,13 @@ def test_porownanie_import_ma_wiecej_puste_w_arkuszu(tmp_path, capsys):
     assert "pobor_bil import — ≠ arkusz 5,0" in tekst and "oddanie_bil import 0,0 ≠ arkusz —" in tekst
 
 
-def test_porownanie_import_ma_wiecej_nie_zmienia_kodu_wyjscia(tmp_path, capsys):
-    d = date(2023, 1, 10)
-    g = plik_godzinowy(tmp_path / "g.csv", {d: pelna_doba()})
-    ark = tmp_path / "ark.csv"
-    ark.write_text("Data;Pobór (kWh);Oddanie (kWh);Pobór po zbilansowaniu (kWh);Oddanie po zbilansowaniu (kWh)\n"
-                   "2023-01-10;;2,4;21,6;0,0\n", encoding="utf-8")
-    assert import_historii.main(["--elicznik", str(g), "--elicznik-godzina", "koniec", "--dry-run",
-                                 "--porownaj-elicznik-dziennie", str(ark)]) == 0
-    assert "(nie liczone do rozbieżności): 1 " in capsys.readouterr().out
+def test_porownanie_pusta_kolumna_w_arkuszu_to_rozbieznosc(tmp_path):
+    assert _z_pustymi(tmp_path, 20, 1)[1] == 0      # dokładnie 5%
+    linie, n = _z_pustymi(tmp_path, 40, 40)
+    tekst = "\n".join(linie)
+    assert n == 1 and "pobor: puste w arkuszu 40 z 40 dni" in tekst
+    assert all(f"{d}: pobor import" in tekst for d in _styczen(40))  # pełna lista
+    assert _z_pustymi(tmp_path, 39, 2)[1] == 1      # 5,1%
 
 
 def _jesien(tmp_path, cest: str, z_surowym=True):
@@ -229,6 +248,16 @@ def test_szacunki_z_arkusza_cli(tmp_path, capsys):
     assert "Szacunek w arkuszu, brak doby w imporcie: 1: 2023-07-09" in capsys.readouterr().out
 
 
+def test_szacunki_z_arkusza_same_zera_ostrzezenie(tmp_path, capsys):
+    g = plik_godzinowy(tmp_path / "g.csv", {date(2023, 7, 1): pelna_doba()})
+    ark = tmp_path / "ark.csv"
+    for n, jest in (("0", True), ("3", False)):
+        ark.write_text(ARK_NAGL + f";Godzin szacowanych\n2023-07-01;24,0;2,4;21,6;0,0;{n}\n", encoding="utf-8")
+        import_historii.main(["--elicznik", str(g), "--elicznik-godzina", "koniec", "--dry-run",
+                              "--szacunki-z-arkusza", str(ark)])
+        assert ("UWAGA: żadna doba w arkuszu nie ma godzin szacowanych" in capsys.readouterr().out) is jest
+
+
 def test_szacunki_z_arkusza_brak_kolumny_to_blad(tmp_path, capsys):
     g = plik_godzinowy(tmp_path / "g.csv", {date(2023, 7, 1): pelna_doba()})
     ark = tmp_path / "ark.csv"
@@ -254,11 +283,17 @@ def test_porownanie_doba_samych_zer(tmp_path):
 def test_porownanie_aquarea_miesiac_pusty_w_arkuszu():
     from energia import aquarea, raport
     from energia.arkusz import MiesiacAquarea
-    w = aquarea.WynikAquarea([aquarea.Dzien(date(2024, 7, 1), Decimal(0), Decimal(2), None, None)])
-    linie, n = raport.porownaj_aquarea(w, {date(2024, 7, 1): MiesiacAquarea(None, None, None)})
+    mies = [date(2022 + i // 12, i % 12 + 1, 1) for i in range(20)]
+    w = aquarea.WynikAquarea([aquarea.Dzien(m, Decimal(0 if m == mies[0] else 1), Decimal(2), None, None) for m in mies])
+    ark = {m: MiesiacAquarea(Decimal(1), Decimal(2), None) for m in mies}
+    ark[mies[0]] = MiesiacAquarea(None, None, None)
+    linie, n = raport.porownaj_aquarea(w, ark)
     tekst = "\n".join(linie)
     assert n == 1 and "ogrzewanie import 0,0 ≠ arkusz —" in tekst  # import 0 — rozbieżność
     assert "Import ma więcej niż arkusz (nie liczone do rozbieżności): 1 " in tekst and "cwu import 2,0 ≠ arkusz —" in tekst
+    ark[mies[1]] = MiesiacAquarea(Decimal(1), None, None)         # 2 z 20 miesięcy > 5%
+    linie, n = raport.porownaj_aquarea(w, ark)
+    assert n == 2 and "cwu: puste w arkuszu 2 z 20 miesięcy" in "\n".join(linie)
 
 
 def test_porownanie_pompa_przerwa_vs_poza_przerwa(tmp_path):
@@ -268,7 +303,7 @@ def test_porownanie_pompa_przerwa_vs_poza_przerwa(tmp_path):
     w = import_historii.elicznik.wczytaj_godzinowe(g, "koniec")
     aq = tmp_path / "aq.csv"
     aq.write_text("data,ogrzewanie_kwh,cwu_kwh,chlodzenie_kwh,temp_zewn_c\n2024-01-27,5,1,0,\n2024-01-28,0,0,0,\n"
-                  "2024-07-01,,,0,\n2024-07-02,0,1,0,\n", encoding="utf-8")
+                  "2024-07-01,,,0,\n2024-07-02,0,1,0,20\n", encoding="utf-8")
     a = aquarea.wczytaj_dzienne(aq, do_dnia=date(2024, 7, 2))
     assert a.wyzerowane_przerwy == [date(2024, 1, 28)]
     ark = {d: _dzien(Decimal(24), Decimal("2.4"), ogrz=Decimal(0), cwu=Decimal(0)) for d in dni}
@@ -321,12 +356,23 @@ def test_bledne_doby_blokuja_zapis(tmp_path, capsys):
 
 class KlientAtrapa:
     household_id = "hh-1"
+    pada_na, blad, zalogowany = None, BladSieci("zapis: brak połączenia z Supabase"), False
 
     def __init__(self):
         self.upserty, self.faktury = [], []
 
-    def upsert(self, tabela, wiersze, on_conflict):
+    def zaloguj(self, email, haslo):
+        self.zalogowany = True
+
+    def policz(self, tabela):
+        return 7
+
+    def upsert(self, tabela, wiersze, on_conflict, postep=None):
         self.upserty.append((tabela, on_conflict, wiersze))
+        if tabela == self.pada_na:
+            postep(tabela, 1, len(wiersze))
+            raise self.blad
+        postep(tabela, len(wiersze), len(wiersze))
         return len(wiersze)
 
     def zapisz_fakture_bez_numeru(self, w):
@@ -334,13 +380,14 @@ class KlientAtrapa:
         return "dodano"
 
 
-def test_zapis_klucze_naturalne(tmp_path, fixtures):
+def test_zapis_klucze_naturalne(tmp_path, fixtures, capsys):
     g, aq = pliki(tmp_path, fixtures)
     a = import_historii.argumenty(["--elicznik", str(g), "--elicznik-godzina", "koniec", "--aquarea", str(aq),
                                    "--arkusz-odczyty", str(fixtures / "arkusz_odczyty.csv"), "--parametry",
                                    str(SZABLON)])
     k = KlientAtrapa()
-    linie = import_historii.zapisz(k, import_historii.wczytaj(a))
+    zapisane = {}
+    import_historii.zapisz(k, import_historii.wczytaj(a), import_historii.Wyjscie(), zapisane)
     klucze = {t: oc for t, oc, _ in k.upserty}
     assert klucze == {"licznik_godzinowy": "household_id,od", "pompa_dzienna": "household_id,data",
                       "odczyty_miesieczne": "household_id,miesiac", "inwestycja": "household_id",
@@ -349,7 +396,117 @@ def test_zapis_klucze_naturalne(tmp_path, fixtures):
                       "faktury": "household_id,numer"}
     assert all(w["household_id"] == "hh-1" for _, _, ws in k.upserty for w in ws)
     assert not k.faktury  # szablon ma fakturę z numerem
-    assert any("faktury: z numerem 1" in l for l in linie)
+    out = capsys.readouterr().out
+    assert "faktury: z numerem 1" in out and "licznik_godzinowy: 48/48" in out
+    assert zapisane["licznik_godzinowy"] == 48 and zapisane["pompa_dzienna"] == 2
+
+
+@pytest.fixture
+def import_z_atrapa(tmp_path, fixtures, monkeypatch):
+    """Uruchamia import (bez --dry-run) na atrapie klienta; zwraca (kod, treść raportu, klient)."""
+    import energia.supabase
+    k = KlientAtrapa()
+    monkeypatch.setattr(energia.supabase, "Klient", lambda *a: k)
+    monkeypatch.setattr(konfiguracja, "adres_i_klucz", lambda: ("https://x", "k"))
+    monkeypatch.setattr(konfiguracja, "dane_logowania", lambda: ("a", "b"))
+    g, aq = pliki(tmp_path, fixtures)
+    rap = tmp_path / "raport.txt"
+
+    def uruchom(*argi):
+        kod = import_historii.main(["--elicznik", str(g), "--elicznik-godzina", "koniec", "--aquarea", str(aq),
+                                    "--raport", str(rap), *argi])
+        return kod, rap.read_text(encoding="utf-8"), k
+    return uruchom
+
+
+def test_import_ok(import_z_atrapa, capsys):
+    kod, raport_txt, k = import_z_atrapa()
+    assert kod == 0 and [t for t, *_ in k.upserty] == ["licznik_godzinowy", "pompa_dzienna"]
+    assert raport_txt.splitlines()[-1] == "WYNIK: OK" and "licznik_godzinowy: 7 → 7" in raport_txt
+    assert capsys.readouterr().out == raport_txt
+
+
+def test_import_rozbieznosci_blokuja_przed_logowaniem(import_z_atrapa, fixtures):
+    ark = ["--porownaj-aquarea", str(fixtures / "arkusz_aquarea.csv")]
+    kod, raport_txt, k = import_z_atrapa(*ark)
+    assert kod == 1 and not k.zalogowany and not k.upserty
+    assert "PRZERWANO przed logowaniem" in raport_txt and raport_txt.splitlines()[-1] == "WYNIK: ROZBIEŻNOŚCI: 2"
+    kod, raport_txt, k = import_z_atrapa(*ark, "--dopusc-rozbieznosci")
+    assert kod == 0 and k.upserty and raport_txt.splitlines()[-1] == "WYNIK: ROZBIEŻNOŚCI: 2"
+
+
+@pytest.mark.parametrize("blad,tekst", [(BladSieci("zapis: brak połączenia z Supabase"), "BŁĄD SUPABASE: zapis: brak"),
+                                        (KeyboardInterrupt(), "PRZERWANO z klawiatury")])
+def test_import_przerwany_mowi_co_zapisano(import_z_atrapa, monkeypatch, blad, tekst):
+    monkeypatch.setattr(KlientAtrapa, "blad", blad)
+    monkeypatch.setattr(KlientAtrapa, "pada_na", "pompa_dzienna")
+    kod, raport_txt, _ = import_z_atrapa()
+    assert kod == 3 and tekst in raport_txt
+    assert "Zapisano przed przerwaniem: licznik_godzinowy 48, pompa_dzienna 1" in raport_txt
+    assert "uruchom to samo polecenie ponownie — nic się nie zdubluje" in raport_txt
+    assert raport_txt.splitlines()[-1] == "WYNIK: BŁĄD"
+
+
+def test_import_bez_konfiguracji(import_z_atrapa, monkeypatch):
+    def brak():
+        raise SystemExit("Brak danych logowania")
+    monkeypatch.setattr(konfiguracja, "dane_logowania", brak)
+    kod, raport_txt, k = import_z_atrapa()
+    assert kod == 3 and "BŁĄD: Brak danych logowania" in raport_txt and not k.upserty
+
+
+def test_dry_run_sprawdza_adres(import_z_atrapa, monkeypatch):
+    kod, raport_txt, k = import_z_atrapa("--dry-run")
+    assert kod == 0 and not k.zalogowany and "klucz anon Supabase: znalezione" in raport_txt
+    assert raport_txt.splitlines()[-1] == "WYNIK: OK"
+
+    def brak():
+        raise SystemExit("Brak adresu Supabase")
+    monkeypatch.setattr(konfiguracja, "adres_i_klucz", brak)
+    kod, raport_txt, _ = import_z_atrapa("--dry-run")
+    assert kod == 0 and "UWAGA: import się nie uda, dopóki tego nie poprawisz. Brak adresu Supabase" in raport_txt
+
+
+def test_raport_bledy_i_ochrona_wejscia(tmp_path, capsys):
+    rap = tmp_path / "r.txt"
+    assert import_historii.main(["--elicznik", str(tmp_path / "brak.csv"), "--dry-run", "--raport", str(rap)]) == 2
+    tresc = rap.read_text(encoding="utf-8")
+    assert "BRAK PLIKU: " in tresc and tresc.splitlines()[-1] == "WYNIK: BŁĄD"
+    assert import_historii.main(["--elicznik", "x.csv", "--dry-run", "--raport", str(tmp_path / "brak" / "r.txt")]) == 2
+    assert "nie da się zapisać raportu" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        import_historii.argumenty(["--elicznik", str(rap), "--raport", str(tmp_path / "." / "r.txt")])
+    assert "zostałby nadpisany" in capsys.readouterr().err
+
+
+def test_kontrola_scalania_prog():
+    from energia import elicznik, raport
+    def zmienione(x, y):
+        return raport.kontrola_scalania(elicznik.WynikElicznika([], z_surowych_nadpisane=x, z_surowych_wspolne=y))
+    assert not zmienione(0, 0) and not zmienione(5, 100) and zmienione(6, 100)
+
+
+def bloki_readme() -> list[str]:
+    tekst = (SZABLON.parent / "README.md").read_text(encoding="utf-8")
+    return [b.split("```", 1)[0].strip() for b in tekst.split("```bash\n")[1:]]
+
+
+def test_readme_polecenia_do_wklejenia():
+    """Interaktywny zsh nie zna komentarzy `#`; jedno polecenie na blok."""
+    bloki = bloki_readme()
+    assert len(bloki) > 10
+    for b in bloki:
+        assert "#" not in b, b
+        assert all(l.endswith("\\") for l in b.splitlines()[:-1]), b
+
+
+def test_readme_dry_run_i_import_to_te_same_dane():
+    polecenia = [shlex.split(b.replace("\\\n", " "))[2:] for b in bloki_readme() if b.startswith("python import_historii.py")]
+    a, b = (import_historii.argumenty(p) for p in polecenia)
+    assert a.dry_run and not b.dry_run and a.raport != b.raport
+    pomin = {"dry_run", "raport"}
+    assert {k: v for k, v in vars(a).items() if k not in pomin} == {k: v for k, v in vars(b).items() if k not in pomin}
+    assert not b.dopusc_rozbieznosci and not b.dopusc_bledne_doby
 
 
 def test_konfiguracja_z_env_i_pliku(tmp_path):
@@ -360,3 +517,5 @@ def test_konfiguracja_z_env_i_pliku(tmp_path):
     assert konfiguracja.adres_i_klucz({"SUPABASE_URL": "https://env", "SUPABASE_ANON_KEY": "k"}, env) == ("https://env", "k")
     with pytest.raises(SystemExit):
         konfiguracja.adres_i_klucz({}, tmp_path / "brak.env")
+    with pytest.raises(SystemExit, match="z szablonu"):
+        konfiguracja.adres_i_klucz({}, SZABLON.parents[2] / ".env.example")

@@ -32,7 +32,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from .czas import etykieta, godzin_w_dobie, lokalna_doba, przelicz_dobe
-from .pliki import BladFormatu, data as parsuj_date, komorka, liczba, wczytaj_csv
+from .pliki import BladFormatu, BrakPliku, data as parsuj_date, komorka, liczba, wczytaj_csv
 
 # Wartości po bilansowaniu godzinowym są dopiero od tej daty (#166).
 BILANSOWANIE_OD = date(2022, 4, 1)
@@ -72,6 +72,7 @@ class WynikElicznika:
     szacunki_bez_godziny: int = 0                                     # szacunek w surowym, brak w godzinowym
     statusy: Counter = field(default_factory=Counter)                 # status → liczba wierszy (surowe)
     konflikty_wartosci: int = 0                                       # (godzina, rodzaj) z różnymi wartościami w plikach
+    z_surowych_wspolne: int = 0                                       # godziny obecne w F1 i F2
     z_surowych_nadpisane: int = 0                                     # godziny F1 zmienione przez F2
     z_surowych_dodane: int = 0                                        # godziny tylko w F2 (np. zgubione CEST)
     godziny_dodane: set[datetime] = field(default_factory=set)        # `od` godzin tylko w F2
@@ -171,7 +172,10 @@ def wczytaj_surowe(sciezki: list[Path | str], semantyka: str = "koniec",
     plik (mtime). Godzina jest szacunkiem, jeśli którykolwiek rodzaj nim jest.
     Brak wiersza danego rodzaju = NULL.
     """
-    pliki = sorted((Path(s) for s in sciezki), key=lambda p: (os.path.getmtime(p), str(p)))
+    try:
+        pliki = sorted((Path(s) for s in sciezki), key=lambda p: (os.path.getmtime(p), str(p)))
+    except OSError as e:
+        raise BrakPliku(f"{e.filename} — nie ma takiego pliku; bez surowych eksportów pomiń --elicznik-surowe") from e
     najlepszy: dict[tuple[datetime, str], tuple[bool, int, Decimal | None]] = {}
     wynik = WynikElicznika(godziny=[])
     konflikty: set[tuple[datetime, str]] = set()
@@ -241,6 +245,7 @@ def scal(wynik: WynikElicznika, surowe: WynikElicznika) -> None:
             wynik.godziny_dodane.add(g2.od)
             wynik.z_surowych_dodane += 1
             continue
+        wynik.z_surowych_wspolne += 1
         if any(getattr(g, r) != getattr(g2, r) for r in g2.rodzaje):
             wynik.z_surowych_nadpisane += 1
         for r in g2.rodzaje:

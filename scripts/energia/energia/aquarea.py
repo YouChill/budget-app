@@ -54,6 +54,7 @@ class WynikAquarea:
     pominiete_przyszle: int = 0
     wyzerowane_przerwy: list[date] = field(default_factory=list)
     podejrzane_zera: list[date] = field(default_factory=list)
+    bez_temperatury: list[date] = field(default_factory=list)  # dni z danymi pompy, ale bez temperatury
 
 
 def wczytaj_dzienne(sciezka: Path | str, do_dnia: date | None = None) -> WynikAquarea:
@@ -63,7 +64,7 @@ def wczytaj_dzienne(sciezka: Path | str, do_dnia: date | None = None) -> WynikAq
     i_ogrz = t.indeks("ogrzewanie_kwh", "ogrzewanie")
     i_cwu = t.indeks("cwu_kwh", "cwu")
     i_chl = t.indeks("chlodzenie_kwh", "chlodzenie", wymagana=False)
-    i_temp = t.indeks("temp_zewn_c", "temp", wymagana=False)
+    i_temp = t.indeks("temp_zewn_c", "temp")  # bez niej nie da się rozpoznać przerw w chmurze
     wszystkie: list[Dzien] = []
     widziane: set[date] = set()
     for nr, w in t.wiersze:
@@ -77,6 +78,9 @@ def wczytaj_dzienne(sciezka: Path | str, do_dnia: date | None = None) -> WynikAq
             raise BladFormatu(f"{sciezka}:{nr}: data {d} powtórzona")
         widziane.add(d)
         wszystkie.append(dz)
+    if wszystkie and all(d.temp_zewn is None for d in wszystkie):
+        raise BladFormatu(f"{sciezka}: kolumna temperatury jest pusta we wszystkich wierszach — "
+                          "bez niej nie da się odróżnić przerwy w chmurze od prawdziwego zera")
     wszystkie.sort(key=lambda x: x.data)
     z_danymi = [d.data for d in wszystkie if d.ma_dane()]
     koniec = min(do_dnia, z_danymi[-1]) if z_danymi else do_dnia
@@ -97,6 +101,8 @@ def wczytaj_dzienne(sciezka: Path | str, do_dnia: date | None = None) -> WynikAq
             wynik.wyzerowane_przerwy.append(dz.data)
         elif dz.zera():
             wynik.podejrzane_zera.append(dz.data)
+        elif dz.temp_zewn is None and dz.ma_dane():
+            wynik.bez_temperatury.append(dz.data)
         wynik.dni.append(dz)
     return wynik
 

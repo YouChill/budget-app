@@ -14,6 +14,11 @@
 Kontrola:
   --porownaj-elicznik-dziennie / --porownaj-aquarea  zakładki arkusza do porównania sum
   --dry-run           tylko raport, bez logowania i zapisu
+  --raport            zapis raportu także do pliku
+
+Ostatnia linia: WYNIK: OK | ROZBIEŻNOŚCI: N | BŁĄD. Kod wyjścia: 0 = w porządku,
+1 = rozbieżności (bez zapisu), 2 = zły plik lub nieprzeliczalne doby (bez zapisu),
+3 = błąd konfiguracji, Supabase lub sieci.
 
 Zapis jako zalogowany użytkownik (RLS): email i hasło z pęku kluczy
 (`python -m energia setup`), URL i klucz anon z env albo .env repo.
@@ -24,6 +29,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import IO
 
 if sys.version_info < (3, 11):
     sys.exit(f"Wymagany Python ≥ 3.11 (jest {sys.version.split()[0]}) — README: brew install python@3.12")
@@ -32,7 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from energia import aquarea, arkusz, elicznik, parametry, raport  # noqa: E402
 from energia.czas import SEMANTYKI  # noqa: E402
-from energia.pliki import BladFormatu, data, miesiac  # noqa: E402
+from energia.pliki import BladFormatu, BrakPliku, data, miesiac  # noqa: E402
 
 TABELE_LICZONE = ["licznik_godzinowy", "pompa_dzienna", "odczyty_miesieczne", "taryfy", "faktury",
                   "inwestycja", "ceny_wegla", "instalacja", "zmiany_ustawien"]
@@ -61,6 +67,9 @@ def argumenty(argv=None) -> argparse.Namespace:
     p.add_argument("--porownaj-elicznik-dziennie", type=Path)
     p.add_argument("--porownaj-aquarea", type=Path)
     p.add_argument("--dry-run", action="store_true", help="tylko raport — bez logowania i zapisu")
+    p.add_argument("--raport", type=Path, help="zapisz raport także do tego pliku (nadpisuje)")
+    p.add_argument("--dopusc-rozbieznosci", action="store_true",
+                   help="zapisz mimo rozbieżności wykazanych w raporcie")
     p.add_argument("--dopusc-bledne-doby", action="store_true",
                    help="zapisz mimo dób, których godzin nie dało się przeliczyć (zostaną pominięte)")
     a = p.parse_args(argv)
@@ -72,6 +81,10 @@ def argumenty(argv=None) -> argparse.Namespace:
         p.error("--porownaj-aquarea wymaga --aquarea")
     if not any([a.elicznik, a.elicznik_surowe, a.aquarea, a.arkusz_odczyty, a.parametry]):
         p.error("podaj co najmniej jedno źródło: --elicznik-surowe, --elicznik, --aquarea, --arkusz-odczyty, --parametry")
+    wejscia = [a.elicznik, *a.elicznik_surowe, a.szacunki_z_arkusza, a.aquarea, a.arkusz_odczyty, a.parametry,
+               a.porownaj_elicznik_dziennie, a.porownaj_aquarea]
+    if a.raport and a.raport.resolve() in [w.resolve() for w in wejscia if w]:
+        p.error(f"--raport wskazuje plik wejściowy {a.raport} — zostałby nadpisany")
     return a
 
 
@@ -101,6 +114,9 @@ def raport_wczytanych(a, d: dict) -> tuple[list[str], int]:
     rozbieznosci = 0
     if "elicznik" in d:
         linie += raport.raport_elicznik(d["elicznik"])
+        scalanie = raport.kontrola_scalania(d["elicznik"])
+        linie += [f"ROZBIEŻNOŚĆ: {x}" for x in scalanie]
+        rozbieznosci += len(scalanie)
     if "aquarea" in d:
         linie += raport.raport_aquarea(d["aquarea"])
     if "odczyty" in d:
@@ -120,18 +136,36 @@ def raport_wczytanych(a, d: dict) -> tuple[list[str], int]:
     return linie, rozbieznosci
 
 
-def zapisz(klient, d: dict) -> list[str]:
+class Wyjscie:
+    """Raport na ekran i (opcjonalnie) do pliku — bez `| tee`, które gubi kod wyjścia."""
+
+    def __init__(self, plik: IO[str] | None = None):
+        self.plik = plik
+
+    def pisz(self, tekst: str, blad: bool = False) -> None:
+        print(tekst, file=sys.stderr if blad else sys.stdout, flush=True)
+        if self.plik:
+            print(tekst, file=self.plik, flush=True)
+
+
+def zapisz(klient, d: dict, wy: Wyjscie, zapisane: dict[str, int]) -> None:
+    """Zapisuje tabele po kolei; `zapisane` (tabela → wiersze) rośnie na bieżąco,
+    żeby po przerwaniu było wiadomo, co już jest w bazie."""
     hh = klient.household_id
-    linie = ["", "══ Zapis ══"]
+
+    def upsert(tabela: str, wiersze: list[dict], klucz: str) -> None:
+        def postep(t: str, n: int, wszystkie: int) -> None:
+            zapisane[t] = n
+            wy.pisz(f"  {t}: {n}/{wszystkie}")
+        klient.upsert(tabela, wiersze, klucz, postep=postep)
+
+    wy.pisz("\n══ Zapis ══")
     if "elicznik" in d:
-        n = klient.upsert("licznik_godzinowy", elicznik.wiersze_do_bazy(d["elicznik"], hh), "household_id,od")
-        linie.append(f"licznik_godzinowy: wysłano {n}")
+        upsert("licznik_godzinowy", elicznik.wiersze_do_bazy(d["elicznik"], hh), "household_id,od")
     if "aquarea" in d:
-        n = klient.upsert("pompa_dzienna", aquarea.wiersze_do_bazy(d["aquarea"], hh), "household_id,data")
-        linie.append(f"pompa_dzienna: wysłano {n}")
+        upsert("pompa_dzienna", aquarea.wiersze_do_bazy(d["aquarea"], hh), "household_id,data")
     if "odczyty" in d:
-        n = klient.upsert("odczyty_miesieczne", arkusz.odczyty_do_bazy(d["odczyty"], hh), "household_id,miesiac")
-        linie.append(f"odczyty_miesieczne: wysłano {n}")
+        upsert("odczyty_miesieczne", arkusz.odczyty_do_bazy(d["odczyty"], hh), "household_id,miesiac")
     for nazwa in parametry.KOLEJNOSC:
         wiersze = [{**w, "household_id": hh} for w in d.get("parametry", {}).get(nazwa, [])]
         if not wiersze:
@@ -139,50 +173,102 @@ def zapisz(klient, d: dict) -> list[str]:
         if nazwa == "faktury":
             z_numerem = [w for w in wiersze if w.get("numer")]
             if z_numerem:
-                klient.upsert("faktury", z_numerem, "household_id,numer")
-            wyniki = [klient.zapisz_fakture_bez_numeru(w) for w in wiersze if not w.get("numer")]
-            linie.append(f"faktury: z numerem {len(z_numerem)}, bez numeru: dodano {wyniki.count('dodano')}, "
-                         f"zaktualizowano {wyniki.count('zaktualizowano')}")
+                upsert("faktury", z_numerem, "household_id,numer")
+            wyniki = []
+            for w in wiersze:
+                if not w.get("numer"):
+                    wyniki.append(klient.zapisz_fakture_bez_numeru(w))
+                    zapisane["faktury"] = len(z_numerem) + len(wyniki)
+            wy.pisz(f"  faktury: z numerem {len(z_numerem)}, bez numeru: dodano {wyniki.count('dodano')}, "
+                    f"zaktualizowano {wyniki.count('zaktualizowano')}")
         else:
-            n = klient.upsert(nazwa, wiersze, parametry.TABELE[nazwa].on_conflict)
-            linie.append(f"{nazwa}: wysłano {n}")
-    return linie
+            upsert(nazwa, wiersze, parametry.TABELE[nazwa].on_conflict)
+
+
+def sprawdz_polaczenie() -> str:
+    """Czy import znajdzie adres i klucz — sprawdzane już w dry-runie, bez łączenia się."""
+    from energia.konfiguracja import adres_i_klucz
+    try:
+        adres_i_klucz()
+    except SystemExit as e:
+        return f"UWAGA: import się nie uda, dopóki tego nie poprawisz. {e}"
+    return "Adres i klucz anon Supabase: znalezione (hasło i połączenie sprawdzi dopiero import)."
+
+
+def importuj(d: dict, wy: Wyjscie) -> int:
+    from energia.konfiguracja import adres_i_klucz, dane_logowania
+    from energia.supabase import BladSupabase, Klient
+    zapisane: dict[str, int] = {}
+    try:
+        klient = Klient(*adres_i_klucz())
+        klient.zaloguj(*dane_logowania())
+        przed = {t: klient.policz(t) for t in TABELE_LICZONE}
+        zapisz(klient, d, wy, zapisane)
+        po = {t: klient.policz(t) for t in TABELE_LICZONE}
+    except SystemExit as e:  # konfiguracja: brak adresu, klucza albo hasła
+        wy.pisz(f"BŁĄD: {e}\nNic nie zapisano.", blad=True)
+        return 3
+    except (BladSupabase, KeyboardInterrupt) as e:
+        wy.pisz("PRZERWANO z klawiatury." if isinstance(e, KeyboardInterrupt) else f"BŁĄD SUPABASE: {e}", blad=True)
+        wy.pisz("Zapisano przed przerwaniem: " + ", ".join(f"{t} {n}" for t, n in zapisane.items())
+                + " (ostatnia paczka mogła też dojść)." if zapisane else
+                "Nie ma potwierdzenia zapisu żadnego wiersza.", blad=True)
+        wy.pisz("Usuń przyczynę i uruchom to samo polecenie ponownie — nic się nie zdubluje.", blad=True)
+        return 3
+    wy.pisz("\nLiczba wierszy (przed → po; przy ponownym uruchomieniu bez zmian):")
+    for t in TABELE_LICZONE:
+        wy.pisz(f"  {t}: {przed[t]} → {po[t]}" + ("" if przed[t] == po[t] else f"  (+{po[t] - przed[t]})"))
+    return 0
+
+
+def uruchom(a: argparse.Namespace, wy: Wyjscie) -> tuple[int, str]:
+    """Zwraca (kod wyjścia, treść linii WYNIK)."""
+    try:
+        d = wczytaj(a)
+        linie, rozbieznosci = raport_wczytanych(a, d)
+    except BrakPliku as e:
+        wy.pisz(f"BRAK PLIKU: {e}", blad=True)
+        return 2, "BŁĄD"
+    except BladFormatu as e:
+        wy.pisz(f"BŁĄD FORMATU: {e}", blad=True)
+        return 2, "BŁĄD"
+    wy.pisz("\n".join(linie))
+    bledne = d["elicznik"].bledne_doby if "elicznik" in d else {}
+    problemy = rozbieznosci + len(bledne)
+    wynik = f"ROZBIEŻNOŚCI: {problemy}" if problemy else "OK"
+    if a.dry_run:
+        wy.pisz("\nDRY-RUN: nic nie zapisano.\n" + sprawdz_polaczenie())
+        return (1 if problemy else 0), wynik
+    kod = 0
+    if rozbieznosci and not a.dopusc_rozbieznosci:
+        wy.pisz(f"\nPRZERWANO przed logowaniem, nic nie zapisano: rozbieżności: {rozbieznosci} (patrz raport wyżej). "
+                "Świadomy zapis mimo nich: --dopusc-rozbieznosci.", blad=True)
+        kod = 1
+    if bledne and not a.dopusc_bledne_doby:
+        wy.pisz(f"\nPRZERWANO przed logowaniem, nic nie zapisano: {len(bledne)} dób nie dało się przeliczyć — sprawdź "
+                "format pliku albo uruchom z --dopusc-bledne-doby.", blad=True)
+        kod = 2
+    if kod:
+        return kod, wynik
+    kod = importuj(d, wy)
+    return kod, "BŁĄD" if kod else wynik
 
 
 def main(argv=None) -> int:
     a = argumenty(argv)
     try:
-        d = wczytaj(a)
-        linie, rozbieznosci = raport_wczytanych(a, d)
-    except BladFormatu as e:
-        print(f"BŁĄD FORMATU: {e}", file=sys.stderr)
+        plik = a.raport.open("w", encoding="utf-8") if a.raport else None
+    except OSError as e:
+        print(f"BŁĄD: nie da się zapisać raportu {a.raport}: {e.strerror}", file=sys.stderr)
         return 2
-    print("\n".join(linie))
-    bledne = d["elicznik"].bledne_doby if "elicznik" in d else {}
-    if a.dry_run:
-        print("\nDRY-RUN: nic nie zapisano.")
-        return 1 if (bledne or rozbieznosci) else 0
-    if bledne and not a.dopusc_bledne_doby:
-        print(f"\nPRZERWANO: {len(bledne)} dób nie dało się przeliczyć — sprawdź format pliku "
-              "albo uruchom z --dopusc-bledne-doby.", file=sys.stderr)
-        return 2
-
-    from energia.konfiguracja import adres_i_klucz, dane_logowania
-    from energia.supabase import BladSupabase, Klient
-    url, klucz = adres_i_klucz()
-    klient = Klient(url, klucz)
+    wy = Wyjscie(plik)
     try:
-        klient.zaloguj(*dane_logowania())
-        przed = {t: klient.policz(t) for t in TABELE_LICZONE}
-        print("\n".join(zapisz(klient, d)))
-        po = {t: klient.policz(t) for t in TABELE_LICZONE}
-    except BladSupabase as e:
-        print(f"BŁĄD SUPABASE: {e}", file=sys.stderr)
-        return 3
-    print("\nLiczba wierszy (przed → po; przy ponownym uruchomieniu bez zmian):")
-    for t in TABELE_LICZONE:
-        print(f"  {t}: {przed[t]} → {po[t]}" + ("" if przed[t] == po[t] else f"  (+{po[t] - przed[t]})"))
-    return 0
+        kod, wynik = uruchom(a, wy)
+        wy.pisz(f"\nWYNIK: {wynik}")
+    finally:
+        if plik:
+            plik.close()
+    return kod
 
 
 if __name__ == "__main__":
