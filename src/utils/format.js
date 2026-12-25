@@ -21,3 +21,9 @@ export const formatDayHeader = (dateString) => {
   if (isNaN(date.getTime())) return dateString;
   return date.toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' });
 };
+
+// Forma po liczebniku: 1 operacja, 2 operacje, 5 operacji, 12 operacji, 22 operacje.
+export const odmiana = (n, jedna, kilka, wiele) => {
+  if (n === 1) return jedna;
+  return n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? kilka : wiele;
+};

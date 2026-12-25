@@ -1,13 +1,15 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { clearProfileCache } from '../services/api';
+import { usunLokalneReguly } from '../lib/lokalneReguly';
 import { usunOperacjeUzytkownika } from '../services/offlineQueue';
 import { supabase } from '../lib/supabase';
 import { ustawBiezacego } from '../lib/wlasciciel';
+import { logger } from '../utils/logger';
 import { uniewaznijNaSerwerze, usunSesjeZUrzadzenia } from '../lib/wylogowanie';
 
 const AuthContext = createContext(null);
 
-function translateAuthError(err) {
+function translateAuthError(err, nieznany = null) {
   if (!err) return null;
   const msg = err.message || '';
   if (/invalid login credentials/i.test(msg)) return 'Nieprawidłowy email lub hasło.';
@@ -15,7 +17,8 @@ function translateAuthError(err) {
   if (/user already registered/i.test(msg)) return 'Użytkownik z tym emailem już istnieje.';
   if (/password should be at least/i.test(msg)) return 'Hasło musi mieć co najmniej 8 znaków.';
   if (/rate limit/i.test(msg)) return 'Zbyt wiele prób. Spróbuj ponownie za chwilę.';
-  return msg || 'Wystąpił błąd logowania.';
+  if (/should be different from the old password/i.test(msg)) return 'Nowe hasło musi być inne niż poprzednie.';
+  return nieznany ?? (msg || 'Wystąpił błąd logowania.');
 }
 
 // Dane poprzedniego użytkownika trzymane w tej karcie.
@@ -71,6 +74,10 @@ export function AuthProvider({ children }) {
       } else if (event === 'SIGNED_OUT') {
         // Także wylogowanie w innej karcie.
         wyczyscDaneKarty();
+        setIsRecoveringPassword(false);
+      } else if (event === 'USER_UPDATED') {
+        // PASSWORD_RECOVERY dociera do wszystkich kart, a hasło ustawia jedna.
+        setIsRecoveringPassword(false);
       }
     });
     return () => sub.subscription.unsubscribe();
@@ -128,7 +135,8 @@ export function AuthProvider({ children }) {
     setInfoMessage(null);
     const { error: err } = await supabase.auth.updateUser({ password: newPassword });
     if (err) {
-      setError(translateAuthError(err));
+      logger.error('AuthContext', 'zmiana hasła nie powiodła się:', err);
+      setError(translateAuthError(err, 'Nie udało się zmienić hasła. Spróbuj ponownie.'));
       return false;
     }
     setIsRecoveringPassword(false);
@@ -139,42 +147,55 @@ export function AuthProvider({ children }) {
     return true;
   }, []);
 
+  // Koniec sesji na tym urządzeniu, od razu i niezależnie od serwera (#200):
+  // wszystko znika przed pierwszym `await`, a serwer dowiaduje się w tle.
+  // Kilka zapytań naraz może zgłosić to samo wygaśnięcie — serwer wystarczy
+  // zawiadomić raz.
+  const token = session?.access_token;
+  const zawiadomionyRef = useRef(null);
+  const zakonczSesje = useCallback(async () => {
+    wyczyscDaneKarty();
+    setSession(null);
+    const lokalnie = usunSesjeZUrzadzenia();
+    if (token !== zawiadomionyRef.current) {
+      zawiadomionyRef.current = token;
+      uniewaznijNaSerwerze(token);
+    }
+    await lokalnie;
+  }, [token, setSession]);
+
+  // Najpierw koniec sesji: bez nowego hasła aplikacja nie może się pokazać.
   const cancelPasswordRecovery = useCallback(async () => {
+    await zakonczSesje();
     setIsRecoveringPassword(false);
     setError(null);
     setInfoMessage(null);
     if (typeof window !== 'undefined' && window.location.hash) {
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
     }
-    await supabase.auth.signOut();
-  }, []);
+  }, [zakonczSesje]);
 
   const user = useMemo(() => normalizeUser(session?.user), [session]);
 
-  // „Wyloguj" od razu wylogowuje to urządzenie (#200): wszystko, co jest na nim,
-  // znika przed pierwszym `await`. Serwer dowiaduje się w tle. O tym, co
+  // „Wyloguj" usuwa też niewysłane zmiany i stare reguły (#215). O tym, co
   // przepadnie, uprzedza wcześniej Aplikacja.
   const userId = user?.id;
-  const token = session?.access_token;
   const logout = useCallback(async () => {
     if (userId) usunOperacjeUzytkownika(userId);
-    wyczyscDaneKarty();
-    setSession(null);
-    const lokalnie = usunSesjeZUrzadzenia();
-    uniewaznijNaSerwerze(token);
-    await lokalnie;
-  }, [userId, token, setSession]);
+    usunLokalneReguly();
+    await zakonczSesje();
+  }, [userId, zakonczSesje]);
 
   // Wygaśnięcie sesji: niewysłane zmiany offline zostają do ponownego zalogowania.
-  useEffect(() => {
-    const handler = async () => {
+  // Layout effect: słuchacz od razu zna token tej sesji.
+  useLayoutEffect(() => {
+    const handler = () => {
       setSessionExpired(true);
-      await supabase.auth.signOut();
-      wyczyscDaneKarty();
+      zakonczSesje();
     };
     window.addEventListener('auth:session-expired', handler);
     return () => window.removeEventListener('auth:session-expired', handler);
-  }, []);
+  }, [zakonczSesje]);
 
   const value = {
     user,
