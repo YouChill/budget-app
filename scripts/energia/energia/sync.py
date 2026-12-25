@@ -2,8 +2,8 @@
 
 Kolejność: pliki CSV z dane/wejscie → eLicznik → Aquarea → Open-Meteo. Każde źródło
 osobno: awaria jednego nie blokuje reszty. Zakres: od (ostatni dzień z danymi − 3 dni,
-pogoda − 14 dni) do wczoraj; eLicznik cofa się do najstarszego szacunku lub braku z 60 dni, pogoda uzupełnia okres
-od początku roku uruchomienia instalacji. Zapis jako zalogowany użytkownik (RLS), tylko wiersze nowe i zmienione.
+pogoda − 14 dni) do wczoraj; eLicznik cofa się do najstarszego szacunku lub braku z 60 dni, pogoda do pierwszego
+brakującego dnia od początku roku uruchomienia instalacji. Zapis jako zalogowany użytkownik (RLS), tylko wiersze nowe i zmienione.
 
 Ostatnia linia: WYNIK: OK | BŁĄD W ŹRÓDŁACH: … | BŁĄD. Kod wyjścia: 0 = w porządku,
 1 = któreś źródło zawiodło (pozostałe zapisane), 2 = złe argumenty lub plik raportu,
@@ -94,6 +94,7 @@ class Przebieg:
             pierwszy = self.skrajny_dzien(POGODA, ostatni=False)
             if start and (pierwszy is None or start < pierwszy):
                 return start, powod + (f"; w bazie pogoda jest dopiero od {pierwszy}" if pierwszy else "")
+            luka = self._pierwsza_luka_pogody(start or pierwszy, min(ostatni, self.do)) if ostatni else None
         if not ostatni:
             raise BladZrodla(IMPORT_NAJPIERW)
         zakladka = min(ostatni, self.do) - ZAKLADKI[zrodlo] * DZIEN
@@ -101,6 +102,8 @@ class Przebieg:
             do_poprawy = self._najstarszy_do_poprawy()
             if do_poprawy and do_poprawy[0] < zakladka:
                 return do_poprawy
+        elif zrodlo == "pogoda" and luka and luka < zakladka:
+            return luka, "pierwszy brakujący dzień pogody w bazie"
         elif zrodlo == "pogoda" and pierwszy and zakladka < pierwszy <= self.do:
             return pierwszy, "początek pogody w bazie"  # świeża baza: nie dokładać dni sprzed początku
         return zakladka, f"ostatni dzień z danymi {ostatni} minus {ZAKLADKI[zrodlo]} dni"
@@ -125,6 +128,12 @@ class Przebieg:
                 return dzien, f"najstarszy {co} z ostatnich {OKNO_POPRAWEK} dni"
         return None
 
+    def _pierwsza_luka_pogody(self, od: date, do: date) -> date | None:
+        """Luka w środku zostaje np. po przerwanym uzupełnianiu początku (#206)."""
+        sa = {POGODA.dzien(w) for w in self.klient.pobierz(
+            POGODA.nazwa, "data", [*POGODA.filtr(od, do), (POGODA.glowne, "not.is.null")], sortuj="data")}
+        return next((d for d in (od + i * DZIEN for i in range((do - od).days + 1)) if d not in sa), None)
+
     def _poczatek_pogody(self) -> tuple[date | None, str]:
         inw = self.klient.pobierz("inwestycja", "data_uruchomienia", limit=1)
         if inw and inw[0]["data_uruchomienia"]:
@@ -147,6 +156,9 @@ class Przebieg:
             self.klient.upsert(t.nazwa, s.do_zapisu, f"household_id,{t.klucz}", postep=postep)
         self.wy.pisz(f"{'Do zapisu (dry-run)' if self.dry_run else 'Zapis'} → {t.nazwa}: nowe {s.dodane}, "
                      f"zmienione {s.zmienione}, bez zmian {s.bez_zmian}")
+        if t is POMPA and s.zmienione_klucze:
+            daty = raport._zakresy_dat([date.fromisoformat(k) for k in s.zmienione_klucze])
+            self.wy.pisz(f"  zmienione dni pompy: {', '.join(daty)}")
         if s.zdjete_szacunki:
             self.wy.pisz(f"  szacunki zastąpione odczytem: {s.zdjete_szacunki} h")
         if s.zachowane:
@@ -233,7 +245,7 @@ class Przebieg:
         puste = elicznik.puste_godziny(w)
         self.wy.pisz("\n".join(raport.raport_elicznik(w)[2:]))
         if puste:
-            self.wy.pisz(f"Godziny z samymi zerami (brak odczytu → NULL, do uzupełnienia później): {puste}")
+            self.wy.pisz(f"Godziny z samymi zerami, także bez wartości po bilansowaniu (brak odczytu → NULL, do uzupełnienia później): {puste}")
         if odrzucone:
             self.wy.pisz(f"Godziny spoza zakresu dat (pominięte): {odrzucone}")
 
@@ -274,7 +286,7 @@ class Przebieg:
         inw = self.klient.pobierz("inwestycja", "szer_geo,dl_geo", limit=1)
         if not inw or inw[0]["szer_geo"] is None or inw[0]["dl_geo"] is None:
             raise BladZrodla("brak współrzędnych domu — uzupełnij szer_geo i dl_geo w dane/parametry.toml "
-                             "i zaimportuj parametry (README, sekcja „Synchronizacja”)")
+                             "i zaimportuj parametry (README, sekcja „Współrzędne domu”)")
         szer, dl = pogoda.wspolrzedna(inw[0]["szer_geo"]), pogoda.wspolrzedna(inw[0]["dl_geo"])
         # także pełna i skrócona postać, gdyby usługa powtórzyła je w błędzie
         self.wy.ukryj(szer, dl, *(str(inw[0][k]) for k in ("szer_geo", "dl_geo")), str(float(szer)), str(float(dl)))

@@ -20,6 +20,7 @@ class Baza:
         self.zapisy: list[tuple[str, int]] = []
         self.zepsute: set[str] = set()  # tabele, których zapis kończy się błędem
         self.login_ok = True
+        self.przerwij_po: int | None = None  # po tylu udanych paczkach zapisu: Ctrl+C
 
     def wstaw(self, tabela, *wiersze):
         for w in wiersze:
@@ -39,6 +40,8 @@ class Baza:
             if tabela in self.zepsute:
                 return httpx.Response(400, json={"message": "naruszony CHECK"})
             assert r.url.params["on_conflict"] == f"household_id,{KLUCZE[tabela]}"
+            if self.przerwij_po is not None and len(self.zapisy) >= self.przerwij_po:
+                raise KeyboardInterrupt
             wiersze = json.loads(r.content, parse_float=Decimal)
             self.zapisy.append((tabela, len(wiersze)))
             self.wstaw(tabela, *wiersze)
