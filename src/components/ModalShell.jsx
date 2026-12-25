@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { otworzWpisModala } from '../lib/historiaModali';
 
 // Współdzielona powłoka modali: overlay + panel z semantyką dialogu
@@ -22,7 +22,7 @@ export default function ModalShell({
 }) {
   const panelRef = useRef(null);
   const onCloseRef = useRef(onClose);
-  useEffect(() => {
+  useLayoutEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
 
@@ -30,7 +30,10 @@ export default function ModalShell({
   // w inny sposób (X, Escape, tło) konsumuje odłożony wpis przez history.back().
   // `historia={false}`: bez wpisu — dla dialogu pokazywanego w trakcie
   // zablokowanej nawigacji, gdy router sam przestawia historię.
-  useEffect(() => {
+  // Layout effect: wpis musi być w historii, zanim okno będzie widać. Po
+  // narysowaniu (useEffect) szybkie „wstecz" trafiało w poprzedni wpis i nie
+  // zamykało okna — stąd też niestabilny test wylogowania.
+  useLayoutEffect(() => {
     if (!historia) return;
     return otworzWpisModala(() => onCloseRef.current());
   }, [historia]);
