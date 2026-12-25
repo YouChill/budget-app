@@ -14,7 +14,7 @@
     "energia:sync": "cd scripts/energia && .venv/bin/python -m energia sync"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.119.2",
+    "@supabase/supabase-js": "^2.121.0",
     "papaparse": "^5.7.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
