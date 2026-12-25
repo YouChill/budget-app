@@ -37,6 +37,14 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
     };
   });
   
+  const [brakOsoby, setBrakOsoby] = useState(false);
+
+  // Formularz otwarty bez sieci nie zna jeszcze osób. Domyślną ustawiamy, gdy
+  // słownik dojdzie — tylko jeśli żadna nie jest wybrana.
+  if (!formData.osoba && osoby.length > 0) {
+    setFormData(prev => ({ ...prev, osoba: osoby[0] }));
+  }
+
   const dostepneKategorie = kategorie[formData.typ] || {};
   const dostepnePodkategorie = dostepneKategorie[formData.kategoria] || [];
   
@@ -62,6 +70,10 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!formData.kwota || !formData.kategoria) return;
+    if (!formData.osoba) {
+      setBrakOsoby(true);
+      return;
+    }
     onSubmit({
       ...formData,
       kwota: parseFloat(formData.kwota)
@@ -186,6 +198,11 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
                 </button>
               ))}
             </div>
+            {brakOsoby && !formData.osoba && (
+              <p role="alert" className="mt-2 text-sm text-rose-600">
+                Transakcja musi mieć osobę. Dodaj ją w Ustawieniach → Osoby albo poczekaj na połączenie z siecią.
+              </p>
+            )}
           </div>
           
           {/* Komentarz */}

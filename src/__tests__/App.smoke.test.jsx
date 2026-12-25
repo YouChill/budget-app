@@ -229,6 +229,39 @@ describe('App — adresy i historia', () => {
     await waitFor(() => expect(adres()).toBe('/wydatki/miesiac/2026-06'));
   });
 
+  it('szybkie dotknięcia strzałki roku też nie giną', async () => {
+    api.getAvailableYears.mockResolvedValueOnce([2026, 2025, 2024, 2023, 2022, 2021, 2020]);
+    renderApp('/wydatki/rok/2026');
+    await screen.findByText('podsumowanie 2026');
+    const wstecz = screen.getByRole('button', { name: 'Poprzedni rok' });
+    await waitFor(() => expect(wstecz).toBeEnabled());
+    await act(async () => {
+      for (let i = 0; i < 4; i++) {
+        wstecz.click();
+        await Promise.resolve();
+      }
+    });
+    expect(await screen.findByText('podsumowanie 2022')).toBeInTheDocument();
+    expect(adres()).toBe('/wydatki/rok/2022');
+  });
+
+  it('formularz otwarty bez sieci: po powrocie połączenia osoba jest zaznaczona i zapisana', async () => {
+    const siec = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    api.addTransakcja.mockResolvedValue({ success: true, id: 'n' });
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole('button', { name: 'Dodaj' }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.queryByRole('button', { name: 'Paweł' })).not.toBeInTheDocument();
+    siec.mockReturnValue(true);
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(await dialog.findByRole('button', { name: 'Paweł' })).toHaveClass('bg-indigo-500');
+    await user.type(dialog.getByLabelText('Kwota (PLN)'), '12');
+    await user.selectOptions(dialog.getByLabelText('Kategoria'), 'Transport');
+    await user.click(dialog.getByRole('button', { name: /Dodaj transakcję/ }));
+    await waitFor(() => expect(api.addTransakcja).toHaveBeenCalledWith(expect.objectContaining({ osoba: 'Paweł', kategoria: 'Transport' })));
+  });
+
   it('start bez sieci: po powrocie połączenia dociąga słowniki i otwiera widok', async () => {
     const siec = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     renderApp('/ustawienia');
