@@ -15,6 +15,7 @@ vi.mock('../../lib/supabase', async () => {
 
 import { AuthProvider, useAuth } from '../AuthContext';
 import { supabase } from '../../lib/supabase';
+import { biezacyUzytkownik } from '../../lib/wlasciciel';
 import { addToQueue, getQueuedOperations } from '../../services/offlineQueue';
 
 const KLUCZ = 'sb-atrapa-auth-token';
@@ -97,7 +98,11 @@ describe('„Wyloguj"', () => {
     let zwolnij;
     serwer.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
     let koniec;
-    act(() => { koniec = auth.logout(); });
+    expect(biezacyUzytkownik()).toBe('A');
+    act(() => {
+      koniec = auth.logout();
+      expect(biezacyUzytkownik()).toBeNull(); // zapisy w toku widzą to przed renderem
+    });
     // Bez czekania na cokolwiek: zamknięcie karty w tej chwili nie zostawia sesji.
     wylogowanyDoCzysta();
     await act(() => koniec);

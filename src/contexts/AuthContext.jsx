@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { clearProfileCache } from '../services/api';
 import { usunOperacjeUzytkownika } from '../services/offlineQueue';
 import { supabase } from '../lib/supabase';
+import { ustawBiezacego } from '../lib/wlasciciel';
 import { uniewaznijNaSerwerze, usunSesjeZUrzadzenia } from '../lib/wylogowanie';
 
 const AuthContext = createContext(null);
@@ -34,7 +35,12 @@ function normalizeUser(supabaseUser) {
 }
 
 export function AuthProvider({ children }) {
-  const [session, setSession] = useState(null);
+  const [session, ustawSesje] = useState(null);
+  // Zapisy w toku muszą wiedzieć o zmianie konta od razu, nie po renderze.
+  const setSession = useCallback((nowa) => {
+    ustawBiezacego(nowa?.user?.id ?? null);
+    ustawSesje(nowa);
+  }, []);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [sessionExpired, setSessionExpired] = useState(false);
@@ -68,7 +74,7 @@ export function AuthProvider({ children }) {
       }
     });
     return () => sub.subscription.unsubscribe();
-  }, []);
+  }, [setSession]);
 
   const signIn = useCallback(async (email, password) => {
     setError(null);
@@ -157,7 +163,7 @@ export function AuthProvider({ children }) {
     const lokalnie = usunSesjeZUrzadzenia();
     uniewaznijNaSerwerze(token);
     await lokalnie;
-  }, [userId, token]);
+  }, [userId, token, setSession]);
 
   // Wygaśnięcie sesji: niewysłane zmiany offline zostają do ponownego zalogowania.
   useEffect(() => {

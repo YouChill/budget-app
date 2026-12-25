@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
 vi.mock('../../services/api', () => api);
 
 import { useRecognitionRules, czytajLokalneReguly, RULES_STORAGE_KEY } from '../kolejka/useRecognitionRules';
+import { ustawBiezacego } from '../../lib/wlasciciel';
 import LocalRulesMigrationDialog from '../kolejka/LocalRulesMigrationDialog';
 
 const R1 = { id: 'r1', keyword: 'Biedronka', typ: 'Wydatek', kategoria: 'Jedzenie', podkategoria: 'Zakupy domowe' };
@@ -107,6 +108,17 @@ describe('przeniesienie reguł z localStorage', () => {
     expect(result.current.lokalne).not.toBeNull();
     await act(async () => { zwolnij([R1]); await koniec; });
     expect(result.current.lokalne).toBeNull();
+  });
+
+  it('cała seria ma jednego autora, także gdy konto zmieni się w trakcie (#200)', async () => {
+    localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(LOKALNE));
+    ustawBiezacego('A');
+    const { result } = renderHook(() => useRecognitionRules());
+    await waitFor(() => expect(result.current.lokalne).not.toBeNull());
+    api.addRegula.mockImplementation(async (r) => { ustawBiezacego('B'); return { regula: { id: 'r9', ...r } }; });
+    await act(() => result.current.przeniesLokalne());
+    expect(api.addRegula.mock.calls.map(([, autor]) => autor)).toEqual(['A', 'A']);
+    ustawBiezacego(undefined);
   });
 
   it('błąd zapisu zostawia reguły na urządzeniu', async () => {
