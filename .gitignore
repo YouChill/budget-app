@@ -72,3 +72,6 @@ scripts/energia/**/*.xlsx
 scripts/energia/.venv/
 __pycache__/
 .pytest_cache/
+
+# Zrzuty projektu ekranów Prądu (node scripts/zrzuty-prad.cjs)
+zrzuty-prad/

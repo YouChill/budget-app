@@ -59,9 +59,7 @@ export function zbudujNawigacje({ prad }) {
   return { moduly, pozycje, dolny: uklad.dolny.map(uzupelnij), wiecej: uklad.wiecej.map(uzupelnij) };
 }
 
-// #170 dodaje widoki modułu Prąd i zmienia to na true. Do tego czasu /prad/*
-// jest nieznanym adresem (przekierowanie do Miesiąca).
-export const NAWIGACJA = zbudujNawigacje({ prad: false });
+export const NAWIGACJA = zbudujNawigacje({ prad: true });
 export const { moduly: MODULY, pozycje: POZYCJE } = NAWIGACJA;
 
 // ── Okres w adresie ──────────────────────────────────────────────────────────
