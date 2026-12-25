@@ -38,6 +38,12 @@ def godzin_w_dobie(dzien: date) -> int:
     return int((polnoc_utc(dzien + timedelta(days=1)) - polnoc_utc(dzien)) / GODZINA)
 
 
+def godzina_cest_jesienia(dzien: date) -> datetime | None:
+    """`od` (UTC) godziny 02:00–03:00 czasu letniego w dobie 25-godzinnej — tej,
+    którą gubi połączony plik eLicznika (F1); None dla pozostałych dób."""
+    return polnoc_utc(dzien) + 2 * GODZINA if godzin_w_dobie(dzien) == 25 else None
+
+
 def etykieta(tekst: str) -> int:
     """'1', '01', '1:00', '01:00', '24:00' → numer godziny."""
     m = re.fullmatch(r"\s*(\d{1,2})(?::00(?::00)?)?\s*", tekst)

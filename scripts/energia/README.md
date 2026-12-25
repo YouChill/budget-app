@@ -10,62 +10,248 @@ awaryjnej CSV.
 > `scripts/energia/dane/` (cały katalog i pliki `*.csv`/`*.jsonl` w `scripts/energia/`
 > są w `.gitignore`). W `tests/fixtures/` są tylko liczby syntetyczne.
 
-## Instalacja (Mac, jednorazowo)
+## Instrukcja krok po kroku (Mac)
+
+Wszystko robisz w aplikacji **Terminal**. Wklejaj po jednym bloku, zatwierdzaj Enterem
+i czekaj, aż znów pojawi się znak zachęty. Kolejność: kroki 1–5 jednorazowo, krok 6
+(dry-run) aż do `WYNIK: OK`, potem krok 7 (import).
+
+### 1. Repozytorium
+
+Wpisz `cd` i spację, przeciągnij z Findera do Terminala folder `budget-app`, naciśnij Enter.
+Jeśli nie masz jeszcze tego folderu, pobierz go (powstanie w bieżącym katalogu):
+
+```bash
+git clone https://github.com/YouChill/budget-app.git
+```
+
+i wejdź do niego jak wyżej. Potem przejdź na główną gałąź i pobierz najnowszą wersję:
+
+```bash
+git switch main
+```
+
+```bash
+git pull
+```
+
+### 2. Python
+
+Potrzebny jest Python 3.11 lub nowszy, a ten z macOS bywa starszy, dlatego instalujemy 3.12
+przez [Homebrew](https://brew.sh/). Sprawdź, czy masz Homebrew:
+
+```bash
+brew --version
+```
+
+Jeśli widzisz `command not found`, zainstaluj Homebrew poleceniem ze strony
+[brew.sh](https://brew.sh/) i wykonaj polecenia, które instalator wypisze na końcu
+w „Next steps”. Następnie:
+
+```bash
+brew install python@3.12
+```
+
+Wejdź do katalogu skryptu (z folderu `budget-app`):
 
 ```bash
 cd scripts/energia
-python3 --version                   # wymagany ≥ 3.11; systemowy Python macOS bywa starszy:
-# brew install python@3.12 && python3.12 -m venv .venv
-python3 -m venv .venv
+```
+
+Utwórz osobne środowisko Pythona, włącz je i zainstaluj biblioteki:
+
+```bash
+python3.12 -m venv .venv
+```
+
+```bash
 source .venv/bin/activate
+```
+
+```bash
 pip install -r requirements.txt
-python -m energia setup             # email i hasło użytkownika aplikacji → pęk kluczy macOS
 ```
 
-- Hasło trafia do pęku kluczy (usługa `budget-app-energia`), **nie** do `.env` ani logów.
-  Zmiana hasła: ponownie `python -m energia setup`; podgląd/usunięcie: aplikacja *Dostęp do pęku kluczy*.
-- Adres i klucz anon (publiczne, te same co we froncie): `VITE_SUPABASE_URL` i
-  `VITE_SUPABASE_ANON_KEY` z `.env` w korzeniu repo albo zmienne `SUPABASE_URL` / `SUPABASE_ANON_KEY`.
-- Zapis idzie jako zalogowany użytkownik przez RLS — klucz service role nie jest potrzebny.
+Na początku wiersza widać teraz `(.venv)`.
 
-## Pliki wejściowe (w `dane/`)
+> **Po otwarciu nowego okna Terminala** wejdź ponownie do katalogu: `cd`, spacja, przeciągnij
+> folder `budget-app/scripts/energia`, Enter. Potem jeszcze raz `source .venv/bin/activate`.
+> Instalacji nie powtarzasz.
 
-| Parametr | Plik | Tabela |
-|---|---|---|
-| `--elicznik-surowe` (kilka plików, mogą się nakładać) | surowe eksporty eLicznika `Dane_*.csv` (`Data; Strefa; Wartość ;Rodzaj;Status;`) | `licznik_godzinowy` — wartości i flaga `szacunek` |
-| `--elicznik` | połączony `elicznik_godzinowe_2022-2026.csv` (cała historia od 19.03.2022) | `licznik_godzinowy` — razem z `--elicznik-surowe`: surowe mają pierwszeństwo dla godzin, które obejmują |
-| `--aquarea` (+ `--aquarea-do`, domyślnie wczoraj) | `aquarea_dzienne.csv` | `pompa_dzienna` |
-| `--arkusz-odczyty` | zakładka „Odczyty” → *Plik → Pobierz → CSV* | `odczyty_miesieczne` (do `--odczyty-do`, domyślnie 2022-03) |
-| `--parametry` | `dane/parametry.toml` (kopia `parametry.example.toml`) | `inwestycja`, `taryfy`, `faktury`, `ceny_wegla`, `instalacja`, `zmiany_ustawien` |
-| `--porownaj-elicznik-dziennie` | zakładka „eLicznik dziennie” (CSV) | tylko porównanie |
-| `--porownaj-aquarea` | zakładka „Aquarea” (CSV) | tylko porównanie |
+### 3. Adres bazy i logowanie
+
+Skrypt czyta adres i publiczny klucz Supabase z pliku `.env` w folderze `budget-app` (ten sam,
+którego używa aplikacja uruchamiana lokalnie). Sprawdź, czy plik istnieje:
 
 ```bash
-mkdir -p dane/surowe                              # tu surowe eksporty Dane_*.csv
-cp parametry.example.toml dane/parametry.toml   # i wypełnij liczbami z arkusza
+ls ../../.env
 ```
 
-## Najpierw dry-run (bez logowania i zapisu)
+Jeśli jest, przejdź do logowania. Jeśli widzisz `No such file or directory`, utwórz go z szablonu:
 
 ```bash
-python import_historii.py --dry-run \
+cp ../../.env.example ../../.env
+```
+
+```bash
+open -e ../../.env
+```
+
+Uzupełnij dwie pierwsze linie i zapisz plik (Cmd+S):
+
+- `VITE_SUPABASE_URL` — [panel Supabase](https://supabase.com/dashboard) → projekt aplikacji → przycisk **Connect** → adres projektu (`https://….supabase.co`);
+- `VITE_SUPABASE_ANON_KEY` — **Settings → API Keys** → klucz `anon` (albo *publishable*).
+  **Nie** wklejaj klucza `service_role` ani *secret*.
+
+Obie wartości są też w Vercel → projekt → *Settings → Environment Variables*, pod tymi samymi nazwami.
+
+Zapisz w pęku kluczy macOS email i hasło, którymi logujesz się do aplikacji Budżet
+(hasło nie pokazuje się przy wpisywaniu):
+
+```bash
+python -m energia setup
+```
+
+Hasło nie trafia do `.env` ani do raportu. Zmiana hasła: to samo polecenie jeszcze raz.
+Gdy macOS przy imporcie zapyta o dostęp Pythona do pęku kluczy, zezwól.
+
+### 4. Pliki z danymi
+
+Utwórz katalog na dane i otwórz go w Finderze:
+
+```bash
+mkdir -p dane/surowe
+```
+
+```bash
+open dane
+```
+
+Trzy zakładki arkusza „Fotowoltaika i pompa ciepła” wyeksportuj **osobno**: otwórz zakładkę,
+*Plik → Pobierz → Wartości rozdzielane przecinkami (.csv)* (pobiera się tylko otwarta zakładka),
+przenieś plik z Pobranych do `dane` i zmień nazwę:
+
+| Co | Nazwa pliku w `dane` |
+|---|---|
+| zakładka „Odczyty” | `arkusz_odczyty.csv` |
+| zakładka „eLicznik dziennie” | `arkusz_elicznik_dziennie.csv` |
+| zakładka „Aquarea” | `arkusz_aquarea.csv` |
+| połączony plik godzinowy eLicznika | `elicznik_godzinowe_2022-2026.csv` |
+| dzienne dane pompy | `aquarea_dzienne.csv` |
+| surowe eksporty eLicznika `Dane_….csv` (jeśli je masz) | do podkatalogu `surowe`, bez zmiany nazw |
+
+**Nie masz surowych eksportów?** Usuń z poleceń w krokach 6 i 7 całą linię `--elicznik-surowe …`.
+Z tą linią i pustym katalogiem zsh wypisze `no matches found` i niczego nie uruchomi.
+
+### 5. Parametry (taryfy, faktury, inwestycja…)
+
+> Jeśli `dane/parametry.toml` jest już wypełniony, pomiń ten krok. Polecenie `cp -n` nie nadpisze istniejącego pliku.
+
+```bash
+cp -n parametry.example.toml dane/parametry.toml
+```
+
+```bash
+open -e dane/parametry.toml
+```
+
+Przepisz liczby z arkusza według komentarzy w pliku i zapisz. Wartości w szablonie są
+przykładowe — zastąp wszystkie, a niepotrzebne sekcje usuń.
+
+### 6. Dry-run: sprawdzenie bez zapisu
+
+```bash
+python import_historii.py --dry-run --raport dane/raport_dry_run.txt \
   --elicznik dane/elicznik_godzinowe_2022-2026.csv \
   --elicznik-surowe dane/surowe/Dane_*.csv \
+  --szacunki-z-arkusza dane/arkusz_elicznik_dziennie.csv \
   --aquarea dane/aquarea_dzienne.csv \
   --arkusz-odczyty dane/arkusz_odczyty.csv \
   --parametry dane/parametry.toml \
   --porownaj-elicznik-dziennie dane/arkusz_elicznik_dziennie.csv \
-  --porownaj-aquarea dane/arkusz_aquarea.csv | tee dane/raport_dry_run.txt
+  --porownaj-aquarea dane/arkusz_aquarea.csv
 ```
 
-Raport pokazuje: sumy miesięczne poboru/oddania (przed i po bilansowaniu), liczbę
-godzin z szacunkiem i bez odczytu (NULL), dziury w danych, doby pominięte
-(nieprzeliczalne godziny), doby wyzerowane regułą „pobór i oddanie = 0 przy
-bilansie > 0”, doby o identycznym profilu (podejrzenie szacunku), sumy pompy,
-przerwy chmury i podejrzane zera, sumy roczne odczytów i kontrolę autokonsumpcji,
-a na końcu **rozbieżności z arkuszem** (tolerancja 0,1 kWh/dzień; zakładka
-Aquarea — 1 kWh/miesiąc, bo ma liczby całkowite). Kod wyjścia 1 = są rozbieżności
-albo błędne doby.
+Nic nie jest zapisywane w bazie. Raport widać na ekranie i w pliku `dane/raport_dry_run.txt`.
+Patrz na **ostatnią linię**:
+
+| Ostatnia linia | Co zrobić |
+|---|---|
+| `WYNIK: OK` | sprawdź jeszcze, czy wyżej jest „Adres i klucz anon Supabase: znalezione”, i przejdź do kroku 7 |
+| `WYNIK: ROZBIEŻNOŚCI: N` | nie importuj; szukaj w raporcie „rozbieżności”, „ROZBIEŻNOŚĆ” i „BŁĘDNE DOBY” |
+| `WYNIK: BŁĄD` | przeczytaj linię powyżej (`BRAK PLIKU` albo `BŁĄD FORMATU` z nazwą pliku i numerem wiersza), popraw i powtórz |
+
+### 7. Import
+
+To samo polecenie bez `--dry-run` i z osobnym plikiem raportu:
+
+```bash
+python import_historii.py --raport dane/raport_import.txt \
+  --elicznik dane/elicznik_godzinowe_2022-2026.csv \
+  --elicznik-surowe dane/surowe/Dane_*.csv \
+  --szacunki-z-arkusza dane/arkusz_elicznik_dziennie.csv \
+  --aquarea dane/aquarea_dzienne.csv \
+  --arkusz-odczyty dane/arkusz_odczyty.csv \
+  --parametry dane/parametry.toml \
+  --porownaj-elicznik-dziennie dane/arkusz_elicznik_dziennie.csv \
+  --porownaj-aquarea dane/arkusz_aquarea.csv
+```
+
+Skrypt najpierw powtarza kontrolę. Przy rozbieżnościach przerywa **przed logowaniem** i nic nie
+zapisuje. Potem pokazuje postęp po każdej paczce, a na końcu liczbę wierszy w tabelach przed → po
+i `WYNIK: OK`.
+
+**Import się przerwał** (brak sieci, uśpiony Mac, Ctrl+C, zamknięte okno)? Skrypt wypisuje, co
+zdążył zapisać. Usuń przyczynę i uruchom **to samo polecenie jeszcze raz**: istniejące wiersze są
+aktualizowane, a nie dodawane, więc nic się nie zdubluje. Gdy na końcu raportu nie ma linii
+`WYNIK`, skrypt nie dobiegł do końca — też uruchom go ponownie.
+
+### Najczęstsze komunikaty
+
+| Komunikat | Co zrobić |
+|---|---|
+| `zsh: command not found: python` albo `No module named 'httpx'` | środowisko nie jest włączone: `source .venv/bin/activate` |
+| `can't open file … import_historii.py` | jesteś w złym katalogu, patrz ramka w kroku 2 |
+| `zsh: no matches found: dane/surowe/Dane_*.csv` | brak surowych eksportów, patrz krok 4 |
+| `Brak adresu Supabase` / `wartości z szablonu` | uzupełnij `.env`, krok 3 |
+| `Brak danych logowania w pęku kluczy` / `logowanie do Supabase nieudane` | `python -m energia setup` |
+| `brak połączenia z Supabase` / `nie odpowiedział na czas` | sprawdź internet i uruchom to samo polecenie ponownie |
+| `HTTP 406 … PGRST106` | schemat `energia` niewystawiony w Data API ([README główne](../../README.md) → „Schematy budzet i energia”) |
+
+## Opcje i raport
+
+| Parametr | Źródło | Tabela |
+|---|---|---|
+| `--elicznik-surowe` (kilka plików, mogą się nakładać) | surowe eksporty eLicznika `Dane_*.csv` (`Data; Strefa; Wartość ;Rodzaj;Status;`) | `licznik_godzinowy` — wartości i flaga `szacunek` |
+| `--elicznik` | połączony plik godzinowy (cała historia od 19.03.2022) | `licznik_godzinowy` — razem z `--elicznik-surowe`: surowe mają pierwszeństwo dla godzin, które obejmują |
+| `--szacunki-z-arkusza` | zakładka „eLicznik dziennie”, kolumna „Godzin szacowanych przez Tauron (CBP)” | `licznik_godzinowy` — flaga `szacunek` dla godzin bez surowego eksportu |
+| `--aquarea` (+ `--aquarea-do`, domyślnie wczoraj) | `aquarea_dzienne.csv` (kolumna temperatury wymagana) | `pompa_dzienna` |
+| `--arkusz-odczyty` | zakładka „Odczyty” | `odczyty_miesieczne` (do `--odczyty-do`, domyślnie 2022-03) |
+| `--parametry` | `dane/parametry.toml` | `inwestycja`, `taryfy`, `faktury`, `ceny_wegla`, `instalacja`, `zmiany_ustawien` |
+| `--porownaj-elicznik-dziennie` | zakładka „eLicznik dziennie” | tylko porównanie |
+| `--porownaj-aquarea` | zakładka „Aquarea” (tylko tabela miesięcy, tabela sezonów pod nią pomijana) | tylko porównanie |
+| `--raport` | — | raport także do pliku (nadpisuje poprzedni) |
+| `--dopusc-rozbieznosci`, `--dopusc-bledne-doby` | — | świadomy zapis mimo rozbieżności / z pominięciem nieprzeliczalnych dób |
+
+Kody wyjścia: `0` w porządku, `1` rozbieżności (w dry-runie także nieprzeliczalne doby),
+`2` zły plik, argumenty albo nieprzeliczalne doby przy imporcie, `3` konfiguracja, Supabase, sieć
+lub przerwanie. Przy `1` i `2` nic nie jest zapisywane.
+
+Raport pokazuje: sumy miesięczne poboru i oddania (przed i po bilansowaniu), godziny z szacunkiem
+i bez odczytu (NULL), dziury, doby pominięte (nieprzeliczalne godziny), doby wyzerowane regułami,
+doby o identycznym profilu (podejrzenie szacunku), scalanie z surowymi eksportami, sumy pompy,
+przerwy chmury, podejrzane zera i dni bez temperatury, sumy roczne odczytów i kontrolę
+autokonsumpcji, a na końcu porównanie z arkuszem (tolerancja 0,1 kWh/dzień; zakładka „Aquarea” —
+1 kWh/miesiąc, bo ma liczby całkowite).
+
+| Kategoria w porównaniu | Co obejmuje |
+|---|---|
+| rozbieżności (blokują import) | wszystko poza dwiema kategoriami niżej, m.in. import 0 przy pustym arkuszu, import NULL przy wartości w arkuszu, dzień lub miesiąc tylko po jednej stronie; także kolumna arkusza pusta w ponad 5% dni (miesięcy), dla których import ma wartość ≠ 0 |
+| import ma więcej niż arkusz | (a) komórka w arkuszu pusta, a import ma wartość ≠ 0; (b) jesienna doba 25 h, w której surowy eksport dodał godzinę 02:00–03:00 CEST zgubioną w połączonym pliku, a różnica równa się wartości tej godziny (± 0,1 kWh) |
+| oczekiwane (tylko „eLicznik dziennie”) | import NULL nadany regułą (patrz „Reguły danych”), w arkuszu 0 |
+
+Rozbieżnością jest też scalanie, w którym surowe eksporty zmieniły ponad 5% godzin wspólnych
+z plikiem połączonym: to znak przesunięcia godzin w dobie.
 
 Godziny (potwierdzone na plikach 2026-12-09): surowe eksporty — etykieta `1:00…24:00` = koniec
 godziny lokalnej; połączony plik — `godzina_od` 0–23 = początek godziny (`--elicznik-godzina`,
@@ -73,17 +259,9 @@ domyślnie `poczatek`). Połączony plik jesienią ma tylko 24 wiersze: pojedync
 zimowy, godzina 02:00–03:00 czasu letniego jest zgubiona — raport pokazuje ją jako dziurę
 i „dobę niepełną”; surowy eksport z tego dnia ją uzupełnia.
 
-## Import
-
-To samo polecenie bez `--dry-run`. Na końcu liczba wierszy w każdej tabeli przed → po.
-**Drugie uruchomienie nie zmienia liczby wierszy** (upsert po kluczu naturalnym;
-faktury bez numeru: wyszukanie po typie, dacie wystawienia i okresie → aktualizacja
-albo dodanie). Doby nieprzeliczalne blokują zapis (`--dopusc-bledne-doby` pomija je świadomie).
-
-Błędy:
-- `logowanie do Supabase nieudane` → `python -m energia setup`;
-- `BŁĄD FORMATU …:wiersz` → plik ma inny nagłówek/format niż oczekiwany (patrz niżej);
-- `HTTP 406 … PGRST106` → schemat `energia` niewystawiony w Data API (README główne → „Schematy budzet i energia”).
+Zapis idzie jako zalogowany użytkownik przez RLS (bez klucza service role). Upsert po kluczu
+naturalnym; faktury bez numeru: wyszukanie po typie, dacie wystawienia i okresie → aktualizacja
+albo dodanie.
 
 ## Reguły danych (#166)
 
@@ -92,19 +270,34 @@ Błędy:
   letni, potem zimowy).
 - NULL ≠ 0: pusta komórka = NULL; wartości po bilansowaniu przed 1.04.2022 → NULL;
   doba z poborem i oddaniem = 0 przy bilansie > 0 → pobór i oddanie NULL.
+- Doba samych zer: pobór, oddanie i obie wartości po bilansowaniu = 0 w każdej godzinie →
+  wszystkie cztery NULL (dom nie zużywa zera przez dobę, to brak odczytu). Tylko pełne doby
+  (23/24/25 h) od 1.04.2022; pojedyncze godziny z zerami zostają 0.
 - Surowe eksporty: deduplikacja po (godzina, rodzaj); odczyt wygrywa z szacunkiem,
   przy równym statusie nowszy plik (mtime); różne wartości tej samej godziny w kilku plikach
   są liczone w raporcie. Brak wiersza danego rodzaju (np. po bilansowaniu przed 1.04.2022) = NULL.
 - **Szacunek = status inny niż `licznik`** (`--status-odczytu`). Próbki zawierały tylko
   `licznik` — założenie do potwierdzenia; raport wypisuje wszystkie statusy z liczbą wierszy.
+- Szacunek dla godzin **bez surowego eksportu** (`--szacunki-z-arkusza`): arkusz podaje tylko
+  liczbę godzin szacowanych na dobę (całkowitą, 0–25), nie wiadomo których, więc każda liczba > 0 oznacza całą
+  dobę. Doby z liczbą mniejszą niż liczba godzin w imporcie raport wypisuje jako „oznaczone
+  z nadmiarem”, z liczbą z arkusza. Godziny z surowych eksportów zachowują status z eksportu.
+  Doby z szacunkiem w arkuszu, których nie ma w imporcie, są wypisane w raporcie. Bez tej
+  opcji godziny spoza surowych eksportów mają `szacunek = false`.
 - Aquarea: wiersze przed 25.01.2023 pomijane; dni po ostatnim dniu z danymi i po `--aquarea-do`
-  (plik sięga w przyszłość) pomijane; ogrzewanie i CWU = 0 w sezonie grzewczym (X–IV) →
-  NULL (przerwa w chmurze — wykrywana z danych, nie z dat); zera poza sezonem tylko w raporcie.
+  (plik sięga w przyszłość) pomijane.
+- Aquarea, przerwa w chmurze: same zera i pusta temperatura → NULL, niezależnie od miesiąca.
+  Same zera z temperaturą w dniu bezpośrednio przed przerwą albo po niej → też NULL
+  (temperatura zostaje). Zera z temperaturą bez przyległej przerwy zostają 0 i są
+  wypisane w raporcie jako podejrzane.
 
 ## Testy
 
 ```bash
 pip install -r requirements-dev.txt
+```
+
+```bash
 python -m pytest
 ```
 

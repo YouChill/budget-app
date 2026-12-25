@@ -14,6 +14,19 @@ class BladFormatu(ValueError):
     """Plik nie ma oczekiwanego formatu — komunikat mówi, co poprawić."""
 
 
+class BrakPliku(BladFormatu):
+    """Pliku nie ma albo nie da się go odczytać."""
+
+
+def bajty(sciezka: Path | str) -> bytes:
+    try:
+        return Path(sciezka).read_bytes()
+    except FileNotFoundError as e:
+        raise BrakPliku(f"{sciezka} — nie ma takiego pliku (sprawdź nazwę i katalog)") from e
+    except OSError as e:
+        raise BrakPliku(f"{sciezka} — nie da się odczytać: {e.strerror}") from e
+
+
 def liczba(tekst: str | None) -> Decimal | None:
     """'345,0' / '1 234,5' / '0.123' / '18%' → Decimal; puste → None (brak ≠ 0)."""
     if tekst is None:
@@ -45,13 +58,13 @@ def data(tekst: str) -> date:
 def miesiac(tekst: str) -> date:
     """'2019-01' → date(2019, 1, 1)."""
     m = re.fullmatch(r"\s*(\d{4})-(\d{1,2})(?:-01)?\s*", tekst)
-    if not m:
+    if not m or not 1 <= int(m[2]) <= 12:
         raise BladFormatu(f"nieznany format miesiąca (oczekiwano RRRR-MM): {tekst!r}")
     return date(int(m[1]), int(m[2]), 1)
 
 
 def _tekst(sciezka: Path | str) -> str:
-    raw = Path(sciezka).read_bytes()
+    raw = bajty(sciezka)
     for kod in ("utf-8-sig", "cp1250"):
         try:
             return raw.decode(kod)

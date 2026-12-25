@@ -4,7 +4,7 @@ from decimal import Decimal
 import httpx
 import pytest
 
-from energia.supabase import BladSupabase, Klient
+from energia.supabase import BladSieci, BladSupabase, Klient
 
 URL = "https://atrapa.supabase.co"
 
@@ -77,6 +77,32 @@ def test_upsert_paczki_i_naglowki():
     body = json.loads(r.content)
     assert body[0] == {"household_id": "hh-1", "od": "t0", "pobor_kwh": "0.125", "x": None}  # Decimal bez utraty precyzji
     assert all(len({tuple(sorted(w)) for w in json.loads(p.content)}) == 1 for p in posty)
+
+
+def test_upsert_postep_po_kazdej_paczce():
+    kroki = []
+    klient(Atrapa()).upsert("t", [{"od": i} for i in range(5)], "od", paczka=2, postep=lambda *x: kroki.append(x))
+    assert kroki == [("t", 2, 5), ("t", 4, 5), ("t", 5, 5)]
+
+
+@pytest.mark.parametrize("wyjatek,tekst", [(httpx.ReadTimeout, "nie odpowiedział na czas"),
+                                           (httpx.ConnectError, "brak połączenia")])
+def test_blad_sieci_na_kazdym_zadaniu(wyjatek, tekst):
+    k = klient(Atrapa())
+
+    def pada(r):
+        raise wyjatek("x", request=r)
+    k.http = httpx.Client(base_url=URL, transport=httpx.MockTransport(pada))
+    for f in (lambda: k.zaloguj("a", "b"), lambda: k.policz("t"), lambda: k.upsert("t", [{"od": 1}], "od"),
+              lambda: k.zapisz_fakture_bez_numeru({"household_id": "h"})):
+        with pytest.raises(BladSieci, match=tekst):
+            f()
+
+
+def test_odpowiedz_nie_json():
+    k = Klient(URL, "anon", transport=httpx.MockTransport(lambda r: httpx.Response(200, text="<html>Wi-Fi</html>")))
+    with pytest.raises(BladSupabase, match="to nie JSON"):
+        k.zaloguj("a", "b")
 
 
 def test_policz():

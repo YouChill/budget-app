@@ -41,6 +41,9 @@ def adres_i_klucz(env: dict[str, str] | None = None, plik_env: Path | None = Non
         return None
     url = wez("SUPABASE_URL", "VITE_SUPABASE_URL")
     klucz = wez("SUPABASE_ANON_KEY", "VITE_SUPABASE_ANON_KEY")
+    if url and "twoj-projekt" in url or klucz == "twoj-anon-key":
+        raise SystemExit(f"W pliku {plik_env or KORZEN_REPO / '.env'} są wartości z szablonu .env.example — "
+                         "wpisz prawdziwy adres i klucz anon.")
     if not url or not klucz:
         raise SystemExit("Brak adresu Supabase: ustaw SUPABASE_URL i SUPABASE_ANON_KEY "
                          "(albo VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY w .env w korzeniu repo).")
@@ -49,8 +52,12 @@ def adres_i_klucz(env: dict[str, str] | None = None, plik_env: Path | None = Non
 
 def dane_logowania() -> tuple[str, str]:
     import keyring
-    email = keyring.get_password(USLUGA, KLUCZ_EMAIL)
-    haslo = keyring.get_password(USLUGA, KLUCZ_HASLO)
+    import keyring.errors
+    try:
+        email = keyring.get_password(USLUGA, KLUCZ_EMAIL)
+        haslo = keyring.get_password(USLUGA, KLUCZ_HASLO)
+    except keyring.errors.KeyringError as e:
+        raise SystemExit(f"Nie da się odczytać pęku kluczy ({e}) — odblokuj go i zezwól Pythonowi na dostęp.") from e
     if not email or not haslo:
         raise SystemExit("Brak danych logowania w pęku kluczy — uruchom: python -m energia setup")
     return email, haslo

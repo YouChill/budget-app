@@ -6,7 +6,8 @@ Zakładki (struktura potwierdzona przez właściciela 2026-12-09, F4):
     Miesięczne ILOŚCI kWh (nie stany licznika). Autokonsumpcja wyliczona
     (produkcja − oddanie) — nie importowana, tylko kontrola.
   * „eLicznik dziennie” — nagłówek w 4. wierszu (od „Data”), do porównania sum.
-  * „Aquarea” (miesięcznie) — nagłówek w 4. wierszu (od „Miesiąc”), do porównania sum.
+  * „Aquarea” (miesięcznie) — nagłówek w 4. wierszu (od „Miesiąc”), do porównania sum;
+    pod tabelą miesięcy, po pustym wierszu, jest druga tabela (sezony grzewcze) — pomijana.
 Separator ';' lub ',', przecinek dziesiętny, pusta komórka = brak (NULL ≠ 0).
 """
 from __future__ import annotations
@@ -98,17 +99,24 @@ class DzienArkusza:
     godzin_szacowanych: Decimal | None
 
 
-def wczytaj_elicznik_dziennie(sciezka: Path | str) -> dict[date, DzienArkusza]:
+def wczytaj_elicznik_dziennie(sciezka: Path | str, wymagaj_szacunkow: bool = False) -> dict[date, DzienArkusza]:
+    """`wymagaj_szacunkow` — brak kolumny „Godzin szacowanych…” jest błędem (źródło flagi szacunku)."""
     t = wczytaj_csv(sciezka, pierwsza_kolumna="Data")
     kol = [t.indeks("Data"), t.indeks("Pobór (kWh)"), t.indeks("Oddanie (kWh)"),
            t.indeks("Pobór po zbilansowaniu (kWh)"), t.indeks("Oddanie po zbilansowaniu (kWh)"),
            t.indeks("Godzin z odczytem", wymagana=False), t.indeks("Pompa: ogrzewanie (kWh)", wymagana=False),
-           t.indeks("Pompa: CWU (kWh)", wymagana=False), t.indeks("Godzin szacowanych", wymagana=False)]
+           t.indeks("Pompa: CWU (kWh)", wymagana=False), t.indeks("Godzin szacowanych", wymagana=wymagaj_szacunkow)]
     wynik: dict[date, DzienArkusza] = {}
     for nr, w in t.wiersze:
         try:
             d = parsuj_date(komorka(w, kol[0]))
-            wynik[d] = DzienArkusza(*(liczba(komorka(w, i)) for i in kol[1:]))
+            if d in wynik:
+                raise BladFormatu(f"data {d} powtórzona")
+            dz = DzienArkusza(*(liczba(komorka(w, i)) for i in kol[1:]))
+            n = dz.godzin_szacowanych
+            if n is not None and (n != int(n) or not 0 <= n <= 25):
+                raise BladFormatu(f"godziny szacowane: {n} — oczekiwano liczby całkowitej 0–25")
+            wynik[d] = dz
         except BladFormatu as e:
             raise BladFormatu(f"{sciezka}:{nr}: {e}") from e
     return wynik
@@ -121,14 +129,37 @@ class MiesiacAquarea:
     razem: Decimal | None
 
 
+def _tylko_tabela_miesiecy(wiersze: list[tuple[int, list[str]]], i_mies: int) -> list[tuple[int, list[str]]]:
+    """Ucina wiersze pod tabelą miesięcy (sezony grzewcze, opis).
+
+    Tabela kończy się na pustym wierszu, po którym nie ma już żadnego miesiąca.
+    Wiersz bez poprawnego miesiąca wewnątrz tabeli zostaje — parser zgłosi błąd.
+    `wiersze` nie zawierają pustych, pusty wiersz widać jako przeskok numeru.
+    """
+    def jest_miesiacem(w: list[str]) -> bool:
+        try:
+            parsuj_miesiac(komorka(w, i_mies))
+        except BladFormatu:
+            return False
+        return True
+
+    ostatni = max((i for i, (_, w) in enumerate(wiersze) if jest_miesiacem(w)), default=-1)
+    for i in range(ostatni + 1, len(wiersze)):
+        if i > 0 and wiersze[i][0] > wiersze[i - 1][0] + 1:
+            return wiersze[:i]
+    return wiersze
+
+
 def wczytaj_aquarea_miesiecznie(sciezka: Path | str) -> dict[date, MiesiacAquarea]:
     t = wczytaj_csv(sciezka, pierwsza_kolumna="Miesiąc")
     kol = [t.indeks("Miesiąc"), t.indeks("Ogrzewanie domu (kWh)", "ogrzewanie"),
            t.indeks("Ciepła woda CWU (kWh)", "cwu"), t.indeks("Pompa razem (kWh)", "razem", wymagana=False)]
     wynik: dict[date, MiesiacAquarea] = {}
-    for nr, w in t.wiersze:
+    for nr, w in _tylko_tabela_miesiecy(t.wiersze, kol[0]):
         try:
             m = parsuj_miesiac(komorka(w, kol[0]))
+            if m in wynik:
+                raise BladFormatu(f"miesiąc {m:%Y-%m} powtórzony")
             wynik[m] = MiesiacAquarea(*(liczba(komorka(w, i)) for i in kol[1:]))
         except BladFormatu as e:
             raise BladFormatu(f"{sciezka}:{nr}: {e}") from e
