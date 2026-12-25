@@ -105,24 +105,60 @@ describe('fotowoltaika na 1 kWp', () => {
     };
   };
 
-  it('rozbudowa w sezonie nie zmienia wskaźnika, miesiące sprzed pracy odpadają', () => {
+  const lato = ['2021-07-01', '2021-08-01', '2021-09-01'];
+
+  it('rozbudowa od 1. dnia miesiąca nie zmienia wskaźnika, miesiące sprzed pracy odpadają', () => {
     const wynik = produkcjaPv([
-      miesiac('2021-04-01', 100, 0, 0), miesiac('2021-05-01', 150, 4, 0.1, 60),
-      miesiac('2021-06-01', 150, 4, 0.8, 48), miesiac('2021-07-01', 150, 4, 0.8), miesiac('2021-08-01', 100, 8, 0.8),
-    ], '2021-06-01');
-    expect(wynik.map(s => [s.sezon, s.miesiace, +s.wskaznik.toFixed(6)])).toEqual([['2020/21', 1, 0.8], ['2021/22', 2, 0.8]]);
-    expect(wynik[0].autoProc).toBeCloseTo(10, 6);
+      miesiac('2021-04-01', 100, 0, 0), miesiac('2021-05-01', 150, 4, 0.1, 60), miesiac('2021-06-01', 150, 4, 0.8),
+      miesiac(lato[0], 150, 4, 0.8, 48), miesiac(lato[1], 100, 8, 0.8, 64), miesiac(lato[2], 50, 8, 0.8, 32),
+    ], [{ od: '2021-05-15', moc_kw: 4 }, { od: '2021-08-01', moc_kw: 8 }], '2021-06-01');
+    expect(wynik.map(s => [s.sezon, s.miesiace])).toEqual([['2020/21', 1], ['2021/22', 3]]);
+    expect(wynik[1].wskaznik).toBeCloseTo(0.8, 6);
+    expect(wynik[1].autoProc).toBeCloseTo(10, 6);
+  });
+
+  it('miesiąc rozbudowy po 1. dniu i miesiąc z oddaniem ponad produkcję tylko w kWh', () => {
+    const dobre = lato.map(m => miesiac(m, 100, 4, 0.8, 32));
+    const rozbudowa = miesiac('2021-10-01', 100, 6, 0.2, 5);
+    const zlyOdczyt = { ...miesiac('2021-11-01', 100, 8, 0.1, -20), oddanie_kwh: 100 };
+    const [s] = produkcjaPv([...dobre, rozbudowa, zlyOdczyt], [{ od: '2021-10-12', moc_kw: 8 }], '2021-06-01');
+    expect(s).toMatchObject({ miesiace: 5, miesiaceWskaznika: 3 });
+    expect(s.wskaznik).toBeCloseTo(0.8, 6);
+    expect(s.autoProc).toBeCloseTo(10, 6);
+    expect(s.produkcja).toBeCloseTo(3 * 320 + 120 + 80, 6);
+  });
+
+  it('poniżej 3 miesięcy: kWh są, wskaźnik i autokonsumpcja puste', () => {
+    const wynik = (n) => produkcjaPv(lato.slice(0, n).map(m => miesiac(m, 100, 4, 0.8)), [], '2021-06-01')[0];
+    expect(wynik(2)).toMatchObject({ produkcja: 640, wskaznik: null, autoProc: null });
+    expect(wynik(3).wskaznik).toBeCloseTo(0.8, 6);
+    expect(wynik(3).autoProc).not.toBeNull();
+  });
+
+  it('pełny sezon: 12 miesięcy produkcji, najwyżej jeden pominięty', () => {
+    const rok = Array.from({ length: 12 }, (_, i) => miesiac(new Date(Date.UTC(2021, 6 + i, 1)).toISOString().slice(0, 10), 100, 4, 0.8));
+    const pelny = (w, moce = []) => produkcjaPv(w, moce, '2021-06-01')[0].pelny;
+    expect(pelny(rok)).toBe(true);
+    expect(pelny(rok, [{ od: '2021-10-12', moc_kw: 8 }])).toBe(true);
+    expect(pelny(rok, [{ od: '2021-10-12', moc_kw: 6 }, { od: '2022-02-12', moc_kw: 8 }])).toBe(false);
+    expect(pelny(rok.slice(1))).toBe(false);
+  });
+
+  it('oddanie: poniżej 30 dób bez wyniku', () => {
+    const doby = (n) => Array.from({ length: n }, (_, i) => ({ data: `2023-07-${String(i + 1).padStart(2, '0')}`, oddanie_kwh: 2, naslonecznienie_kwh_m2: 1, godziny_brak_odczytu: 0 }));
+    const wskaznik = (n) => oddaniePv(doby(n), [{ od: '2023-01-01', moc_kw: 4 }], '2023-01-01')[0].wskaznik;
+    expect([29, 30].map(wskaznik)).toEqual([null, 0.5]);
   });
 
   it('produkcja bez pogody zostaje, wskaźnik pusty', () => {
     const bezPogody = { ...miesiac('2021-07-01', 100, 4, 0.8), naslonecznienie_kwh_m2: null, produkcja_na_naslonecznienie: null };
-    expect(produkcjaPv([bezPogody], '2021-06-01')).toMatchObject([{ produkcja: 320, wskaznik: null, miesiaceWskaznika: 0 }]);
+    expect(produkcjaPv([bezPogody], [], '2021-06-01')).toMatchObject([{ produkcja: 320, wskaznik: null, miesiaceWskaznika: 0 }]);
   });
 
   it('miesiąc bez kompletu nasłonecznienia nie wchodzi do wskaźnika, ale do produkcji tak', () => {
     const bezSlonca = { ...miesiac('2021-08-01', 100, 4, 0.8), naslonecznienie_kwh_m2: 5, produkcja_na_naslonecznienie: null };
-    const [s] = produkcjaPv([miesiac('2021-07-01', 150, 4, 0.8), bezSlonca], '2021-06-01');
-    expect(s).toMatchObject({ miesiace: 2, miesiaceWskaznika: 1, produkcja: 800 });
+    const [s] = produkcjaPv([miesiac('2021-07-01', 150, 4, 0.8), miesiac('2021-09-01', 50, 4, 0.8), miesiac('2021-10-01', 50, 4, 0.8), bezSlonca], [], '2021-06-01');
+    expect(s).toMatchObject({ miesiace: 4, miesiaceWskaznika: 3, produkcja: 1120 });
     expect(s.wskaznik).toBeCloseTo(0.8, 6);
   });
 
