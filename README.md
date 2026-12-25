@@ -449,7 +449,7 @@ część wspólna: `profiles`, `households`.
 |---|---|
 | `public` | `profiles`, `households`, `handle_new_user`, `profiles_lock_household` + **warstwa zgodności** (patrz niżej) |
 | `budzet` | tabele i funkcje modułu wydatków: `transakcje`, `transakcje_dowody`, `budzety`, `kategorie`, `osoby`, `category_rules`, `reguly_rozpoznawania`, `kontrahenci_aliasy`, `zobowiazania`, kopie `transakcje_backup_*`; RPC `importuj_transakcje`, `kolejka_*`, `istniejace_odciski`, `match_category_rules`, … |
-| `energia` | moduł Prąd (#165); `odczyty_miesieczne` (#166). Import historii i synchronizacja `energia sync` (#167): [`scripts/energia/README.md`](scripts/energia/README.md) |
+| `energia` | moduł Prąd (#165); `odczyty_miesieczne` (#166). Widoki tylko do odczytu (#168): `v_dzienne`, `v_miesieczne`, `v_sezony`, `v_profil_godzinowy`, `v_zmiany_efekt` (+ `zmiany_efekt(p_dni)`), `v_wydajnosc`. Import historii i synchronizacja `energia sync` (#167): [`scripts/energia/README.md`](scripts/energia/README.md) |
 
 Przenosiny idą w trybie expand → contract:
 
