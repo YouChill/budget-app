@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import * as api from '../../services/api';
 import * as categoryAI from '../../services/categoryAI';
 import { useToast } from '../../contexts/ToastContext';
+import { odmiana } from '../../utils/format';
 import { biezacyUzytkownik } from '../../lib/wlasciciel';
 import { logger } from '../../utils/logger';
 import { zastosujRegule } from '../../lib/csvImport/kategoryzacja';
@@ -44,12 +45,6 @@ const opisBledu = (err) => {
   if (/failed to fetch|networkerror|load failed/i.test(err.message ?? '')) return 'Nie udało się połączyć z serwerem. Spróbuj ponownie.';
   if (err.code === '23503') return 'Wpis, do którego dołączasz dowód, już nie istnieje. Wybierz „Dodaj jako nową”.';
   return 'Nie udało się zatwierdzić operacji. Spróbuj ponownie.';
-};
-
-const ileZostalo = (n) => {
-  if (n === 1) return 'została 1 operacja';
-  const kilka = n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14);
-  return kilka ? `zostały ${n} operacje` : `zostało ${n} operacji`;
 };
 
 const BLAD_KOLEJKI = 'Nie udało się wczytać kolejki. Sprawdź połączenie i spróbuj ponownie.';
@@ -100,6 +95,16 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
   const { aiLoading, aiMatchCount } = useAiCategorization({
     uruchom: ladowania, aiEnabled, transactions: lista, setTransactions: setLista, kategorie,
   });
+
+  // Komunikat jest nad listą, a „Zatwierdź" pod nią — na telefonie przy długiej
+  // liście byłby poza ekranem.
+  const bladRef = useRef(null);
+  useEffect(() => {
+    const ramka = error && bladRef.current?.getBoundingClientRect();
+    if (ramka && (ramka.top < 80 || ramka.bottom > window.innerHeight)) {
+      bladRef.current.scrollIntoView?.({ block: 'center' });
+    }
+  }, [error]);
 
   // Nowa próba zdejmuje komunikat po poprzedniej (#216). Błąd wczytania
   // kolejki zostaje: pusta lista bez niego wyglądałaby na rozliczoną.
@@ -293,7 +298,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       if (wBazie) niepewneRef.current = [];
       if (zostaly.length === 0) return;
       setError(wBazie
-        ? `Ostatni zapis się nie powiódł. Do zatwierdzenia ${ileZostalo(zostaly.length)}.`
+        ? `Ostatni zapis się nie powiódł. Do zatwierdzenia ${odmiana(zostaly.length, 'została', 'zostały', 'zostało')} ${zostaly.length} ${odmiana(zostaly.length, 'operacja', 'operacje', 'operacji')}.`
         : 'Ostatni zapis się nie powiódł i nie udało się sprawdzić, co zapisano. Spróbuj ponownie.');
     };
   });
@@ -343,9 +348,9 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     // powiadomień poprzedniej ani zapisać jej opisów u siebie.
     if (!czySesjaTrwa()) return;
     const zapisane = wynik.zatwierdzone + wynik.dolaczone;
-    if (zapisane > 0) addToast(`Zatwierdzono ${zapisane} ${zapisane === 1 ? 'operację' : 'operacji'}`);
+    if (zapisane > 0) addToast(`Zatwierdzono ${zapisane} ${odmiana(zapisane, 'operację', 'operacje', 'operacji')}`);
     if (wynik.pominiete > 0) {
-      addToast(`${wynik.pominiete} ${wynik.pominiete === 1 ? 'operacja była' : 'operacji było'} już rozliczonych na innym urządzeniu — lista odświeżona`, 'info');
+      addToast(`${wynik.pominiete} ${odmiana(wynik.pominiete, 'operacja była już rozliczona', 'operacje były już rozliczone', 'operacji było już rozliczonych')} na innym urządzeniu — lista odświeżona`, 'info');
     }
     if (aiEnabled) {
       categoryAI.saveCategoryRulesBatch(doZatwierdzenia.filter(tx => tx._dedup?.akcja !== 'dolacz'), autor)
@@ -433,7 +438,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
         </div>
 
         {error && (
-          <div role="alert" className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700 flex items-center justify-between">
+          <div ref={bladRef} role="alert" className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700 flex items-center justify-between">
             <span>{error}</span>
             <button onClick={() => setError(null)} aria-label="Zamknij komunikat błędu" className="text-rose-400 hover:text-rose-600 ml-2 font-bold">&#10005;</button>
           </div>

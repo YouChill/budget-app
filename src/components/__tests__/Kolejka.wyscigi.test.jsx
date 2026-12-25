@@ -538,6 +538,23 @@ describe('komunikat błędu (#216)', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it.each([[-400, 1], [300, 0]])('gdy jest na wysokości %i px, przewinięć: %i', async (top, ile) => {
+    const przewin = vi.fn();
+    Element.prototype.scrollIntoView = przewin; // jsdom go nie ma
+    const ramka = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top, bottom: top + 40 });
+    try {
+      api.zatwierdzKolejke.mockRejectedValue(new Error('x'));
+      await otworz();
+      fireEvent.click(screen.getByText('Zatwierdź 2'));
+      await screen.findByRole('alert');
+      await waitFor(() => odblokowany('BIEDRONKA'));
+      expect(przewin).toHaveBeenCalledTimes(ile);
+    } finally {
+      ramka.mockRestore();
+      delete Element.prototype.scrollIntoView;
+    }
+  });
+
   it('nieudane wczytanie kolejki zostaje widoczne mimo innych działań', async () => {
     api.ustawStatusKolejki.mockResolvedValue(1);
     api.getKolejka.mockImplementation(async ({ status = 'nowy' } = {}) => {

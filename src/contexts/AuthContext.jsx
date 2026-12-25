@@ -4,11 +4,12 @@ import { usunLokalneReguly } from '../lib/lokalneReguly';
 import { usunOperacjeUzytkownika } from '../services/offlineQueue';
 import { supabase } from '../lib/supabase';
 import { ustawBiezacego } from '../lib/wlasciciel';
+import { logger } from '../utils/logger';
 import { uniewaznijNaSerwerze, usunSesjeZUrzadzenia } from '../lib/wylogowanie';
 
 const AuthContext = createContext(null);
 
-function translateAuthError(err) {
+function translateAuthError(err, nieznany = null) {
   if (!err) return null;
   const msg = err.message || '';
   if (/invalid login credentials/i.test(msg)) return 'Nieprawidłowy email lub hasło.';
@@ -16,7 +17,8 @@ function translateAuthError(err) {
   if (/user already registered/i.test(msg)) return 'Użytkownik z tym emailem już istnieje.';
   if (/password should be at least/i.test(msg)) return 'Hasło musi mieć co najmniej 8 znaków.';
   if (/rate limit/i.test(msg)) return 'Zbyt wiele prób. Spróbuj ponownie za chwilę.';
-  return msg || 'Wystąpił błąd logowania.';
+  if (/should be different from the old password/i.test(msg)) return 'Nowe hasło musi być inne niż poprzednie.';
+  return nieznany ?? (msg || 'Wystąpił błąd logowania.');
 }
 
 // Dane poprzedniego użytkownika trzymane w tej karcie.
@@ -133,7 +135,8 @@ export function AuthProvider({ children }) {
     setInfoMessage(null);
     const { error: err } = await supabase.auth.updateUser({ password: newPassword });
     if (err) {
-      setError(translateAuthError(err));
+      logger.error('AuthContext', 'zmiana hasła nie powiodła się:', err);
+      setError(translateAuthError(err, 'Nie udało się zmienić hasła. Spróbuj ponownie.'));
       return false;
     }
     setIsRecoveringPassword(false);

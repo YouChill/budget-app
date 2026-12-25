@@ -221,6 +221,8 @@ describe('ekran nowego hasła', () => {
     await vi.waitFor(() => expect(serwer).toHaveBeenCalled());
     await act(async () => { zwolnij(odpowiedz(500, { message: 'awaria' })); });
     await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Anuluj' })).toBeEnabled());
+    expect(screen.getByText(/Nie udało się zmienić hasła/)).toBeInTheDocument();
+    expect(screen.queryByText(/awaria/)).not.toBeInTheDocument();
   });
 
   it.each(['USER_UPDATED', 'SIGNED_OUT'])('%s z drugiej karty wraca do logowania', async (nazwa) => {
