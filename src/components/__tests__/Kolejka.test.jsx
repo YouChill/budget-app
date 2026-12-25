@@ -149,6 +149,86 @@ describe('Kolejka — zatwierdzanie', () => {
   });
 });
 
+describe('Kolejka — ostrzeżenie o niezatwierdzonych zmianach', () => {
+  const zmienOsobe = (tekst) =>
+    fireEvent.change(within(wiersz(tekst)).getByLabelText('Osoba'), { target: { value: 'Teresa' } });
+  // Atrapa bazy: zatwierdzone wiersze znikają z kolejki.
+  const zatwierdzaj = () => api.zatwierdzKolejke.mockImplementation(async (p) => {
+    const ids = p.map(x => x.dowod_id);
+    wBazie = wBazie.filter(d => !ids.includes(d.id));
+    return { zatwierdzone: p.length, dolaczone: 0, pominiete: 0, polaczone: 0, wyniki: ids.map(dowod_id => ({ status: 'dodana', dowod_id })) };
+  });
+  const ostrzega = () => {
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+
+  it('zatwierdzenie jedynego zmienionego wiersza zdejmuje ostrzeżenie', async () => {
+    zatwierdzaj();
+    const onDirtyChange = vi.fn();
+    await otworz({ onDirtyChange });
+    zmienOsobe('BIEDRONKA 123');
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    expect(ostrzega()).toBe(true);
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    await waitFor(() => expect(screen.queryByDisplayValue('BIEDRONKA 123')).not.toBeInTheDocument());
+    expect(screen.getByDisplayValue(/XYZ/)).toBeInTheDocument();
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+    expect(ostrzega()).toBe(false);
+  });
+
+  it('inny zmieniony wiersz został — ostrzeżenie dalej działa', async () => {
+    zatwierdzaj();
+    const onDirtyChange = vi.fn();
+    await otworz({ onDirtyChange });
+    zmienOsobe('BIEDRONKA 123');
+    zmienOsobe(/XYZ/); // bez kategorii — niezaznaczony, nie idzie do zatwierdzenia
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    await waitFor(() => expect(screen.queryByDisplayValue('BIEDRONKA 123')).not.toBeInTheDocument());
+    expect(within(wiersz(/XYZ/)).getByLabelText('Osoba')).toHaveValue('Teresa');
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    expect(ostrzega()).toBe(true);
+  });
+
+  it('nieudane zatwierdzenie zostawia ostrzeżenie', async () => {
+    api.zatwierdzKolejke.mockRejectedValue(new Error('sieć'));
+    const onDirtyChange = vi.fn();
+    await otworz({ onDirtyChange });
+    zmienOsobe('BIEDRONKA 123');
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('sieć');
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it('zmieniony wiersz wykluczony albo rozliczony na innym urządzeniu przestaje się liczyć', async () => {
+    const onDirtyChange = vi.fn();
+    await otworz({ onDirtyChange });
+    zmienOsobe('BIEDRONKA 123');
+    zmienOsobe(/XYZ/);
+    wBazie = [D.play]; // Biedronkę rozliczono gdzie indziej
+    fireEvent.click(screen.getByRole('button', { name: 'Wyklucz operację z 2026-10-05' }));
+    await waitFor(() => expect(screen.queryByDisplayValue('BIEDRONKA 123')).not.toBeInTheDocument());
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it('nowa reguła, która zmieniła wiersz, włącza ostrzeżenie do jego zatwierdzenia', async () => {
+    zatwierdzaj();
+    api.addRegula.mockResolvedValue({ id: 'r1', keyword: 'xyz', kategoria: 'Jedzenie', podkategoria: 'Zakupy domowe', typ: 'Wydatek' });
+    const onDirtyChange = vi.fn();
+    await otworz({ onDirtyChange });
+    fireEvent.click(screen.getByRole('button', { name: '+ Dodaj regułę' }));
+    const tekst = screen.getByPlaceholderText(/Biedronka, Allegro/);
+    fireEvent.change(tekst, { target: { value: 'xyz' } });
+    const [, kategoria] = within(tekst.closest('.grid')).getAllByRole('combobox');
+    fireEvent.change(kategoria, { target: { value: 'Jedzenie' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Dodaj i zastosuj' }));
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+    fireEvent.click(screen.getByText('Zatwierdź 3'));
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+  });
+});
+
 describe('Kolejka — wykluczanie i przywracanie', () => {
   it('wyklucz zmienia status i odświeża licznik', async () => {
     const onZmiana = vi.fn();

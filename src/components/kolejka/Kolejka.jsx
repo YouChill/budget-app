@@ -46,7 +46,9 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState(null);
   const [filtry, setFiltry] = useState(FILTRY_POCZATKOWE);
-  const [zmienione, setZmienione] = useState(false);
+  // Id zmienionych wierszy, które wciąż czekają na liście (#194).
+  const [zmienione, setZmienione] = useState(() => new Set());
+  const saZmiany = zmienione.size > 0;
   const [ladowania, setLadowania] = useState(0);
   const [ruleNotification, setRuleNotification] = useState(null);
   // Kontekst parowania z ostatniego załadowania — dla przywróconych wierszy.
@@ -74,7 +76,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
         );
       }
       setLista(zPropozycjami(dowody));
-      setZmienione(false);
+      setZmienione(new Set());
       setError(null);
       setLadowania(n => n + 1);
     } catch (err) {
@@ -111,14 +113,14 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
 
   // ── Niezapisane edycje ──────────────────────────────────────────────────────
 
-  useEffect(() => { onDirtyChange?.(zmienione); }, [zmienione, onDirtyChange]);
+  useEffect(() => { onDirtyChange?.(saZmiany); }, [saZmiany, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   useEffect(() => {
-    if (!zmienione) return;
+    if (!saZmiany) return;
     const ostrzez = (e) => { e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', ostrzez);
     return () => window.removeEventListener('beforeunload', ostrzez);
-  }, [zmienione]);
+  }, [saZmiany]);
 
   useEffect(() => {
     if (!ruleNotification) return;
@@ -128,9 +130,11 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
 
   // ── Edycja (tylko w pamięci) ─────────────────────────────────────────────────
 
+  const oznaczZmienione = (ids) => setZmienione(prev => new Set([...prev, ...ids]));
+
   const zmien = (id, fn) => {
     setLista(prev => prev.map(tx => (tx.dowodId === id ? fn(tx) : tx)));
-    setZmienione(true);
+    oznaczZmienione([id]);
   };
 
   const handleEdit = (id, field, value) => zmien(id, tx => {
@@ -169,7 +173,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
     }
     const { updated, matchCount } = zastosujRegule(regula, lista);
     setLista(updated.map((tx, i) => (tx === lista[i] ? tx : { ...tx, _dedup: { ...tx._dedup, wybrana: true } })));
-    if (matchCount > 0) setZmienione(true);
+    if (matchCount > 0) oznaczZmienione(updated.filter((tx, i) => tx !== lista[i]).map(tx => tx.dowodId));
     setRuleNotification({ keyword: regula.keyword, kategoria, podkategoria, matchCount });
     return true;
   };
@@ -194,7 +198,9 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
     } catch (err) {
       logger.error('Kolejka', 'odświeżenie kolejki nie powiodło się:', err);
     }
-    setLista(prev => prev.filter(tx => !usuniete.has(tx.dowodId) && (!wBazie || wBazie.has(tx.dowodId))));
+    const zostaje = (id) => !usuniete.has(id) && (!wBazie || wBazie.has(id));
+    setLista(prev => prev.filter(tx => zostaje(tx.dowodId)));
+    setZmienione(prev => new Set([...prev].filter(zostaje)));
   };
 
   const handleZatwierdz = async () => {

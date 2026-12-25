@@ -114,6 +114,9 @@ export default function Aplikacja({ user, onLogout }) {
   // odświeżenie i wpisanie innego adresu łapie beforeunload w Kolejka.jsx.
   const blokada = useBlocker(({ currentLocation, nextLocation }) =>
     kolejkaDirty && currentLocation.pathname !== nextLocation.pathname);
+  // Wylogowanie nie zmienia adresu, więc blokada routera go nie widzi (#193).
+  const [pytaOWylogowanie, setPytaOWylogowanie] = useState(false);
+  const wyloguj = () => (kolejkaDirty ? setPytaOWylogowanie(true) : onLogout());
 
   // Budżety dla bieżącego okresu — własny hook, niezależny od fetchData
   const { budgets, refresh: refreshBudgets } = useBudgets({
@@ -296,7 +299,18 @@ export default function Aplikacja({ user, onLogout }) {
     </TylkoOnline>
   );
 
-  const nawigacja = { user, onLogout, isOffline, kolejkaLiczba: kolejka.wszystkie, aktywnaId: widok?.id, okresy };
+  const nawigacja = { user, onLogout: wyloguj, isOffline, kolejkaLiczba: kolejka.wszystkie, aktywnaId: widok?.id, okresy };
+  // Jedno okno dla zmiany widoku i wylogowania. Przy zablokowanej nawigacji
+  // historię przestawia router, więc okno nie dokłada wtedy własnego wpisu.
+  const porzucenie = blokada.state === 'blocked'
+    ? { historia: false, onConfirm: () => blokada.proceed(), onCancel: () => blokada.reset() }
+    : pytaOWylogowanie && {
+      onConfirm: () => {
+        setPytaOWylogowanie(false);
+        onLogout();
+      },
+      onCancel: () => setPytaOWylogowanie(false),
+    };
   const doMiesiaca = <Navigate to={adresPozycji(POZYCJA.miesiac, okresy)} replace />;
 
   return (
@@ -429,17 +443,15 @@ export default function Aplikacja({ user, onLogout }) {
         />
       )}
 
-      {/* Wyjście z kolejki z niezatwierdzonymi zmianami */}
-      {blokada.state === 'blocked' && (
+      {/* Wyjście z kolejki albo wylogowanie z niezatwierdzonymi zmianami */}
+      {porzucenie && (
         <ConfirmDialog
           title="Porzucić niezatwierdzone zmiany?"
           message="Kategorie i inne zmiany w kolejce, których nie zatwierdzono, nie są nigdzie zapisywane."
           confirmLabel="Porzuć"
           cancelLabel="Zostań"
           isWarning
-          historia={false}
-          onConfirm={() => blokada.proceed()}
-          onCancel={() => blokada.reset()}
+          {...porzucenie}
         />
       )}
 
