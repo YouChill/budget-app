@@ -243,15 +243,17 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
   };
 
   // Usuwa wiersze, których nie ma już w kolejce (zatwierdzone/wykluczone na
-  // innym urządzeniu) — bez gubienia edycji reszty.
+  // innym urządzeniu) — bez gubienia edycji reszty. Zwraca id z bazy albo null.
   const odswiez = async () => {
     const przywrocone = new Map();
     pobraniaRef.current.add(przywrocone);
     try {
       const wBazie = new Set((await api.getKolejka()).map(d => d.id));
       setLista(prev => prev.filter(tx => wBazie.has(tx.dowodId) || przywrocone.has(tx.dowodId)));
+      return wBazie;
     } catch (err) {
       logger.error('Kolejka', 'odświeżenie kolejki nie powiodło się:', err);
+      return null;
     } finally {
       pobraniaRef.current.delete(przywrocone);
     }
@@ -286,6 +288,14 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     } catch (err) {
       logger.error('Kolejka', 'zatwierdzanie nie powiodło się:', err);
       setError(err.message || 'Nie udało się zatwierdzić operacji');
+      // Błąd nie znaczy, że nic nie zapisano: odpowiedź mogła zginąć albo padła
+      // dopiero kolejna partia. Wiersze odblokujemy, gdy znikną już zapisane.
+      const wBazie = await odswiez();
+      const zapisane = wBazie ? ids.filter(id => !wBazie.has(id)).length : 0;
+      if (zapisane > 0) {
+        setError(`Zapis przerwał błąd, ale część operacji jest już rozliczona (${zapisane} z ${ids.length}) i zniknęła z listy.`);
+        onZmiana?.();
+      }
       return;
     } finally {
       ustawZapis(ids, null);
@@ -315,6 +325,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     } catch (err) {
       logger.error('Kolejka', 'wykluczenie nie powiodło się:', err);
       setError('Nie udało się wykluczyć operacji');
+      await odswiez(); // odpowiedź mogła zginąć po zapisie
       ustawZapis([id], null);
       return;
     }

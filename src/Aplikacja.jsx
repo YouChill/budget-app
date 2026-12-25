@@ -56,20 +56,32 @@ const MIESIAC = POZYCJA.miesiac.sciezka;
 const ROK = POZYCJA.rok.sciezka;
 
 // Co przepadnie przy wylogowaniu: zmiany offline (#200) i reguły z tego
-// urządzenia nieprzeniesione do bazy (#215).
+// urządzenia nieprzeniesione do bazy (#215). Liczone na bieżąco: przy otwartym
+// pytaniu może wrócić sieć i zmiany zostaną wysłane.
 const ileDoUtraty = (user) => ({ niewyslane: getQueuedOperations(user?.id).length, reguly: ileLokalnychRegul() });
 
-const pytanieOWylogowanie = ({ niewyslane, reguly }, kolejkaDirty) => {
-  if (niewyslane + reguly === 0) return {};
+const pytanieOWylogowanie = ({ niewyslane, reguly, wysylanie, kolejkaDirty }) => {
+  if (niewyslane + reguly === 0) {
+    return kolejkaDirty ? {} : {
+      title: 'Wylogować się?',
+      message: 'Zmiany zapisane offline nie czekają już na wysłanie. Nic nie przepadnie.',
+      confirmLabel: 'Wyloguj',
+    };
+  }
+  const jedna = niewyslane === 1;
+  const zmiany = jedna ? 'Zmiana transakcji zapisana offline' : `Zmiany transakcji zapisane offline (${niewyslane})`;
   const przepadnie = [
-    niewyslane === 1 && 'Zmiana transakcji zapisana offline nie została jeszcze wysłana.',
-    niewyslane > 1 && `Zmiany transakcji zapisane offline (${niewyslane}) nie zostały jeszcze wysłane.`,
+    niewyslane > 0 && (wysylanie
+      ? `${zmiany} ${jedna ? 'jest właśnie wysyłana i mogła' : 'są właśnie wysyłane i mogły'} jeszcze nie dotrzeć.`
+      : `${zmiany} ${jedna ? 'nie została jeszcze wysłana' : 'nie zostały jeszcze wysłane'}.`),
     reguly > 0 && `Reguły rozpoznawania z tego urządzenia (${reguly}) nie zostały przeniesione do bazy — możesz to zrobić w „Do rozliczenia”.`,
     kolejkaDirty && 'W kolejce „Do rozliczenia” są niezatwierdzone zmiany.',
   ].filter(Boolean);
   return {
     title: reguly > 0 ? 'Wylogować się i usunąć dane z tego urządzenia?' : 'Wylogować się i usunąć niewysłane zmiany?',
-    message: `${przepadnie.join(' ')} Wylogowanie usunie to bezpowrotnie.`,
+    message: `${przepadnie.join(' ')} ${wysylanie && niewyslane > 0
+      ? 'Wylogowanie przerwie wysyłanie, a tego, co nie dotarło, nie da się odzyskać.'
+      : 'Wylogowanie usunie to bezpowrotnie.'}`,
     confirmLabel: 'Wyloguj i usuń',
   };
 };
@@ -340,7 +352,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   const zablokowana = blokada.state === 'blocked';
   const porzucenie = (zablokowana || pytaOWylogowanie) && {
     historia: !zablokowana,
-    ...(!zablokowana && pytanieOWylogowanie(ileDoUtraty(user), kolejkaDirty)),
+    ...(!zablokowana && pytanieOWylogowanie({ ...ileDoUtraty(user), wysylanie: isSyncing, kolejkaDirty })),
     onConfirm: () => {
       setPytaOWylogowanie(false);
       if (zablokowana) blokada.proceed();

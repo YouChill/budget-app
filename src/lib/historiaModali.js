@@ -28,11 +28,15 @@ function onPopState() {
 // history.back() jest asynchroniczne: dopóki bieżący wpis należy do modala,
 // cofnięcie jeszcze trwa i zmiana widoku zostałaby cofnięta razem z nim.
 const LIMIT_MS = 500;
+let bezpiecznik;
 
 function sprawdzOczekujace(wymus = false) {
   if (oczekujace.length === 0) return;
   if (!wymus && (stos.length > 0 || window.history.state?.modal)) return;
   window.removeEventListener('popstate', poPopstate);
+  // Bezpiecznik należy do tych akcji — nieodwołany wymusiłby następne, zanim
+  // ich modal zniknie z historii.
+  clearTimeout(bezpiecznik);
   const doWykonania = oczekujace;
   oczekujace = [];
   doWykonania.forEach(fn => fn());
@@ -74,7 +78,7 @@ export function poZamknieciuModali(fn) {
   if (oczekujace.length === 0) {
     window.addEventListener('popstate', poPopstate);
     // Bezpiecznik: gdyby popstate nie nadszedł, nawigacja i tak ma zadziałać.
-    setTimeout(() => sprawdzOczekujace(true), LIMIT_MS);
+    bezpiecznik = setTimeout(() => sprawdzOczekujace(true), LIMIT_MS);
   }
   oczekujace.push(fn);
   setTimeout(() => sprawdzOczekujace(), 0);

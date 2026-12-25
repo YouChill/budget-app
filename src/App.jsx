@@ -8,19 +8,22 @@ import { useAuth } from './contexts/AuthContext';
 // na który wskazywał link, a supabase-js zdąży odczytać token z fragmentu
 // URL (potwierdzenie e-maila, reset hasła).
 export default function App() {
-  const { user, isAuthenticated, isLoading, isRecoveringPassword, isLoggingOut, logout } = useAuth();
+  const { user, isAuthenticated, isLoading, isRecoveringPassword, logout } = useAuth();
   const [ostatni, setOstatni] = useState(null);
   const [saNiezapisane, setSaNiezapisane] = useState(false);
   if (user && user !== ostatni) setOstatni(user);
+  // Własne „Wyloguj": o zmianach była już mowa, więc nic nie zostaje w pamięci.
+  const wyloguj = () => {
+    setSaNiezapisane(false);
+    return logout();
+  };
 
-  // W trakcie wylogowania dane znikają z ekranu od razu, a widoki przestają
-  // wysyłać zmiany.
-  if (isLoading || isLoggingOut) {
+  if (isLoading) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-gray-50 via-gray-100 to-indigo-50 flex items-center justify-center">
         <div className="flex items-center gap-3 text-gray-500">
           <Icons.Loader />
-          <span>{isLoggingOut ? 'Wylogowywanie…' : 'Ładowanie...'}</span>
+          <span>Ładowanie...</span>
         </div>
       </div>
     );
@@ -42,7 +45,7 @@ export default function App() {
           <Aplikacja
             key={wlasciciel.id}
             user={wlasciciel}
-            onLogout={logout}
+            onLogout={wyloguj}
             zablokowana={zablokowana}
             onNiezapisane={setSaNiezapisane}
           />

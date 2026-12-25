@@ -7,12 +7,11 @@ import { RouterProvider } from 'react-router/dom';
 // Test dymny złożenia App z hooków i komponentów: zalogowany użytkownik,
 // API zamockowane, offline wyłączony.
 
-const auth = vi.hoisted(() => ({ user: null, isLoggingOut: false, powiadom: null, logout: vi.fn() }));
+const auth = vi.hoisted(() => ({ user: null, powiadom: null, logout: vi.fn() }));
 vi.mock('../contexts/AuthContext', () => ({
   useAuth: () => {
     const user = useSyncExternalStore((fn) => { auth.powiadom = fn; return () => {}; }, () => auth.user);
-    const isLoggingOut = auth.isLoggingOut;
-    return { user, isAuthenticated: !!user, isLoading: false, isRecoveringPassword: false, isLoggingOut, logout: auth.logout };
+    return { user, isAuthenticated: !!user, isLoading: false, isRecoveringPassword: false, logout: auth.logout };
   },
 }));
 
@@ -30,6 +29,7 @@ vi.mock('../services/api', () => ({
   updateTransakcja: vi.fn(),
   deleteTransakcja: vi.fn(),
   getLicznikKolejki: vi.fn().mockResolvedValue(0),
+  processOfflineOperation: vi.fn(),
 }));
 
 // Widok kolejki ma własne testy — tu tylko jego wpięcie w App.
@@ -433,8 +433,14 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
         await wyloguj(user);
         await waitFor(() => expect(pytanie()).toBeInTheDocument());
         await waitFor(() => expect(window.history.state?.modal).toBe(true));
+        const idxKolejki = window.history.state.idx - 1;
         window.history.go(-ile);
-        await new Promise(r => setTimeout(r, 60)); // nie w act() — opóźniłby renderowanie
+        // Skok dotarł, blokada go zatrzymała i router wrócił na wpis kolejki.
+        // Stan, a nie czas: przy obciążeniu skok trwa dłużej niż stałe czekanie.
+        await vi.waitFor(() => {
+          expect([...router.state.blockers.values()].map(b => b.state)).toContain('blocked');
+          expect(window.history.state).toMatchObject({ idx: idxKolejki });
+        });
         expect(pytanie()).toBeInTheDocument();
       };
       // Przeglądarka opróżnia mikrozadania między słuchaczami popstate, więc
@@ -546,6 +552,26 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
       expect(localStorage.getItem(RULES_STORAGE_KEY)).not.toBeNull();
     });
 
+    it('sieć wraca przy otwartym pytaniu: najpierw „są właśnie wysyłane", potem zwykłe pytanie', async () => {
+      const user = userEvent.setup();
+      let zwolnij;
+      api.processOfflineOperation.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
+      renderApp();
+      await screen.findByText('Transakcje (3)');
+      setOffline(true);
+      niewyslana();
+      await wylogujZPaska(user);
+      expect(okno()).toHaveTextContent('nie została jeszcze wysłana');
+      setOffline(false);
+      await waitFor(() => expect(okno()).toHaveTextContent('jest właśnie wysyłana i mogła jeszcze nie dotrzeć'));
+      await act(async () => { zwolnij({ success: true }); });
+      const zwykle = await screen.findByRole('dialog', { name: 'Wylogować się?' });
+      expect(zwykle).toHaveTextContent('Nic nie przepadnie');
+      expect(pytanie()).not.toBeInTheDocument();
+      await user.click(within(zwykle).getByRole('button', { name: 'Wyloguj' }));
+      expect(auth.logout).toHaveBeenCalledTimes(1);
+    });
+
     it('zmiany innego konta nie wywołują pytania', async () => {
       const user = userEvent.setup();
       niewyslana('u2');
@@ -598,12 +624,11 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
     });
 
     it('po „Wyloguj" zmiany nie zostają w pamięci', async () => {
-      await otworzZeZmianami();
-      auth.isLoggingOut = true;
-      zaloguj('u1');
-      expect(screen.getByText('Wylogowywanie…')).toBeInTheDocument();
-      auth.isLoggingOut = false;
-      zaloguj(null);
+      const user = await otworzZeZmianami();
+      auth.logout.mockImplementation(() => { auth.user = null; auth.powiadom(); });
+      await wylogujZPaska(user);
+      await user.click(screen.getByRole('button', { name: 'Porzuć' }));
+      expect(screen.getByRole('button', { name: 'Zaloguj się' })).toBeInTheDocument();
       expect(screen.queryByLabelText('edycja')).not.toBeInTheDocument();
       expect(screen.queryByText(/czekają/)).not.toBeInTheDocument();
     });

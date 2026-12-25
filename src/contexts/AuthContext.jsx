@@ -1,9 +1,9 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { clearProfileCache } from '../services/api';
 import { usunLokalneReguly } from '../lib/lokalneReguly';
 import { usunOperacjeUzytkownika } from '../services/offlineQueue';
 import { supabase } from '../lib/supabase';
-import { usunSesjeZUrzadzenia, wylogujNaSerwerze } from '../lib/wylogowanie';
+import { uniewaznijNaSerwerze, usunSesjeZUrzadzenia } from '../lib/wylogowanie';
 
 const AuthContext = createContext(null);
 
@@ -41,8 +41,6 @@ export function AuthProvider({ children }) {
   const [sessionExpired, setSessionExpired] = useState(false);
   const [infoMessage, setInfoMessage] = useState(null);
   const [isRecoveringPassword, setIsRecoveringPassword] = useState(false);
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
-  const wylogowanieRef = useRef(false);
 
   useEffect(() => {
     // Supabase puts the recovery token in the URL hash; detect it before the
@@ -136,13 +134,16 @@ export function AuthProvider({ children }) {
     return true;
   }, []);
 
-  // Koniec sesji na tym urządzeniu niezależnie od odpowiedzi serwera (#200).
+  // Koniec sesji na tym urządzeniu, od razu i niezależnie od serwera (#200):
+  // wszystko znika przed pierwszym `await`, a serwer dowiaduje się w tle.
+  const token = session?.access_token;
   const zakonczSesje = useCallback(async () => {
-    await wylogujNaSerwerze();
     wyczyscDaneKarty();
     setSession(null);
-    await usunSesjeZUrzadzenia();
-  }, []);
+    const lokalnie = usunSesjeZUrzadzenia();
+    uniewaznijNaSerwerze(token);
+    await lokalnie;
+  }, [token]);
 
   // Najpierw koniec sesji: bez nowego hasła aplikacja nie może się pokazać.
   const cancelPasswordRecovery = useCallback(async () => {
@@ -157,30 +158,20 @@ export function AuthProvider({ children }) {
 
   const user = useMemo(() => normalizeUser(session?.user), [session]);
 
-  // „Wyloguj" zawsze kończy się wylogowaniem tego urządzenia (#200): najpierw
-  // serwer, a gdy nie odpowiada — tylko lokalnie. O tym, co przepadnie,
-  // uprzedza wcześniej Aplikacja.
+  // „Wyloguj" usuwa też niewysłane zmiany i stare reguły (#215). O tym, co
+  // przepadnie, uprzedza wcześniej Aplikacja.
   const userId = user?.id;
   const logout = useCallback(async () => {
-    if (wylogowanieRef.current) return;
-    wylogowanieRef.current = true;
-    setIsLoggingOut(true);
-    try {
-      await zakonczSesje();
-      if (userId) usunOperacjeUzytkownika(userId);
-      usunLokalneReguly();
-    } finally {
-      wylogowanieRef.current = false;
-      setIsLoggingOut(false);
-    }
+    if (userId) usunOperacjeUzytkownika(userId);
+    usunLokalneReguly();
+    await zakonczSesje();
   }, [userId, zakonczSesje]);
 
   // Wygaśnięcie sesji: niewysłane zmiany offline zostają do ponownego zalogowania.
   useEffect(() => {
-    let trwa = null; // kilka zapytań naraz zgłasza to samo wygaśnięcie
     const handler = () => {
       setSessionExpired(true);
-      trwa ??= zakonczSesje().finally(() => { trwa = null; });
+      zakonczSesje();
     };
     window.addEventListener('auth:session-expired', handler);
     return () => window.removeEventListener('auth:session-expired', handler);
@@ -196,7 +187,6 @@ export function AuthProvider({ children }) {
     setInfoMessage,
     sessionExpired,
     isRecoveringPassword,
-    isLoggingOut,
     signIn,
     signUp,
     resetPassword,
