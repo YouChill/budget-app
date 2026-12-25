@@ -121,6 +121,18 @@ SELECT :hd, DATE '2024-11-01' + n, 10 + n, 3, n FROM generate_series(0, 9) n;
 INSERT INTO energia.pompa_dzienna (household_id, data, ogrzewanie_kwh, temp_zewn_c)
 SELECT :hd, DATE '2021-11-01' + n, CASE WHEN n < 27 THEN 10 - 0.6 * (n - 15) + 0.02 * (n - 15) ^ 2 ELSE 500 END, n - 15
 FROM generate_series(0, 29) n;
+-- wybór modelu w efekcie zmian (t = n − 15, n = 0…26, bez pogody):
+--   2019/20: 10 − 0,5t + 0,1t² — wierzchołek w 2,5°C, parabola rośnie w zakresie okien → liniowa;
+--   2018/19 (lipiec): 10 − 0,6t + 0,02t², ale okno „przed” sięga czerwca z −20°C, poza zakres → liniowa;
+--   2016/17: 30 + t — cieplej = więcej ogrzewania → brak modelu
+INSERT INTO energia.pompa_dzienna (household_id, data, ogrzewanie_kwh, temp_zewn_c)
+SELECT :hd::uuid, DATE '2019-11-01' + n, 10 - 0.5 * (n - 15) + 0.1 * (n - 15) ^ 2, n - 15 FROM generate_series(0, 26) n
+UNION ALL SELECT :hd::uuid, DATE '2018-07-01' + n, 10 - 0.6 * (n - 15) + 0.02 * (n - 15) ^ 2, n - 15 FROM generate_series(0, 26) n
+UNION ALL SELECT :hd::uuid, DATE '2018-06-21' + n, 30, -20 FROM generate_series(0, 9) n
+UNION ALL SELECT :hd::uuid, DATE '2016-11-01' + n, 30 + n - 15, n - 15 FROM generate_series(0, 26) n;
+INSERT INTO energia.zmiany_ustawien (household_id, od, "do", kategoria, opis)
+SELECT :hd, d::timestamp AT TIME ZONE 'Europe/Warsaw', (d + 30)::timestamp AT TIME ZONE 'Europe/Warsaw', 'krzywa', o
+FROM (VALUES (DATE '2021-11-14', 'm-kwadrat'), (DATE '2019-11-14', 'm-wierzcholek'), (DATE '2018-07-05', 'm-zakres'), (DATE '2016-11-14', 'm-rosnie')) x(d, o);
 -- sezon 2020/21: dwie temperatury z ułamkami — wyznacznik paraboli bliski zera, ale nie zero
 INSERT INTO energia.pompa_dzienna (household_id, data, ogrzewanie_kwh, temp_zewn_c)
 SELECT :hd, DATE '2020-11-01' + n, CASE WHEN n % 3 = 0 THEN 9.87 ELSE 9.43 END, CASE WHEN n % 3 = 0 THEN -3.6 ELSE 8.3 END
@@ -365,18 +377,29 @@ BEGIN
   ASSERT (SELECT aktywna_zmiana_ustawien FROM energia.v_dzienne WHERE data = '2024-06-30') = 'd0000000-0000-0000-0000-000000000004'
      AND (SELECT aktywna_zmiana_ustawien FROM energia.v_dzienne WHERE data = '2024-07-01') = 'd0000000-0000-0000-0000-000000000001', 'koniec o północy nie obejmuje nowej doby';
 
-  ASSERT (SELECT count(*) FROM energia.v_zmiany_efekt) = 4, 'wiersz na każdą zmianę';
+  ASSERT (SELECT count(*) FROM energia.v_zmiany_efekt) = 8, 'wiersz na każdą zmianę';
   -- z1 (czujnik): przed śr. 10°C (7,5 kWh), po śr. −2°C (13,5 kWh); w 4°C oba okna 10,5 → efekt 0
   SELECT * INTO r FROM energia.v_zmiany_efekt WHERE opis = 'z1';
   ASSERT r.ogrzewanie_dni_przed = 14 AND r.ogrzewanie_dni_po = 14 AND r.temp_odniesienia_c = 4, 'okna 14 dni, zmiana o północy';
   ASSERT r.ogrzewanie_przed_kwh_dobe = 10.5 AND r.ogrzewanie_po_kwh_dobe = 10.5 AND r.ogrzewanie_zmiana_proc = 0, 'normalizacja temperaturą';
   ASSERT r.inne_zmiany_w_oknie = 0, 'z1: bez innych zmian';
+  ASSERT r.model = 'kwadratowa', 'z1: model główny';
+  -- dane leżą dokładnie na paraboli → efekt 0 (liniowa pokazałaby różnicę)
+  SELECT * INTO r FROM energia.v_zmiany_efekt WHERE opis = 'm-kwadrat';
+  ASSERT r.model = 'kwadratowa' AND r.ogrzewanie_dni_przed = 13 AND r.ogrzewanie_dni_po = 14 AND r.ogrzewanie_zmiana_proc = 0, 'normalizacja parabolą';
+  SELECT * INTO r FROM energia.v_zmiany_efekt WHERE opis = 'm-wierzcholek';
+  ASSERT r.model = 'liniowa' AND r.ogrzewanie_zmiana_proc IS NOT NULL, 'parabola rosnąca w oknie → liniowa';
+  SELECT * INTO r FROM energia.v_zmiany_efekt WHERE opis = 'm-zakres';
+  ASSERT r.model = 'liniowa', 'okno poza zakresem dopasowania → liniowa';
+  SELECT * INTO r FROM energia.v_zmiany_efekt WHERE opis = 'm-rosnie';
+  ASSERT r.model IS NULL AND r.ogrzewanie_zmiana_proc IS NULL AND r.ogrzewanie_dni_po = 14, 'model bez sensu fizycznego → bez wyniku';
+  ASSERT (SELECT regresja_temp_min_c = -15 AND regresja_temp_max_c = 11 FROM energia.v_sezony WHERE sezon = '2021/22'), 'zakres dopasowania';
   -- okno 1 dnia: 30.11 (11°C) i 1.12 (−3°C); pominięcie 1.12 dałoby odniesienie 5°C
   ASSERT (SELECT temp_odniesienia_c FROM energia.zmiany_efekt(1) WHERE opis = 'z1') = 4, 'zmiana o północy: jej doba jest już „po”';
-  -- z2: 12,5 → 10,5; okno „po” 2–9.12 (koniec zmiany 10.12), doba zmiany pominięta
+  -- z2 (dwie temperatury → model liniowy): 12,5 → 10,5; okno „po” 2–9.12 (koniec zmiany 10.12), doba zmiany pominięta
   SELECT * INTO r FROM energia.v_zmiany_efekt WHERE opis = 'z2';
   ASSERT r.ogrzewanie_dni_przed = 14 AND r.ogrzewanie_dni_po = 8, 'okno po kończy się z końcem zmiany';
-  ASSERT r.ogrzewanie_przed_kwh_dobe = 12.5 AND r.ogrzewanie_po_kwh_dobe = 10.5 AND r.ogrzewanie_zmiana_proc = -16.0, 'efekt ogrzewania';
+  ASSERT r.ogrzewanie_przed_kwh_dobe = 12.5 AND r.ogrzewanie_po_kwh_dobe = 10.5 AND r.ogrzewanie_zmiana_proc = -16.0 AND r.model = 'liniowa', 'efekt ogrzewania';
   ASSERT r.cwu_przed_kwh_dobe = 4 AND r.cwu_po_kwh_dobe = 3 AND r.cwu_zmiana_proc = -25.0, 'efekt CWU';
   ASSERT r.inne_zmiany_w_oknie = 1, 'inna zmiana w oknie';
   SELECT * INTO r FROM energia.v_zmiany_efekt WHERE opis = 'z4';

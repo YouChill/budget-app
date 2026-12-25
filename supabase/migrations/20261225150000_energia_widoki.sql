@@ -318,9 +318,10 @@ COMMENT ON COLUMN energia.v_miesieczne.oddanie_na_naslonecznienie IS 'Surowe odd
 -- 3. v_sezony — pompa w sezonie lipiec–czerwiec
 -- ═══════════════════════════════════════════
 -- Regresja dobowego ogrzewania względem temperatury z czujnika pompy (dni < 12°C):
---   liniowa      ogrzewanie = wyraz_wolny + nachylenie·t,
---   kwadratowa   ogrzewanie = c + b·t + a·t² (najmniejsze kwadraty z kowariancji;
---                wymaga co najmniej 3 różnych temperatur — inaczej NULL).
+--   kwadratowa   główna, jak w arkuszu: ogrzewanie = c + b·t + a·t² (najmniejsze
+--                kwadraty z kowariancji; poniżej 3 różnych temperatur NULL),
+--   liniowa      pomocnicza: ogrzewanie = wyraz_wolny + nachylenie·t.
+-- regresja_temp_min_c / _max_c — zakres dopasowania; poza nim to ekstrapolacja.
 CREATE OR REPLACE VIEW energia.v_sezony WITH (security_invoker = true) AS
 WITH d AS (
   SELECT v.*,
@@ -339,7 +340,7 @@ WITH d AS (
          sum(stopniodni) FILTER (WHERE ogrzewanie_kwh IS NOT NULL) AS stopniodni_pompa,
          sum(ogrzewanie_kwh) FILTER (WHERE stopniodni IS NOT NULL) AS ogrzewanie_wsk,
          avg(cwu_kwh) AS cwu_kwh_dobe,
-         count(t)::int AS n,
+         count(t)::int AS n, min(t) AS tmin, max(t) AS tmax,
          regr_slope(y, t) AS a1, regr_intercept(y, t) AS a0, regr_r2(y, t) AS r2,
          avg(t) AS mt, avg(t * t) AS mz, avg(y) AS my,
          var_pop(t) AS stt, var_pop(t * t) AS szz, var_pop(y) AS syy,
@@ -367,6 +368,8 @@ SELECT household_id, sezon_od, sezon,
        CASE WHEN stopniodni_pompa >= 300 THEN round(ogrzewanie_wsk / stopniodni_pompa, 3) END AS kwh_na_stopniodzien,
        round(cwu_kwh_dobe, 2) AS cwu_kwh_dobe,
        n AS regresja_dni,
+       round(tmin::numeric, 1) AS regresja_temp_min_c,
+       round(tmax::numeric, 1) AS regresja_temp_max_c,
        CASE WHEN n >= 20 THEN round(a1::numeric, 4) END AS liniowa_nachylenie,
        CASE WHEN n >= 20 THEN round(a0::numeric, 3) END AS liniowa_wyraz_wolny,
        CASE WHEN n >= 20 THEN round(r2::numeric, 3) END AS liniowa_r2,
@@ -439,14 +442,20 @@ COMMENT ON VIEW energia.v_profil_godzinowy IS 'Średni pobór (kWh/h) w godzinie
 -- ═══════════════════════════════════════════
 -- Porównanie p_dni dób przed i po zmianie. Doba zmiany jest pomijana, chyba że
 -- zmiana weszła o północy. Okno „po” kończy się przed końcem obowiązywania.
--- Ogrzewanie sprowadzone do wspólnej temperatury nachyleniem regresji sezonu:
---   średnia − nachylenie × (średnia temp. okna − temp. odniesienia),
+-- Ogrzewanie sprowadzone do wspólnej temperatury regresją sezonu f(t):
+--   średnia − (średnia f(t) w oknie − f(temp. odniesienia)),
 -- temp. odniesienia = średnia z dni obu okien. Temperatura z czujnika pompy, dni < 12°C (jak regresja).
+-- Wybór f (kolumna model):
+--   kwadratowa — gdy temperatury obu okien mieszczą się w zakresie dopasowania
+--                sezonu i parabola w całym tym przedziale nie rośnie z temperaturą
+--                (za wierzchołkiem „cieplej = więcej ogrzewania” to artefakt),
+--   liniowa    — w pozostałych przypadkach, o ile jej nachylenie jest ujemne,
+--   NULL       — gdy żadna nie ma sensu fizycznego; wtedy bez wyniku.
 -- CWU bez normalizacji. Różnica % dopiero, gdy każde okno ma ≥ połowę dni.
 CREATE OR REPLACE FUNCTION energia.zmiany_efekt(p_dni int DEFAULT 14)
 RETURNS TABLE (
   household_id uuid, zmiana_id uuid, od timestamptz, "do" timestamptz, kategoria text, opis text,
-  okno_dni int, temp_odniesienia_c numeric,
+  okno_dni int, model text, temp_odniesienia_c numeric,
   ogrzewanie_dni_przed int, ogrzewanie_dni_po int,
   ogrzewanie_przed_kwh_dobe numeric, ogrzewanie_po_kwh_dobe numeric, ogrzewanie_zmiana_proc numeric,
   cwu_dni_przed int, cwu_dni_po int,
@@ -482,6 +491,10 @@ WITH z AS (
          avg(d.temp_pompy_c) FILTER (WHERE d.ogrz IS NOT NULL AND d.data < z.po_od) AS t_przed,
          avg(d.temp_pompy_c) FILTER (WHERE d.ogrz IS NOT NULL AND d.data >= z.po_od) AS t_po,
          avg(d.temp_pompy_c) FILTER (WHERE d.ogrz IS NOT NULL) AS t_ref,
+         avg(d.temp_pompy_c ^ 2) FILTER (WHERE d.ogrz IS NOT NULL AND d.data < z.po_od) AS t2_przed,
+         avg(d.temp_pompy_c ^ 2) FILTER (WHERE d.ogrz IS NOT NULL AND d.data >= z.po_od) AS t2_po,
+         min(d.temp_pompy_c) FILTER (WHERE d.ogrz IS NOT NULL) AS t_min,
+         max(d.temp_pompy_c) FILTER (WHERE d.ogrz IS NOT NULL) AS t_max,
          count(d.cwu_kwh) FILTER (WHERE d.data < z.po_od)::int AS cn_przed,
          count(d.cwu_kwh) FILTER (WHERE d.data >= z.po_od)::int AS cn_po,
          avg(d.cwu_kwh) FILTER (WHERE d.data < z.po_od) AS c_przed,
@@ -491,18 +504,28 @@ WITH z AS (
         AND ((d.data >= z.przed_od AND d.data < z.dzien) OR (d.data >= z.po_od AND d.data <= z.po_do))
   GROUP BY z.id
 ), n AS (
-  SELECT z.*, o.n_przed, o.n_po, o.cn_przed, o.cn_po, o.c_przed, o.c_po, o.t_ref,
-         o.q_przed - s.liniowa_nachylenie * (o.t_przed - o.t_ref) AS ogrz_przed,
-         o.q_po    - s.liniowa_nachylenie * (o.t_po    - o.t_ref) AS ogrz_po
+  SELECT z.*, o.n_przed, o.n_po, o.cn_przed, o.cn_po, o.c_przed, o.c_po, o.t_ref, f.model,
+         o.q_przed - f.a * (o.t2_przed - o.t_ref ^ 2) - f.b * (o.t_przed - o.t_ref) AS ogrz_przed,
+         o.q_po    - f.a * (o.t2_po    - o.t_ref ^ 2) - f.b * (o.t_po    - o.t_ref) AS ogrz_po
   FROM z
   LEFT JOIN o ON o.id = z.id
   LEFT JOIN energia.v_sezony s ON s.household_id = z.household_id AND s.sezon_od = z.sezon_od
+  -- pochodna 2at + b jest liniowa, więc wystarczy znak na obu końcach przedziału
+  LEFT JOIN LATERAL (
+    SELECT 'kwadratowa' AS model, s.kwadratowa_a AS a, s.kwadratowa_b AS b
+    WHERE o.t_min >= s.regresja_temp_min_c AND o.t_max <= s.regresja_temp_max_c
+      AND 2 * s.kwadratowa_a * o.t_min + s.kwadratowa_b <= 0
+      AND 2 * s.kwadratowa_a * o.t_max + s.kwadratowa_b <= 0
+    UNION ALL
+    SELECT 'liniowa', 0, s.liniowa_nachylenie WHERE s.liniowa_nachylenie < 0 AND o.t_ref IS NOT NULL
+    LIMIT 1
+  ) f ON true
 )
 SELECT n.household_id, n.id, n.od, n."do", n.kategoria, n.opis,
-       p_dni, round(n.t_ref, 1),
+       p_dni, n.model, round(n.t_ref, 1),
        coalesce(n.n_przed, 0), coalesce(n.n_po, 0),
        round(n.ogrz_przed, 2), round(n.ogrz_po, 2),
-       CASE WHEN 2 * least(n.n_przed, n.n_po) >= p_dni AND n.ogrz_przed > 0
+       CASE WHEN 2 * least(n.n_przed, n.n_po) >= p_dni AND n.ogrz_przed > 0 AND n.ogrz_po >= 0
             THEN round(100 * (n.ogrz_po / n.ogrz_przed - 1), 1) END,
        coalesce(n.cn_przed, 0), coalesce(n.cn_po, 0),
        round(n.c_przed, 2), round(n.c_po, 2),
