@@ -116,6 +116,42 @@ def test_pelna_synchronizacja_i_idempotencja(swiat):
     assert kod == 0 and swiat.baza.zapisy == [], out
 
 
+def test_pogoda_od_roku_uruchomienia_i_uzupelnia_poczatek(swiat):
+    kod, out = swiat.uruchom("--zrodlo", "pogoda")
+    assert kod == 0 and "Zakres: 2030-01-01 … 2030-01-19 (początek: początek danych licznika)" in out
+    # data uruchomienia dopisana później: brakujący początek dociągnięty mimo nowszych danych
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": "2028-06-15"})
+    kod, out = swiat.uruchom("--zrodlo", "pogoda")
+    assert kod == 0 and "początek roku uruchomienia instalacji; w bazie pogoda jest dopiero od 2030-01-01" in out
+    t = swiat.baza.tabele["pogoda_dzienna"]
+    assert min(t) == "2028-01-01" and len(t) == 366 + 365 + 14
+    # potem już tylko zakładka
+    kod, out = swiat.uruchom("--zrodlo", "pogoda")
+    assert "Zakres: 2030-01-11 … 2030-01-19 (początek: ostatni dzień z danymi 2030-01-14 minus 3 dni)" in out
+    swiat.baza.tabele["licznik_godzinowy"].clear()
+    t.clear()
+    assert swiat.uruchom("--zrodlo", "pogoda")[0] == 0 and min(t) == "2028-01-01"  # nie wymaga licznika
+
+
+@pytest.mark.parametrize("szacunek,start,powod", [
+    (date(2029, 11, 21), date(2029, 11, 21), "najstarszy szacunek z ostatnich 60 dni"),  # 60. dzień wstecz
+    (date(2029, 11, 20), date(2030, 1, 7), "minus 3 dni"),                               # starszy: tylko --od
+    (date(2030, 1, 9), date(2030, 1, 7), "minus 3 dni"),                                 # nigdy później niż zakładka
+])
+def test_szacunki_cofaja_poczatek(swiat, szacunek, start, powod):
+    swiat.baza.wstaw("licznik_godzinowy", *godziny(szacunek, "0.500", szacunek=True))
+    for d in dni(date(2029, 11, 20), date(2029, 12, 31)):
+        swiat.tauron.dane |= doba(d)
+    kod, out = swiat.uruchom("--zrodlo", "elicznik")
+    assert kod == 0 and f"Zakres: {start} … 2030-01-19" in out and powod in out
+    assert swiat.tauron.zapytania[0][0] == start and swiat.tauron.zapytania[-1][1] == WCZORAJ
+    assert all((b - a).days < tauron.OKNO for a, b in swiat.tauron.zapytania)
+    assert any(w["szacunek"] for w in swiat.licznik(szacunek)) == (szacunek < start)
+    if szacunek == start:  # szacunek zastąpiony odczytem → kolejny raz zwykła zakładka
+        _, out = swiat.uruchom("--zrodlo", "elicznik")
+        assert "minus 3 dni" in out
+
+
 def test_dry_run_nic_nie_zapisuje(swiat):
     (swiat.katalog / "wejscie" / "Dane_1.csv").write_bytes(csv_elicznika(doba(date(2030, 1, 11))))
     kod, out = swiat.uruchom("--dry-run")

@@ -134,16 +134,18 @@ folder. Dla pompy zadziała plik w formacie `aquarea_dzienne.csv`.
 |---|---|
 | `--dry-run` | loguje się i pobiera, ale nic nie zapisuje i nie przenosi plików |
 | `--zrodlo` | jedno lub kilka z: `csv`, `elicznik`, `aquarea`, `pogoda` |
-| `--od`, `--do` | własny zakres (RRRR-MM-DD); domyślnie ostatni dzień z danymi minus 3 dni … wczoraj |
+| `--od`, `--do` | własny zakres (RRRR-MM-DD); domyślnie ostatni dzień z danymi minus 3 dni (wyjątki niżej) … wczoraj |
 | `--raport` | raport także do pliku (nadpisuje poprzedni) |
 
 - Reguły danych są te same co w imporcie ([niżej](#reguły-danych-166)); eLicznik i ręczny CSV czyta ten sam parser.
 - **Lepsze dane zostają:** NULL i same zera nie nadpisują wartości w bazie, a szacunek nie nadpisuje odczytu.
   Prawdziwy odczyt nadpisuje szacunek i zdejmuje jego flagę, także nadaną z arkusza.
-- Wiersze bez odczytu nie przesuwają początku zakresu, więc spóźnione dane dociągną się same. Tauron, który zamieni
-  szacunek na odczyt po ponad 3 dniach, wymaga `--od`.
+- Wiersze bez odczytu nie przesuwają początku zakresu, więc spóźnione dane dociągną się same.
+- **Szacunki Taurona:** pobieranie cofa się do najstarszego szacunku z ostatnich 60 dni, żeby podmienić go na odczyt.
+  Starsze szacunki tylko przez `--od`. Raport podaje w linii „Zakres”, skąd wynika data początku.
 - eLicznik: jedno logowanie, okna po 31 dni. Brak kolumny lub wartości „Status” = błąd źródła, bez zapisu.
-- Pogoda: ERA5 z kilkudniowym opóźnieniem. Pierwsze uruchomienie pobiera okres od początku danych licznika.
+- Pogoda: ERA5 z kilkudniowym opóźnieniem, od 1 stycznia roku z pola `data_uruchomienia` w `[inwestycja]` (bez niego: od
+  początku danych licznika). Brakujący początek uzupełnia się sam, także gdy nowsze dni są już w bazie.
 - Hasła, loginy i współrzędne są w raporcie zasłaniane. Raport zawiera Twoje zużycie, więc trzymaj go w `dane/`.
 
 ## Instrukcja krok po kroku (Mac)

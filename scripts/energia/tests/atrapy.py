@@ -64,6 +64,8 @@ class Baza:
     def _pasuje(x, warunek):
         if warunek == "not.is.null":
             return x is not None
+        if warunek == "is.true":
+            return x is True
         op, v = warunek.split(".", 1)
         x, v = (datetime.fromisoformat(x), datetime.fromisoformat(v))
         return {"gte": x >= v, "lt": x < v, "lte": x <= v}[op]

@@ -2,7 +2,8 @@
 
 Kolejność: pliki CSV z dane/wejscie → eLicznik → Aquarea → Open-Meteo. Każde źródło
 osobno: awaria jednego nie blokuje reszty. Zakres: od (ostatni dzień z danymi − 3 dni)
-do wczoraj. Zapis jako zalogowany użytkownik (RLS), tylko wiersze nowe i zmienione.
+do wczoraj; eLicznik cofa się do najstarszego szacunku z 60 dni, pogoda uzupełnia okres
+od początku roku uruchomienia instalacji. Zapis jako zalogowany użytkownik (RLS), tylko wiersze nowe i zmienione.
 
 Ostatnia linia: WYNIK: OK | BŁĄD W ŹRÓDŁACH: … | BŁĄD. Kod wyjścia: 0 = w porządku,
 1 = któreś źródło zawiodło (pozostałe zapisane), 2 = złe argumenty lub plik raportu,
@@ -29,6 +30,7 @@ from .zrodla import BladZrodla
 
 DZIEN = timedelta(days=1)
 ZAKLADKA = 3          # dni pobieranych ponownie (Tauron zamienia szacunki na odczyty)
+OKNO_SZACUNKOW = 60   # dni wstecz, z których szacunki są pobierane ponownie
 OKNO_BRAKOW = 90      # dni wstecz, w których raport szuka braków
 DANE = Path(__file__).resolve().parents[1] / "dane"
 NAZWY = {"csv": "pliki CSV", "elicznik": "eLicznik", "aquarea": "Aquarea", "pogoda": "Open-Meteo"}
@@ -69,7 +71,7 @@ class Przebieg:
     do: date
     dry_run: bool
     katalog: Path
-    starty: dict[str, date] = field(default_factory=dict)
+    starty: dict[str, tuple[date, str]] = field(default_factory=dict)
     zapisane: dict[str, int] = field(default_factory=dict)
 
     # ── baza ──────────────────────────────────────────────────────────────
@@ -78,18 +80,37 @@ class Przebieg:
                                 sortuj=f"{t.klucz}.{'desc' if ostatni else 'asc'}", limit=1)
         return t.dzien(w[0]) if w else None
 
-    def poczatek(self, zrodlo: str) -> date:
-        """Od którego dnia pobierać. Liczone od ostatniego dnia Z DANYMI: wiersze NULL
-        (brak odczytu) nie przesuwają zakresu, więc opóźnione odczyty się dociągną."""
+    def poczatek(self, zrodlo: str) -> tuple[date, str]:
+        """Od którego dnia pobierać i dlaczego. Liczone od ostatniego dnia Z DANYMI: wiersze
+        NULL (brak odczytu) nie przesuwają zakresu, więc opóźnione odczyty się dociągną."""
         if self.od:
-            return self.od
+            return self.od, "podany w --od"
         ostatni = self.skrajny_dzien(TABELE[zrodlo])
-        if ostatni:
-            return min(ostatni, self.do) - ZAKLADKA * DZIEN
-        pierwszy = self.skrajny_dzien(LICZNIK, ostatni=False) if zrodlo == "pogoda" else None
-        if not pierwszy:
+        if zrodlo == "pogoda":
+            start, powod = self._poczatek_pogody()
+            pierwszy = self.skrajny_dzien(POGODA, ostatni=False)
+            if start and (pierwszy is None or start < pierwszy):
+                return start, powod + (f"; w bazie pogoda jest dopiero od {pierwszy}" if pierwszy else "")
+        if not ostatni:
             raise BladZrodla(IMPORT_NAJPIERW)
-        return pierwszy  # pogoda nie ma importu: za pierwszym razem cały okres licznika
+        zakladka = min(ostatni, self.do) - ZAKLADKA * DZIEN
+        if zrodlo == "elicznik":
+            szacunek = self._najstarszy_szacunek()
+            if szacunek and szacunek < zakladka:
+                return szacunek, f"najstarszy szacunek z ostatnich {OKNO_SZACUNKOW} dni"
+        return zakladka, f"ostatni dzień z danymi {ostatni} minus {ZAKLADKA} dni"
+
+    def _najstarszy_szacunek(self) -> date | None:
+        w = self.klient.pobierz(LICZNIK.nazwa, "od", [("szacunek", "is.true"),
+                                                      *LICZNIK.filtr(self.do - (OKNO_SZACUNKOW - 1) * DZIEN, self.do)],
+                                sortuj="od.asc", limit=1)
+        return LICZNIK.dzien(w[0]) if w else None
+
+    def _poczatek_pogody(self) -> tuple[date | None, str]:
+        inw = self.klient.pobierz("inwestycja", "data_uruchomienia", limit=1)
+        if inw and inw[0]["data_uruchomienia"]:
+            return date.fromisoformat(inw[0]["data_uruchomienia"]).replace(month=1, day=1), "początek roku uruchomienia instalacji"
+        return self.skrajny_dzien(LICZNIK, ostatni=False), "początek danych licznika"
 
     def zapisz(self, t: Tabela, wiersze: list[dict]) -> None:
         """Scala z bazą i zapisuje wiersze nowe lub zmienione."""
@@ -184,10 +205,10 @@ class Przebieg:
             self.wy.pisz(f"Godziny spoza zakresu dat (pominięte): {odrzucone}")
 
     def elicznik(self) -> None:
-        od = self.starty["elicznik"]
+        od, powod_startu = self.starty["elicznik"]
         konto = dane_logowania("tauron")
         self.wy.ukryj(*konto)
-        self.wy.pisz(f"Zakres: {od} … {self.do}")
+        self.wy.pisz(f"Zakres: {od} … {self.do} (początek: {powod_startu})")
         teksty, powod = tauron.pobierz(*konto, od, self.do)
         w = elicznik.wczytaj_surowe_kolejno(teksty)
         if not w.godziny and not powod:
@@ -203,10 +224,10 @@ class Przebieg:
             raise BladZrodla(powod)
 
     def aquarea(self) -> None:
-        od = self.starty["aquarea"]
+        od, powod_startu = self.starty["aquarea"]
         konto = dane_logowania("panasonic")
         self.wy.ukryj(*konto)
-        self.wy.pisz(f"Zakres: {od} … {self.do}")
+        self.wy.pisz(f"Zakres: {od} … {self.do} (początek: {powod_startu})")
         rekordy, powod = chmura_panasonic.pobierz(*konto, od, self.do)
         a = aquarea.z_odpowiedzi(rekordy, self.do)
         aquarea.ogranicz(a, od, self.do)
@@ -216,13 +237,13 @@ class Przebieg:
             raise BladZrodla(powod)
 
     def pogoda(self) -> None:
-        od = self.starty["pogoda"]
+        od, powod_startu = self.starty["pogoda"]
         inw = self.klient.pobierz("inwestycja", "szer_geo,dl_geo", limit=1)
         if not inw or inw[0]["szer_geo"] is None or inw[0]["dl_geo"] is None:
             raise BladZrodla("brak współrzędnych domu — uzupełnij szer_geo i dl_geo w dane/parametry.toml "
                              "i zaimportuj parametry (README, sekcja „Synchronizacja”)")
         szer, dl = pogoda.wspolrzedna(inw[0]["szer_geo"]), pogoda.wspolrzedna(inw[0]["dl_geo"])
-        self.wy.pisz(f"Zakres: {od} … {self.do}")
+        self.wy.pisz(f"Zakres: {od} … {self.do} (początek: {powod_startu})")
         p = pogoda.pobierz(szer, dl, od, self.do)
         if p.bez_danych:
             self.wy.pisz(f"Dni, których archiwum jeszcze nie ma: {len(p.bez_danych)} "
