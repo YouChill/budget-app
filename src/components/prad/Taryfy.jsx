@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import * as api from '../../services/energia';
 import Button from '../Button';
 import FormularzWpisu, { PrzyciskEdycji } from './FormularzWpisu';
@@ -27,7 +27,9 @@ const FAKTURA = {
     if (!w.okres_od !== !w.okres_do) return 'Podaj początek i koniec okresu albo zostaw oba pola puste.';
     return w.okres_od > w.okres_do ? 'Koniec okresu nie może być przed początkiem.' : null;
   },
-  bledy: { 23505: 'Dokument z tym numerem już jest na liście.', 22003: 'Kwota lub zużycie są za duże.' },
+  bledy: { 23505: (w) => (w.numer
+      ? 'Dokument z tym numerem już jest na liście.'
+      : 'Jest już dokument bez numeru z tą datą i okresem. Wpisz numer albo popraw istniejący.'), 22003: 'Kwota lub zużycie są za duże.' },
 };
 
 const TARYFA = {
@@ -38,9 +40,9 @@ const TARYFA = {
     { nazwa: 'taryfa', etykieta: 'Nazwa taryfy', wymagane: true, pomoc: 'Najwyżej 20 znaków.' },
     { nazwa: 'od', etykieta: 'Obowiązuje od', typ: 'date', wymagane: true },
     { nazwa: 'do', etykieta: 'Obowiązuje do', typ: 'date', pomoc: 'Puste, jeśli nadal obowiązuje.' },
-    { nazwa: 'cena_kwh_brutto', etykieta: 'Cena brutto za kWh, zł', typ: 'liczba', wymagane: true },
+    { nazwa: 'cena_kwh_brutto', etykieta: 'Cena brutto za kWh, zł', typ: 'liczba', cena: true, wymagane: true },
     { nazwa: 'limit_kwh', etykieta: 'Limit, kWh', typ: 'liczba', pomoc: 'Tylko przy mrożeniu cen.' },
-    { nazwa: 'cena_ponad_limit_brutto', etykieta: 'Cena ponad limit, zł', typ: 'liczba' },
+    { nazwa: 'cena_ponad_limit_brutto', etykieta: 'Cena ponad limit, zł', typ: 'liczba', cena: true },
     { nazwa: 'uwagi', etykieta: 'Uwagi', typ: 'dlugi' },
   ],
   sprawdz: (w) => {
@@ -70,7 +72,7 @@ function Dokument({ f, onEdytuj }) {
   );
 }
 
-function Faktury({ faktury, onEdytuj }) {
+function Faktury({ faktury, onEdytuj, dodajRef }) {
   const bezOkresu = rachunkiBezOkresu(faktury);
   const prognozy = faktury.filter(f => f.typ === 'prognoza');
   const lista = (dokumenty) => (
@@ -78,7 +80,7 @@ function Faktury({ faktury, onEdytuj }) {
   );
   return (
     <Karta tytul="Faktury" opis="Koszt okresu to suma wszystkich jego dokumentów"
-      akcja={<Button onClick={() => onEdytuj({})} aria-label="Dodaj fakturę" className="shrink-0 min-h-11">Dodaj</Button>}>
+      akcja={<Button ref={dodajRef} onClick={() => onEdytuj({})} aria-label="Dodaj fakturę" className="shrink-0 min-h-11">Dodaj</Button>}>
       {faktury.length === 0 && <p className="text-sm text-gray-600">Nie ma jeszcze faktur.</p>}
       <ul className="divide-y divide-gray-100">
         {okresyFaktur(faktury).map(o => (
@@ -109,10 +111,10 @@ function Faktury({ faktury, onEdytuj }) {
   );
 }
 
-function ListaTaryf({ taryfy, onEdytuj }) {
+function ListaTaryf({ taryfy, onEdytuj, dodajRef }) {
   return (
     <Karta tytul="Taryfy" opis="Cena brutto za kWh. Nową cenę wpisz na początku roku, bo model zwrotu liczy dalej po ostatniej"
-      akcja={<Button onClick={() => onEdytuj({})} aria-label="Dodaj taryfę" className="shrink-0 min-h-11">Dodaj</Button>}>
+      akcja={<Button ref={dodajRef} onClick={() => onEdytuj({})} aria-label="Dodaj taryfę" className="shrink-0 min-h-11">Dodaj</Button>}>
       {taryfy.length === 0 && <p className="text-sm text-gray-600">Nie ma jeszcze taryf.</p>}
       <ul className="divide-y divide-gray-100">
         {taryfy.map(t => (
@@ -141,17 +143,18 @@ const pobierz = async () => {
 export default function Taryfy() {
   const zapytanie = useDanePradu('taryfy', pobierz);
   const [edycja, setEdycja] = useState(null); // { rodzaj: FAKTURA | TARYFA, wpis }
-  const zamknij = () => setEdycja(null);
+  const fakturyRef = useRef(null);
+  const taryfyRef = useRef(null);
   return (
     <Stan zapytanie={zapytanie}>
       {({ faktury, taryfy }) => (
         <>
-          <Faktury faktury={faktury} onEdytuj={(wpis) => setEdycja({ rodzaj: FAKTURA, wpis })} />
-          <ListaTaryf taryfy={taryfy} onEdytuj={(wpis) => setEdycja({ rodzaj: TARYFA, wpis })} />
+          <Faktury faktury={faktury} dodajRef={fakturyRef} onEdytuj={(wpis) => setEdycja({ rodzaj: FAKTURA, wpis })} />
+          <ListaTaryf taryfy={taryfy} dodajRef={taryfyRef} onEdytuj={(wpis) => setEdycja({ rodzaj: TARYFA, wpis })} />
           {edycja && (
             <FormularzWpisu {...edycja.rodzaj} tytul={edycja.wpis.id ? edycja.rodzaj.nazwa.edycja : edycja.rodzaj.nazwa.nowy} id={edycja.wpis.id}
               poczatkowe={edycja.wpis.id ? edycja.wpis : edycja.rodzaj.nowy()}
-              onZamknij={zamknij} onZapisane={() => { zamknij(); zapytanie.refresh(); }} />
+              onZamknij={() => setEdycja(null)} onZmiana={zapytanie.refresh} fokusPoUsunieciu={edycja.rodzaj === FAKTURA ? fakturyRef : taryfyRef} />
           )}
         </>
       )}

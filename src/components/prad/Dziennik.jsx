@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import * as api from '../../services/energia';
 import Button from '../Button';
 import FormularzWpisu, { PrzyciskEdycji } from './FormularzWpisu';
@@ -41,6 +41,9 @@ function Efekt({ nazwa, przed, po, zmiana }) {
   );
 }
 
+const parametryPl = (parametry) => Object.entries(parametry ?? {})
+  .map(([nazwa, w]) => `${nazwa}: ${typeof w === 'object' ? JSON.stringify(w) : w}`).join(', ');
+
 function Wpis({ z, onEdytuj }) {
   const e = z.efekt;
   return (
@@ -52,6 +55,7 @@ function Wpis({ z, onEdytuj }) {
         <PrzyciskEdycji opis={z.opis} onClick={onEdytuj} />
       </div>
       <p className="font-medium text-gray-800 break-words">{z.opis}</p>
+      {parametryPl(z.parametry) && <p className="text-sm text-gray-600 break-words">Parametry: {parametryPl(z.parametry)}</p>}
       {e && (
         <>
           <dl className="mt-3 grid grid-cols-2 gap-4">
@@ -77,20 +81,20 @@ const doFormularza = (z) => ({ ...z, od: czasWarszawski(z.od), do: z.do && czasW
 export default function Dziennik() {
   const zapytanie = useDanePradu('dziennik', api.getZmiany);
   const [edytowany, setEdytowany] = useState(null); // {} = nowy wpis
-  const zamknij = () => setEdytowany(null);
+  const dodajRef = useRef(null);
   return (
     <Stan zapytanie={zapytanie}>
       {(zmiany) => (
         <>
           <Karta tytul="Zmiany ustawień pompy" opis="Efekt: 14 dni przed zmianą i po niej, ogrzewanie przeliczone na tę samą temperaturę"
-            akcja={<Button onClick={() => setEdytowany({})} className="shrink-0 min-h-11">Dodaj</Button>}>
+            akcja={<Button ref={dodajRef} onClick={() => setEdytowany({})} className="shrink-0 min-h-11">Dodaj</Button>}>
             {zmiany.length === 0 && <p className="text-sm text-gray-600">Nie ma jeszcze wpisów. Dodaj zmianę, a po dwóch tygodniach zobaczysz jej efekt.</p>}
           </Karta>
           {zmiany.length > 0 && <ul className="space-y-3">{zmiany.map(z => <Wpis key={z.id} z={z} onEdytuj={() => setEdytowany(z)} />)}</ul>}
           {edytowany && (
             <FormularzWpisu tabela="zmiany" tytul={edytowany.id ? 'Zmiana ustawień' : 'Nowa zmiana ustawień'} id={edytowany.id}
               poczatkowe={edytowany.id ? doFormularza(edytowany) : NOWY()} pola={POLA} sprawdz={sprawdz} doBazy={doBazy} bledy={BLEDY}
-              onZamknij={zamknij} onZapisane={() => { zamknij(); zapytanie.refresh(); }} />
+              onZamknij={() => setEdytowany(null)} onZmiana={zapytanie.refresh} fokusPoUsunieciu={dodajRef} />
           )}
         </>
       )}

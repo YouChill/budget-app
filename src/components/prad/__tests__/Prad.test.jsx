@@ -1,17 +1,18 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { DZIS, modelZwrotu, odpowiedziBazy } from '../../../test/atrapaEnergii';
 
 // Prawdziwy serwis i widoki, atrapa dopiero w miejscu klienta Supabase.
-const baza = vi.hoisted(() => ({ wiersze: {}, blad: null, bladZapisu: null, zapisy: [] }));
+const baza = vi.hoisted(() => ({ wiersze: {}, blad: null, bladZapisu: null, zapisy: [], wstrzymaj: null }));
 vi.mock('../../../lib/supabase', async () => {
   const { mockSupabase } = await import('../../../test/mocks/supabase');
   const odpowiedz = async (nazwa) => (baza.blad
     ? { data: null, error: { message: baza.blad } }
     : { data: baza.wiersze[nazwa] ?? [], error: null, count: baza.wiersze[nazwa]?.length ?? 0 });
   const zapiszDoBazy = async (nazwa, zapis) => {
+    if (baza.wstrzymaj) await baza.wstrzymaj;
     if (baza.bladZapisu) return { data: null, error: baza.bladZapisu };
     baza.zapisy.push([nazwa, ...zapis]);
     if (zapis[0] === 'insert') baza.wiersze[nazwa] = [{ id: 'nowy', ...zapis[1] }, ...baza.wiersze[nazwa]];
@@ -47,6 +48,7 @@ beforeEach(() => {
   baza.wiersze = odpowiedziBazy();
   baza.blad = null;
   baza.bladZapisu = null;
+  baza.wstrzymaj = null;
   baza.zapisy = [];
   vi.useFakeTimers({ now: new Date(`${DZIS}T12:00:00Z`), toFake: ['Date'] });
 });
@@ -422,4 +424,113 @@ describe('Taryfy i faktury', () => {
     expect(await screen.findByText('Wpis usunięty')).toBeInTheDocument();
     expect(baza.zapisy).toEqual([['taryfy', 'delete']]);
   });
+});
+
+describe('formularz wpisu', () => {
+  const EDYTUJ = 'Edytuj: CWU raz na dobę, w południe';
+  const otworz = async (widok, przycisk) => {
+    renderuj(widok);
+    await userEvent.click(await screen.findByRole('button', { name: przycisk }));
+    return within(screen.getByRole('dialog'));
+  };
+  const zapisz = (okno) => userEvent.click(okno.getByRole('button', { name: 'Zapisz' }));
+  const blad = (kod) => { baza.bladZapisu = { code: kod, message: 'x' }; vi.spyOn(console, 'warn').mockImplementation(() => {}); };
+  const wstrzymaj = () => { let pusc; baza.wstrzymaj = new Promise((ok) => { pusc = ok; }); return () => act(async () => pusc()); };
+
+  it('niedokończona data nie zapisuje się jako pusta', async () => {
+    const okno = await otworz('prad-dziennik', EDYTUJ);
+    const pole = okno.getByLabelText(/^Do kiedy/);
+    fireEvent.change(pole, { target: { value: '' } });
+    Object.defineProperty(pole, 'validity', { value: { badInput: true } });
+    await zapisz(okno);
+    expect(okno.getByRole('alert')).toHaveTextContent('Dokończ datę w polu „Do kiedy”');
+    expect(baza.zapisy).toEqual([]);
+  });
+
+  it('daty spoza lat 2000–2100 są odrzucone', async () => {
+    const okno = await otworz('prad-taryfy', 'Dodaj fakturę');
+    for (const rok of ['0202', '1999', '2101']) {
+      fireEvent.change(okno.getByLabelText('Data wystawienia'), { target: { value: `${rok}-01-01` } });
+      await zapisz(okno);
+      expect(okno.getByRole('alert')).toHaveTextContent('podaj datę z lat 2000–2100');
+    }
+    expect(baza.zapisy).toEqual([]);
+  });
+
+  it('edycja nie wysyła nietkniętych dat, a wyczyszczoną tak', async () => {
+    const okno = await otworz('prad-dziennik', EDYTUJ);
+    fireEvent.change(okno.getByLabelText(/^Do kiedy/), { target: { value: '' } });
+    await zapisz(okno);
+    await screen.findByText('Zmiany zapisane');
+    expect(baza.zapisy).toEqual([['zmiany_ustawien', 'update', { do: null, kategoria: 'cwu', opis: 'CWU raz na dobę, w południe', wynik: null }]]);
+  });
+
+  it('w trakcie zapisu przyciski są zablokowane, Escape i tło nie zamykają', async () => {
+    const pusc = wstrzymaj();
+    const okno = await otworz('prad-dziennik', EDYTUJ);
+    await zapisz(okno);
+    for (const nazwa of ['Usuń', 'Anuluj', 'Zapisywanie…']) expect(okno.getByRole('button', { name: nazwa })).toBeDisabled();
+    await userEvent.keyboard('{Escape}');
+    fireEvent.mouseDown(screen.getByRole('dialog').parentElement);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    await pusc();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(baza.zapisy).toHaveLength(1);
+  });
+
+  it('„wstecz" w trakcie zapisu: zakończony zapis nie zamyka okna otwartego później', async () => {
+    const pusc = wstrzymaj();
+    const okno = await otworz('prad-dziennik', EDYTUJ);
+    await zapisz(okno);
+    act(() => { window.history.back(); });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Dodaj' }));
+    await userEvent.type(screen.getByLabelText('Co zmieniono'), 'Nowy tekst');
+    await pusc();
+    expect(await screen.findByText('Zmiany zapisane')).toBeInTheDocument();
+    expect(screen.getByLabelText('Co zmieniono')).toHaveValue('Nowy tekst');
+  });
+
+  it.each([
+    ['23514', /^Baza odrzuciła te wartości/], ['22008', /^Baza odrzuciła te wartości/], [undefined, /Sprawdź połączenie/],
+    ['23505', /Jest już dokument bez numeru z tą datą i okresem/],
+  ])('błąd zapisu %s ma właściwy komunikat', async (kod, tresc) => {
+    blad(kod);
+    const okno = await otworz('prad-taryfy', 'Dodaj fakturę');
+    await zapisz(okno);
+    expect((await okno.findByRole('alert')).textContent).toMatch(tresc);
+    expect(okno.getByRole('button', { name: 'Zapisz' })).toBeEnabled();
+  });
+
+  it('po powtórzonym numerze lista się odświeża, a okno zostaje', async () => {
+    blad('23505');
+    const okno = await otworz('prad-taryfy', 'Dodaj fakturę');
+    await userEvent.type(okno.getByLabelText(/^Numer/), 'N1');
+    baza.wiersze.faktury = [{ id: 'n', typ: 'nota', numer: 'N1', data_wystawienia: '2026-11-30', okres_od: '2026-11-01', okres_do: '2026-11-30', kwota_brutto: 7 }];
+    await zapisz(okno);
+    expect(await okno.findByRole('alert')).toHaveTextContent('Dokument z tym numerem już jest');
+    expect(await screen.findByText(/01.11.2026/)).toBeInTheDocument();
+    expect(okno.getByLabelText(/^Numer/)).toHaveValue('N1');
+  });
+
+  it('po usunięciu fokus trafia na „Dodaj"', async () => {
+    const okno = await otworz('prad-dziennik', EDYTUJ);
+    await userEvent.click(okno.getByRole('button', { name: 'Usuń' }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Usunąć ten wpis?' })).getByRole('button', { name: 'Usuń' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Dodaj' })).toHaveFocus());
+  });
+
+  it('parametry wpisu są widoczne, ale nie w formularzu', async () => {
+    const okno = await otworz('prad-dziennik', 'Edytuj: Obniżenie nocne o 1°C, 22:00–5:00');
+    expect(screen.getByText('Parametry: obnizenie_k: 1, godziny: 22-5')).toBeInTheDocument();
+    expect(okno.queryByText(/Parametry/)).not.toBeInTheDocument();
+  });
+});
+
+it('Pompa: wpis późniejszy niż dane czeka na synchronizację, tylko w ostatnim sezonie', async () => {
+  baza.wiersze.zmiany_ustawien = [{ id: 'x', od: '2026-12-19T12:00:00Z', do: null, kategoria: 'inne', opis: 'Świeża zmiana' }];
+  renderuj('prad-pompa');
+  expect(await screen.findByText('Pojawi się po synchronizacji danych: 19.12.2026 Świeża zmiana.')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '2025/26' }));
+  expect(screen.queryByText(/Pojawi się po synchronizacji/)).not.toBeInTheDocument();
 });

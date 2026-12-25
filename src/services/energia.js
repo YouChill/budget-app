@@ -113,7 +113,7 @@ export async function getTaryfy() {
 export async function getZmiany() {
   const id = await gospodarstwo();
   const [wpisy, efekty] = await Promise.all([
-    db.energia.from('zmiany_ustawien').select('id, od, do, kategoria, opis, wynik')
+    db.energia.from('zmiany_ustawien').select('id, od, do, kategoria, opis, parametry, wynik')
       .eq('household_id', id).order('od', { ascending: false }).then(wynik),
     db.energia.from('v_zmiany_efekt').select('*').eq('household_id', id).then(wynik),
   ]);

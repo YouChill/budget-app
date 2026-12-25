@@ -205,8 +205,8 @@ const taryfy = [
   { id: 3, od: '2026-01-01', do: null, taryfa: 'PRZYKŁAD', cena_kwh_brutto: 1, cena_ponad_limit_brutto: null, limit_kwh: null },
 ].reverse();
 
-const wpis = (id, od, doDnia, kategoria, opis, { og = [], cwu = [], dniPo = 14, inne = 0, wynik = null } = {}) => ({
-  wpis: { id, od, do: doDnia, kategoria, opis, wynik },
+const wpis = (id, od, doDnia, kategoria, opis, { og = [], cwu = [], dniPo = 14, inne = 0, wynik = null, parametry = null } = {}) => ({
+  wpis: { id, od, do: doDnia, kategoria, opis, wynik, parametry },
   efekt: {
     zmiana_id: id, okno_dni: 14, model: og.length ? 'kwadratowa' : null, temp_odniesienia_c: 3,
     ogrzewanie_dni_przed: 14, ogrzewanie_dni_po: dniPo, cwu_dni_przed: 14, cwu_dni_po: dniPo,
@@ -216,7 +216,7 @@ const wpis = (id, od, doDnia, kategoria, opis, { og = [], cwu = [], dniPo = 14, 
 });
 // Od najnowszej, jak w zapytaniu. Pierwsza zaczyna się o północy w Warszawie.
 const zmiany = [
-  wpis('z5', '2026-12-14T23:00:00+00:00', null, 'obnizenie', 'Obniżenie nocne o 1°C, 22:00–5:00', { dniPo: 3 }),
+  wpis('z5', '2026-12-14T23:00:00+00:00', null, 'obnizenie', 'Obniżenie nocne o 1°C, 22:00–5:00', { dniPo: 3, parametry: { obnizenie_k: 1, godziny: '22-5' } }),
   wpis('z4', '2026-11-10T17:30:00+00:00', null, 'krzywa', 'Krzywa grzewcza niżej o 2°C', { og: [11.4, 10.3, -9.6], cwu: [3.2, 3.2, 0.5], wynik: 'W domu bez różnicy.' }),
   wpis('z3', '2026-01-20T11:00:00+00:00', '2026-03-31T10:00:00+00:00', 'cwu', 'CWU raz na dobę, w południe', { og: [12.1, 12, -0.8], cwu: [3.9, 3.3, -15.4], inne: 1 }),
   wpis('z2', '2026-01-12T11:00:00+00:00', null, 'krzywa', 'Krzywa grzewcza bardziej płaska', { og: [12.9, 12.1, -6.2], cwu: [3.8, 3.9, 1.1], inne: 1 }),

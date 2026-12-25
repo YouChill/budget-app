@@ -28,6 +28,12 @@ const EKRANY = [
   ['pompa', '/prad/pompa'],
   ['dziennik', '/prad/dziennik'],
   ['dziennik-edycja', '/prad/dziennik', { akcja: (s) => s.getByRole('button', { name: 'Edytuj: Krzywa grzewcza niżej o 2°C' }).click() }],
+  ['dziennik-niedokonczona-data', '/prad/dziennik', { szerokosci: [380], akcja: async (s) => {
+    await s.getByRole('button', { name: 'Edytuj: Krzywa grzewcza niżej o 2°C' }).click();
+    await s.getByLabel(/^Do kiedy/).pressSequentially('12');
+    await s.getByRole('button', { name: 'Zapisz' }).click();
+    await s.getByText('Dokończ datę').waitFor();
+  } }],
   ['taryfy', '/prad/taryfy', { akcja: (s) => s.locator('summary', { hasText: 'dokumenty: 3' }).click() }],
   ['faktura-dodawanie', '/prad/taryfy', { szerokosci: [380], akcja: (s) => s.getByRole('button', { name: 'Dodaj fakturę' }).click() }],
   ['menu-wiecej', '/prad/pulpit', { szerokosci: [380], akcja: (s) => s.getByRole('button', { name: /^Więcej/ }).click() }],

@@ -1,30 +1,22 @@
 import { useState } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis } from 'recharts';
 import * as api from '../../services/energia';
-import { czasWarszawski, ekstrapolacja, uzupelnijDni } from './obliczenia';
+import { dniPompy, ekstrapolacja, zmianyNaWykresie } from './obliczenia';
 import { KOLORY, dataPl, dzienKrotko, kwh, liczba, naOsi, naOsiTemperatury } from './format';
 import { useDanePradu } from './useDanePradu';
 import { Dymek, Karta, Legenda, MARGINES, OS, Przelacznik, PustyStan, SIATKA, Stan, Tabela, Wykres, Znacznik } from './wspolne';
 
 const PROG_GRZEWCZY_C = 12;
-const jestPompa = (d) => d.ogrzewanie_kwh != null || d.cwu_kwh != null;
 
-function DzienPoDniu({ sezon, dni, zmiany }) {
-  const wSezonie = dni.filter(d => d.sezon_od === sezon.sezon_od && jestPompa(d));
-  if (!wSezonie.length) return <p className="text-sm text-gray-600">Brak danych pompy w tym sezonie.</p>;
-  const koniec = wSezonie.at(-1).data;
-  // Lato bez ogrzewania tylko ściska wykres, więc oś zaczyna się we wrześniu.
-  const wrzesien = `${sezon.sezon_od.slice(0, 4)}-09-01`;
-  const od = koniec >= wrzesien && wSezonie[0].data < wrzesien ? wrzesien : wSezonie[0].data;
-  const naWykresie = zmiany
-    .map(z => ({ ...z, dzien: czasWarszawski(z.od).slice(0, 10) }))
-    .filter(z => z.dzien >= od && z.dzien <= koniec)
-    .sort((a, b) => a.dzien.localeCompare(b.dzien));
+function DzienPoDniu({ sezon, ostatniSezon, dni, zmiany }) {
+  const os = dniPompy(dni, sezon.sezon_od);
+  if (!os) return <p className="text-sm text-gray-600">Brak danych pompy w tym sezonie.</p>;
+  const { lista, znaczniki, pozniejsze } = zmianyNaWykresie(zmiany, os.od, os.koniec);
   return (
     <>
-      <Legenda pozycje={[{ nazwa: 'Ogrzewanie', kolor: KOLORY.ogrzewanie, linia: true }, { nazwa: 'CWU', kolor: KOLORY.cwu, linia: true }, naWykresie.length > 0 && { nazwa: 'Zmiana ustawień', kolor: '#64748b', linia: true }].filter(Boolean)} />
+      <Legenda pozycje={[{ nazwa: 'Ogrzewanie', kolor: KOLORY.ogrzewanie, linia: true }, { nazwa: 'CWU', kolor: KOLORY.cwu, linia: true }, lista.length > 0 && { nazwa: 'Zmiana ustawień', kolor: '#64748b', linia: true }].filter(Boolean)} />
       <Wykres opis="Ogrzewanie i CWU dzień po dniu, kWh" wysokosc={240}>
-        <LineChart data={uzupelnijDni(wSezonie, od, koniec)} margin={{ ...MARGINES, top: 20 }}>
+        <LineChart data={os.dni} margin={{ ...MARGINES, top: 20 }}>
           <CartesianGrid {...SIATKA} />
           <XAxis dataKey="data" tickFormatter={dzienKrotko} minTickGap={32} {...OS} axisLine={{ stroke: '#e2e8f0' }} />
           <YAxis {...OS} axisLine={false} width={34} tickFormatter={naOsi} />
@@ -33,17 +25,20 @@ function DzienPoDniu({ sezon, dni, zmiany }) {
             { nazwa: 'CWU', wartosc: kwh(d.cwu_kwh, 1), kolor: KOLORY.cwu },
             { nazwa: 'Temperatura', wartosc: d.temp_pompy_c == null ? '—' : `${liczba(d.temp_pompy_c, 1)}°C` },
           ]} />} />
-          {naWykresie.map((z, i) => (
-            <ReferenceLine key={z.id} x={z.dzien} stroke="#64748b" strokeWidth={1.5} strokeDasharray="6 4" label={{ value: i + 1, position: 'top', fontSize: 11, fill: '#334155' }} />
+          {znaczniki.map(z => (
+            <ReferenceLine key={z.dzien} x={z.dzien} stroke="#64748b" strokeWidth={1.5} strokeDasharray="6 4" label={{ value: z.etykieta, position: 'top', fontSize: 11, fill: '#334155' }} />
           ))}
           <Line dataKey="ogrzewanie_kwh" stroke={KOLORY.ogrzewanie} strokeWidth={2} dot={false} />
           <Line dataKey="cwu_kwh" stroke={KOLORY.cwu} strokeWidth={2} dot={false} />
         </LineChart>
       </Wykres>
-      {naWykresie.length > 0 && (
+      {lista.length > 0 && (
         <ol aria-label="Zmiany ustawień na wykresie" className="mt-3 space-y-1 text-sm text-gray-600">
-          {naWykresie.map((z, i) => <li key={z.id}><strong>{i + 1}.</strong> {dataPl(z.dzien)} {z.opis}</li>)}
+          {lista.map(z => <li key={z.id}><strong>{z.numer}.</strong> {dataPl(z.dzien)} {z.opis}</li>)}
         </ol>
+      )}
+      {ostatniSezon && pozniejsze.length > 0 && (
+        <p className="mt-3 text-sm text-gray-600">Pojawi się po synchronizacji danych: {pozniejsze.map(z => `${dataPl(z.dzien)} ${z.opis}`).join('; ')}.</p>
       )}
     </>
   );
@@ -99,7 +94,7 @@ function Tresc({ sezony, profil, dni, zmiany }) {
         <div className="mb-4">
           <Przelacznik etykieta="Sezon" opcje={[...ostatnie].reverse().map(s => ({ id: s.sezon_od, nazwa: s.sezon }))} wybrana={wybrany} onZmiana={setWybrany} />
         </div>
-        <DzienPoDniu sezon={sezony.find(s => s.sezon_od === wybrany)} dni={dni} zmiany={zmiany} />
+        <DzienPoDniu sezon={sezony.find(s => s.sezon_od === wybrany)} ostatniSezon={wybrany === ostatnie[0].sezon_od} dni={dni} zmiany={zmiany} />
       </Karta>
       {profil.length > 0 && <Karta tytul="Profil doby" opis="Średni pobór z sieci w godzinie, dni poniżej 12°C">
         <Legenda pozycje={legenda.map(l => ({ ...l, linia: true }))} />
