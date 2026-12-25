@@ -54,6 +54,7 @@ vi.mock('../components/CategoryCharts', () => ({
 }));
 
 import * as api from '../services/api';
+import { addToQueue, getQueuedOperations } from '../services/offlineQueue';
 import { ToastProvider } from '../contexts/ToastContext';
 import { trasy } from '../nawigacja/trasy';
 import { utworzRouter } from '../nawigacja/router';
@@ -491,6 +492,52 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
       await wyloguj(user);
       await waitFor(() => expect(auth.logout).toHaveBeenCalledTimes(1));
       expect(pytanie()).not.toBeInTheDocument();
+    });
+  });
+
+  describe('wylogowanie z niewysłanymi zmianami offline (#200)', () => {
+    const niewyslana = (userId = 'u1') => addToQueue({ action: 'deleteTransakcja', userId, payload: { id: 't1' } });
+    const okno = () => screen.queryByRole('dialog', { name: 'Wylogować się i usunąć niewysłane zmiany?' });
+
+    it.each([['pasek boczny', wylogujZPaska], ['menu „Więcej"', wylogujZMenu]])('%s: pyta, „Zostań" niczego nie zmienia, „Wyloguj i usuń" wylogowuje', async (_, wyloguj) => {
+      const user = userEvent.setup();
+      setOffline(true);
+      niewyslana();
+      niewyslana();
+      renderApp();
+      await screen.findByRole('navigation', { name: 'Skróty' });
+      await wyloguj(user);
+      await waitFor(() => expect(okno()).toBeInTheDocument());
+      expect(okno()).toHaveTextContent('Zmiany transakcji zapisane offline (2) nie zostały jeszcze wysłane');
+      expect(okno()).not.toHaveTextContent('kolejce');
+      await user.click(screen.getByRole('button', { name: 'Zostań' }));
+      expect(okno()).not.toBeInTheDocument();
+      expect(auth.logout).not.toHaveBeenCalled();
+      expect(getQueuedOperations('u1')).toHaveLength(2);
+
+      await waitFor(() => expect(window.history.state?.modal).toBeUndefined());
+      await wyloguj(user);
+      await waitFor(() => expect(okno()).toBeInTheDocument());
+      await user.click(screen.getByRole('button', { name: 'Wyloguj i usuń' }));
+      expect(auth.logout).toHaveBeenCalledTimes(1);
+    });
+
+    it('z edycjami w kolejce wymienia jedno i drugie', async () => {
+      const user = await otworzZeZmianami();
+      setOffline(true);
+      niewyslana();
+      await wylogujZPaska(user);
+      expect(okno()).toHaveTextContent('Zmiana transakcji zapisana offline nie została jeszcze wysłana');
+      expect(okno()).toHaveTextContent('Przepadną też niezatwierdzone zmiany w kolejce');
+    });
+
+    it('zmiany innego konta nie wywołują pytania', async () => {
+      const user = userEvent.setup();
+      niewyslana('u2');
+      renderApp();
+      await screen.findByText('Transakcje (3)');
+      await wylogujZPaska(user);
+      expect(auth.logout).toHaveBeenCalledTimes(1);
     });
   });
 

@@ -110,7 +110,7 @@ describe('usePendingOperations', () => {
     expect(processQueue).not.toHaveBeenCalled();
 
     rerender({ userId: 'user-1' });
-    await waitFor(() => expect(processQueue).toHaveBeenCalledWith('user-1'));
+    await waitFor(() => expect(processQueue).toHaveBeenCalledWith('user-1', expect.anything()));
     expect(getQueuedOperations).toHaveBeenCalledWith('user-1');
     await waitFor(() => expect(onSynced).toHaveBeenCalled());
 
@@ -118,5 +118,21 @@ describe('usePendingOperations', () => {
     rerender({ userId: 'user-1' });
     await new Promise(r => setTimeout(r, 10));
     expect(processQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('po odmontowaniu (wylogowanie) każe przerwać wysyłkę i nie odświeża danych (#200)', async () => {
+    getQueuedOperations.mockReturnValue([{ id: 1 }]);
+    let zwolnij;
+    processQueue.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
+    const onSynced = vi.fn();
+    const { unmount } = renderHook(() =>
+      usePendingOperations({ isOffline: false, userId: 'user-1', onSynced, addToast: vi.fn() }));
+    await waitFor(() => expect(processQueue).toHaveBeenCalled());
+    const { przerwij } = processQueue.mock.lastCall[1];
+    expect(przerwij()).toBe(false);
+    unmount();
+    expect(przerwij()).toBe(true);
+    await act(async () => { zwolnij({ succeeded: 1, failed: 0 }); });
+    expect(onSynced).not.toHaveBeenCalled();
   });
 });

@@ -914,6 +914,7 @@ export async function getTransakcjeForYear(rok) {
   }
 
   const householdId = await getHouseholdId();
+  const { userId } = profileCache;
   // Rok łatwo przekracza 1000 wierszy (limit PostgREST) — stronicujemy.
   const { data, error } = await fetchAll(() => db.budzet
     .from('transakcje')
@@ -925,6 +926,9 @@ export async function getTransakcjeForYear(rok) {
     .order('id', { ascending: false }));
 
   if (error) handleAuthError(error);
+
+  // Odpowiedź po wylogowaniu: danych poprzedniego użytkownika nie zapisujemy.
+  if (profileCache.userId !== userId) return data;
 
   // Cache in sessionStorage
   try {

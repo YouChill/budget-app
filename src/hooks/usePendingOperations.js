@@ -18,6 +18,13 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
   useEffect(() => { onSyncedRef.current = onSynced; }, [onSynced]);
   useEffect(() => { addToastRef.current = addToast; }, [addToast]);
 
+  // Wylogowanie odmontowuje aplikację — rozpoczęta wysyłka ma się zatrzymać.
+  const odmontowanyRef = useRef(false);
+  useEffect(() => {
+    odmontowanyRef.current = false;
+    return () => { odmontowanyRef.current = true; };
+  }, []);
+
   useEffect(() => {
     const backOnline = wasOfflineRef.current && !isOffline;
     const newUserOnline = !isOffline && userId && syncedUserRef.current !== userId;
@@ -36,7 +43,8 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
 
       setIsSyncing(true);
       try {
-        const result = await processQueue(userId);
+        const result = await processQueue(userId, { przerwij: () => odmontowanyRef.current });
+        if (odmontowanyRef.current) return;
         if (result.succeeded > 0) {
           addToastRef.current?.(
             `Zsynchronizowano ${result.succeeded} ${result.succeeded === 1 ? 'operację' : 'operacji'}`

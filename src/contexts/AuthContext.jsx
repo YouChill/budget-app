@@ -1,6 +1,8 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { clearProfileCache } from '../services/api';
+import { usunOperacjeUzytkownika } from '../services/offlineQueue';
 import { supabase } from '../lib/supabase';
+import { usunSesjeZUrzadzenia, wylogujNaSerwerze } from '../lib/wylogowanie';
 
 const AuthContext = createContext(null);
 
@@ -13,6 +15,12 @@ function translateAuthError(err) {
   if (/password should be at least/i.test(msg)) return 'Hasło musi mieć co najmniej 8 znaków.';
   if (/rate limit/i.test(msg)) return 'Zbyt wiele prób. Spróbuj ponownie za chwilę.';
   return msg || 'Wystąpił błąd logowania.';
+}
+
+// Dane poprzedniego użytkownika trzymane w tej karcie.
+function wyczyscDaneKarty() {
+  sessionStorage.clear();
+  clearProfileCache();
 }
 
 function normalizeUser(supabaseUser) {
@@ -32,6 +40,8 @@ export function AuthProvider({ children }) {
   const [sessionExpired, setSessionExpired] = useState(false);
   const [infoMessage, setInfoMessage] = useState(null);
   const [isRecoveringPassword, setIsRecoveringPassword] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const wylogowanieRef = useRef(false);
 
   useEffect(() => {
     // Supabase puts the recovery token in the URL hash; detect it before the
@@ -54,6 +64,9 @@ export function AuthProvider({ children }) {
       } else if (event === 'SIGNED_IN') {
         setError(null);
         setSessionExpired(false);
+      } else if (event === 'SIGNED_OUT') {
+        // Także wylogowanie w innej karcie.
+        wyczyscDaneKarty();
       }
     });
     return () => sub.subscription.unsubscribe();
@@ -132,20 +145,38 @@ export function AuthProvider({ children }) {
     await supabase.auth.signOut();
   }, []);
 
-  const logout = useCallback(async (reason = null) => {
-    if (reason === 'expired') setSessionExpired(true);
-    await supabase.auth.signOut();
-    sessionStorage.clear();
-    clearProfileCache();
-  }, []);
+  const user = useMemo(() => normalizeUser(session?.user), [session]);
 
+  // „Wyloguj" zawsze kończy się wylogowaniem tego urządzenia (#200): najpierw
+  // serwer, a gdy nie odpowiada — tylko lokalnie. O tym, co przepadnie,
+  // uprzedza wcześniej Aplikacja.
+  const userId = user?.id;
+  const logout = useCallback(async () => {
+    if (wylogowanieRef.current) return;
+    wylogowanieRef.current = true;
+    setIsLoggingOut(true);
+    try {
+      await wylogujNaSerwerze();
+      if (userId) usunOperacjeUzytkownika(userId);
+      wyczyscDaneKarty();
+      setSession(null);
+      await usunSesjeZUrzadzenia();
+    } finally {
+      wylogowanieRef.current = false;
+      setIsLoggingOut(false);
+    }
+  }, [userId]);
+
+  // Wygaśnięcie sesji: niewysłane zmiany offline zostają do ponownego zalogowania.
   useEffect(() => {
-    const handler = () => logout('expired');
+    const handler = async () => {
+      setSessionExpired(true);
+      await supabase.auth.signOut();
+      wyczyscDaneKarty();
+    };
     window.addEventListener('auth:session-expired', handler);
     return () => window.removeEventListener('auth:session-expired', handler);
-  }, [logout]);
-
-  const user = useMemo(() => normalizeUser(session?.user), [session]);
+  }, []);
 
   const value = {
     user,
@@ -157,6 +188,7 @@ export function AuthProvider({ children }) {
     setInfoMessage,
     sessionExpired,
     isRecoveringPassword,
+    isLoggingOut,
     signIn,
     signUp,
     resetPassword,

@@ -9,6 +9,7 @@ import TransactionList from './components/TransactionList';
 import Button from './components/Button';
 import { Icons } from './components/Icons';
 import { useToast } from './contexts/ToastContext';
+import { getQueuedOperations } from './services/offlineQueue';
 import { useOffline } from './hooks/useOffline';
 import { useBudgets } from './hooks/useBudgets';
 import { useAvailableYears } from './hooks/useAvailableYears';
@@ -52,6 +53,20 @@ const SettingsPanel = lazy(() => import('./components/settings/SettingsPanel'));
 const POZYCJA = Object.fromEntries(POZYCJE.map(p => [p.id, p]));
 const MIESIAC = POZYCJA.miesiac.sciezka;
 const ROK = POZYCJA.rok.sciezka;
+
+// Co przepadnie przy wylogowaniu (#200).
+const pytanieOWylogowanie = (niewyslane, kolejkaDirty) => {
+  if (niewyslane === 0) return {};
+  const zmiany = niewyslane === 1
+    ? 'Zmiana transakcji zapisana offline nie została jeszcze wysłana'
+    : `Zmiany transakcji zapisane offline (${niewyslane}) nie zostały jeszcze wysłane`;
+  return {
+    title: 'Wylogować się i usunąć niewysłane zmiany?',
+    message: `${zmiany}. Wylogowanie usunie ${niewyslane === 1 ? 'ją' : 'je'} z tego urządzenia i nie da się ${niewyslane === 1 ? 'jej' : 'ich'} odzyskać.${
+      kolejkaDirty ? ' Przepadną też niezatwierdzone zmiany w kolejce „Do rozliczenia”.' : ''}`,
+    confirmLabel: 'Wyloguj i usuń',
+  };
+};
 
 const Wczytywanie = () => (
   <div className="flex items-center justify-center gap-3 py-20 text-gray-500">
@@ -115,8 +130,13 @@ export default function Aplikacja({ user, onLogout }) {
   const blokada = useBlocker(({ currentLocation, nextLocation }) =>
     kolejkaDirty && currentLocation.pathname !== nextLocation.pathname);
   // Wylogowanie nie zmienia adresu, więc blokada routera go nie widzi (#193).
+  // Usuwa też zmiany zapisane offline, których jeszcze nie wysłano (#200).
   const [pytaOWylogowanie, setPytaOWylogowanie] = useState(false);
-  const wyloguj = () => (kolejkaDirty ? setPytaOWylogowanie(true) : onLogout());
+  const wyloguj = () => {
+    const niewyslane = getQueuedOperations(user?.id).length > 0;
+    if (kolejkaDirty || niewyslane) setPytaOWylogowanie(true);
+    else onLogout();
+  };
 
   // Budżety dla bieżącego okresu — własny hook, niezależny od fetchData
   const { budgets, refresh: refreshBudgets } = useBudgets({
@@ -307,6 +327,7 @@ export default function Aplikacja({ user, onLogout }) {
   const zablokowana = blokada.state === 'blocked';
   const porzucenie = (zablokowana || pytaOWylogowanie) && {
     historia: !zablokowana,
+    ...(!zablokowana && pytanieOWylogowanie(getQueuedOperations(user?.id).length, kolejkaDirty)),
     onConfirm: () => {
       setPytaOWylogowanie(false);
       if (zablokowana) blokada.proceed();
