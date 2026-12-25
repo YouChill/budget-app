@@ -95,6 +95,20 @@ describe('przeniesienie reguł z localStorage', () => {
     expect(api.getReguly).toHaveBeenCalledTimes(2);
   });
 
+  it('okno zostaje otwarte, dopóki lista reguł się nie odświeży (#203)', async () => {
+    localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(LOKALNE));
+    const { result } = renderHook(() => useRecognitionRules());
+    await waitFor(() => expect(result.current.lokalne).not.toBeNull());
+    let zwolnij;
+    api.getReguly.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
+    let koniec;
+    await act(async () => { koniec = result.current.przeniesLokalne(); });
+    expect(api.getReguly).toHaveBeenCalledTimes(2);
+    expect(result.current.lokalne).not.toBeNull();
+    await act(async () => { zwolnij([R1]); await koniec; });
+    expect(result.current.lokalne).toBeNull();
+  });
+
   it('błąd zapisu zostawia reguły na urządzeniu', async () => {
     localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(LOKALNE));
     api.addRegula.mockRejectedValue(new Error('offline'));

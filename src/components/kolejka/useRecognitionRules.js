@@ -89,8 +89,10 @@ export function useRecognitionRules() {
       if (wynik.regula) przeniesione++;
     }
     usunLokalne();
-    setLokalne(null);
+    // Okno zamyka się po odświeżeniu: reguła dodana wcześniej zniknęłaby
+    // z listy nadpisanej starszą odpowiedzią.
     await odswiez();
+    setLokalne(null);
     return przeniesione;
   };
 

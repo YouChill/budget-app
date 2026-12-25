@@ -6,12 +6,15 @@ const formatKwota = (n) =>
   Number(n).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const naglowek = 'px-3 py-2.5 text-left whitespace-nowrap text-xs font-semibold text-gray-500 uppercase tracking-wide';
-const pole = 'border border-gray-200 rounded-lg px-2 py-1 w-full text-sm focus:outline-none focus:ring-1 focus:ring-indigo-300';
+const pole = 'border border-gray-200 rounded-lg px-2 py-1 w-full text-sm focus:outline-none focus:ring-1 focus:ring-indigo-300 disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-wait';
+const ETYKIETA_ZAPISU = { zatwierdzanie: 'Zatwierdzanie…', wykluczanie: 'Wykluczanie…' };
 
 // Tabela operacji z kolejki. Kwota dowodu jest tylko do odczytu — udział
 // (np. 1/2) liczy kwotę transakcji z brutto. Opis z banku wpisuje obca
 // osoba (tytuł przelewu), więc renderujemy go wyłącznie jako tekst
 // (wartość pola / węzeł tekstowy), bez HTML i bez autolinkowania.
+// Wiersz w trakcie zapisu jest zablokowany i podpisany przy dacie — tę
+// kolumnę widać też na telefonie.
 // Na wąskim ekranie tabela przewija się poziomo w swoim kontenerze.
 export default function KolejkaTabela({
   transactions,
@@ -41,9 +44,12 @@ export default function KolejkaTabela({
           {transactions.map((tx) => {
             const id = tx.dowodId;
             const udzial = tx._dedup?.udzial ?? '';
+            const zajety = Boolean(tx._zapis);
             return (
-              <tr key={id} className={`hover:bg-gray-50/70 transition-colors ${
-                tx._dedup?.wybrana === false
+              <tr key={id} aria-busy={zajety} className={`transition-colors ${zajety ? 'bg-indigo-50' : 'hover:bg-gray-50/70'} ${
+                zajety
+                  ? ''
+                  : tx._dedup?.wybrana === false
                   ? 'opacity-60'
                   : tx.kategoria === 'Inne' && tx.podkategoria === 'Nieprzewidziane'
                   ? 'bg-amber-50/40'
@@ -54,6 +60,7 @@ export default function KolejkaTabela({
                     type="checkbox"
                     checked={tx._dedup?.wybrana !== false}
                     onChange={e => onDedupChange(id, { wybrana: e.target.checked })}
+                    disabled={zajety}
                     aria-label={`Zatwierdź operację z ${tx.data}: ${tx.opis || 'bez opisu'}`}
                     className="w-4 h-4 accent-indigo-600"
                   />
@@ -63,9 +70,13 @@ export default function KolejkaTabela({
                     type="date"
                     value={tx.data}
                     onChange={e => onEdit(id, 'data', e.target.value)}
+                    disabled={zajety}
                     aria-label="Data transakcji"
                     className={`${pole} min-w-[130px]`}
                   />
+                  {zajety && (
+                    <div className="mt-1 text-xs font-medium text-indigo-700 whitespace-nowrap">{ETYKIETA_ZAPISU[tx._zapis]}</div>
+                  )}
                 </td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
                   <div className={`font-medium ${tx.typ === 'Wydatek' ? 'text-rose-600' : 'text-emerald-600'}`}>
@@ -77,8 +88,9 @@ export default function KolejkaTabela({
                   <select
                     value={udzial}
                     onChange={e => onUdzial(id, e.target.value)}
+                    disabled={zajety}
                     aria-label="Udział gospodarstwa"
-                    className="mt-1 border border-gray-200 rounded-lg px-1.5 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-300"
+                    className="mt-1 border border-gray-200 rounded-lg px-1.5 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-300 disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-wait"
                   >
                     <option value="">całość</option>
                     {[...new Set([...UDZIALY, udzial].filter(Boolean))].map(u => (
@@ -91,6 +103,7 @@ export default function KolejkaTabela({
                     type="text"
                     value={tx.opis}
                     onChange={e => onEdit(id, 'opis', e.target.value)}
+                    disabled={zajety}
                     aria-label="Opis"
                     className={pole}
                   />
@@ -98,12 +111,13 @@ export default function KolejkaTabela({
                     {tx._dowod.zrodlo}
                     {tx._dowod.kontrahent && <> · {tx._dowod.kontrahent}</>}
                   </div>
-                  <DedupInfo dedup={tx._dedup} onChange={zmiany => onDedupChange(id, zmiany)} />
+                  <DedupInfo dedup={tx._dedup} disabled={zajety} onChange={zmiany => onDedupChange(id, zmiany)} />
                 </td>
                 <td className="px-3 py-2">
                   <select
                     value={tx.kategoria}
                     onChange={e => onEdit(id, 'kategoria', e.target.value)}
+                    disabled={zajety}
                     aria-label="Kategoria"
                     className={`${pole} min-w-[110px]`}
                   >
@@ -117,6 +131,7 @@ export default function KolejkaTabela({
                   <select
                     value={tx.podkategoria}
                     onChange={e => onEdit(id, 'podkategoria', e.target.value)}
+                    disabled={zajety}
                     aria-label="Podkategoria"
                     className={`${pole} min-w-[120px]`}
                   >
@@ -130,6 +145,7 @@ export default function KolejkaTabela({
                   <select
                     value={tx.osoba}
                     onChange={e => onEdit(id, 'osoba', e.target.value)}
+                    disabled={zajety}
                     aria-label="Osoba"
                     className={`${pole} min-w-[100px]`}
                   >
@@ -140,9 +156,10 @@ export default function KolejkaTabela({
                 <td className="px-3 py-2 text-center">
                   <button
                     onClick={() => onWyklucz(id)}
+                    disabled={zajety}
                     aria-label={`Wyklucz operację z ${tx.data}`}
                     title="Wyklucz z budżetu (transfer własny, zwrot…)"
-                    className="text-xs px-2 py-1 rounded-lg border border-gray-200 text-gray-500 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition-colors whitespace-nowrap"
+                    className="text-xs px-2 py-1 rounded-lg border border-gray-200 text-gray-500 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 disabled:pointer-events-none disabled:opacity-50 transition-colors whitespace-nowrap"
                   >
                     Wyklucz
                   </button>

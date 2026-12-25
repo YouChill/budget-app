@@ -10,14 +10,19 @@ export default function RulesPanel({ rules, unmappedCount, aiEnabled, kategorie,
   const [showRuleForm, setShowRuleForm] = useState(false);
   const [showRulesList, setShowRulesList] = useState(false);
   const [ruleForm, setRuleForm] = useState(PUSTA_REGULA);
+  const [zapisywana, setZapisywana] = useState(false);
 
   const ruleCategories = Object.keys(kategorie?.[ruleForm.typ] || {});
   const ruleSubcategories = kategorie?.[ruleForm.typ]?.[ruleForm.kategoria] || [];
 
   // onAddRule waliduje, zapisuje w bazie i zwraca true po dodaniu — dopiero
-  // wtedy czyścimy formularz.
+  // wtedy czyścimy formularz. Do tego czasu jest zablokowany, żeby nie
+  // skasować wpisanej w międzyczasie kolejnej reguły.
   const handleAddRule = async () => {
-    if (await onAddRule(ruleForm)) {
+    setZapisywana(true);
+    const dodana = await onAddRule(ruleForm);
+    setZapisywana(false);
+    if (dodana) {
       setRuleForm(PUSTA_REGULA);
       setShowRuleForm(false);
     }
@@ -93,7 +98,7 @@ export default function RulesPanel({ rules, unmappedCount, aiEnabled, kategorie,
       {/* Add rule form */}
       {showRuleForm && (
         <div className="px-4 pb-4 border-t border-indigo-200 pt-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <fieldset disabled={zapisywana} className="min-w-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 disabled:opacity-60">
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Tekst w opisie</label>
               <input
@@ -140,10 +145,10 @@ export default function RulesPanel({ rules, unmappedCount, aiEnabled, kategorie,
             </div>
             <div className="flex items-end">
               <Button variant="success" size="sm" className="w-full" onClick={handleAddRule}>
-                Dodaj i zastosuj
+                {zapisywana ? 'Dodawanie…' : 'Dodaj i zastosuj'}
               </Button>
             </div>
-          </div>
+          </fieldset>
           <p className="text-xs text-gray-400 mt-2">
             Reguła zostanie zastosowana natychmiast i zapisana w bazie — działa na każdym urządzeniu
             {aiEnabled && ' i trafia do bazy wektorowej AI'}. Tekst: min. 3 znaki.

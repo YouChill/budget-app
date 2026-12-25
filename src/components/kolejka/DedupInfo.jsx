@@ -5,7 +5,7 @@ const formatZl = (n) =>
  * Odznaka parowania pod opisem wiersza kolejki + wybór dla możliwego
  * duplikatu wpisu ręcznego („To ten sam wpis" = dołącz dowód do wpisu).
  */
-export default function DedupInfo({ dedup, onChange }) {
+export default function DedupInfo({ dedup, disabled, onChange }) {
   const { status } = dedup;
   const badge = 'inline-block text-[11px] leading-tight px-2 py-0.5 rounded-full border mt-1 mr-1';
 
@@ -34,6 +34,7 @@ export default function DedupInfo({ dedup, onChange }) {
             Możliwy duplikat wpisu z {reczny.data}: {reczny.komentarz || reczny.kategoria} {formatZl(reczny.kwota)}
           </span>
           <select
+            disabled={disabled}
             aria-label="Co zrobić z możliwym duplikatem"
             value={dedup.wybrana === false ? 'pomin' : dedup.akcja}
             onChange={e => {
@@ -42,7 +43,7 @@ export default function DedupInfo({ dedup, onChange }) {
               else if (v === 'dolacz') onChange({ wybrana: true, akcja: 'dolacz', dolaczDo: reczny.id });
               else onChange({ wybrana: true, akcja: 'nowa', dolaczDo: null });
             }}
-            className="mt-1 border border-gray-200 rounded-lg px-2 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-300"
+            className="mt-1 border border-gray-200 rounded-lg px-2 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-300 disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-wait"
           >
             <option value="nowa">Dodaj jako nową</option>
             <option value="dolacz">To ten sam wpis — tylko zapisz dowód</option>
