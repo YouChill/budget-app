@@ -54,16 +54,24 @@ const POZYCJA = Object.fromEntries(POZYCJE.map(p => [p.id, p]));
 const MIESIAC = POZYCJA.miesiac.sciezka;
 const ROK = POZYCJA.rok.sciezka;
 
-// Co przepadnie przy wylogowaniu (#200).
-const pytanieOWylogowanie = (niewyslane, kolejkaDirty) => {
-  if (niewyslane === 0) return {};
-  const zmiany = niewyslane === 1
-    ? 'Zmiana transakcji zapisana offline nie została jeszcze wysłana'
-    : `Zmiany transakcji zapisane offline (${niewyslane}) nie zostały jeszcze wysłane`;
+// Co przepadnie przy wylogowaniu (#200). Liczone na bieżąco: przy otwartym
+// pytaniu może wrócić sieć i zmiany zostaną wysłane.
+const pytanieOWylogowanie = ({ niewyslane, wysylanie, kolejkaDirty }) => {
+  if (niewyslane === 0) {
+    return kolejkaDirty ? {} : {
+      title: 'Wylogować się?',
+      message: 'Zmiany zapisane offline nie czekają już na wysłanie. Nic nie przepadnie.',
+      confirmLabel: 'Wyloguj',
+    };
+  }
+  const jedna = niewyslane === 1;
+  const zmiany = jedna ? 'Zmiana transakcji zapisana offline' : `Zmiany transakcji zapisane offline (${niewyslane})`;
+  const stan = wysylanie
+    ? `${zmiany} ${jedna ? 'jest właśnie wysyłana i mogła' : 'są właśnie wysyłane i mogły'} jeszcze nie dotrzeć. Wylogowanie przerwie wysyłanie, a tego, co nie dotarło, nie da się odzyskać.`
+    : `${zmiany} ${jedna ? 'nie została' : 'nie zostały'} jeszcze ${jedna ? 'wysłana' : 'wysłane'}. Wylogowanie usunie ${jedna ? 'ją' : 'je'} z tego urządzenia i nie da się ${jedna ? 'jej' : 'ich'} odzyskać.`;
   return {
     title: 'Wylogować się i usunąć niewysłane zmiany?',
-    message: `${zmiany}. Wylogowanie usunie ${niewyslane === 1 ? 'ją' : 'je'} z tego urządzenia i nie da się ${niewyslane === 1 ? 'jej' : 'ich'} odzyskać.${
-      kolejkaDirty ? ' Przepadną też niezatwierdzone zmiany w kolejce „Do rozliczenia”.' : ''}`,
+    message: `${stan}${kolejkaDirty ? ' Przepadną też niezatwierdzone zmiany w kolejce „Do rozliczenia”.' : ''}`,
     confirmLabel: 'Wyloguj i usuń',
   };
 };
@@ -327,7 +335,9 @@ export default function Aplikacja({ user, onLogout }) {
   const zablokowana = blokada.state === 'blocked';
   const porzucenie = (zablokowana || pytaOWylogowanie) && {
     historia: !zablokowana,
-    ...(!zablokowana && pytanieOWylogowanie(getQueuedOperations(user?.id).length, kolejkaDirty)),
+    ...(!zablokowana && pytanieOWylogowanie({
+      niewyslane: getQueuedOperations(user?.id).length, wysylanie: isSyncing, kolejkaDirty,
+    })),
     onConfirm: () => {
       setPytaOWylogowanie(false);
       if (zablokowana) blokada.proceed();

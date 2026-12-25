@@ -32,6 +32,7 @@ vi.mock('../services/api', () => ({
   updateTransakcja: vi.fn(),
   deleteTransakcja: vi.fn(),
   getLicznikKolejki: vi.fn().mockResolvedValue(0),
+  processOfflineOperation: vi.fn(),
 }));
 
 // Widok kolejki ma własne testy — tu tylko jego wpięcie w App.
@@ -434,8 +435,14 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
         await wyloguj(user);
         await waitFor(() => expect(pytanie()).toBeInTheDocument());
         await waitFor(() => expect(window.history.state?.modal).toBe(true));
+        const idxKolejki = window.history.state.idx - 1;
         window.history.go(-ile);
-        await new Promise(r => setTimeout(r, 60)); // nie w act() — opóźniłby renderowanie
+        // Skok dotarł, blokada go zatrzymała i router wrócił na wpis kolejki.
+        // Stan, a nie czas: przy obciążeniu skok trwa dłużej niż stałe czekanie.
+        await vi.waitFor(() => {
+          expect([...router.state.blockers.values()].map(b => b.state)).toContain('blocked');
+          expect(window.history.state).toMatchObject({ idx: idxKolejki });
+        });
         expect(pytanie()).toBeInTheDocument();
       };
       // Przeglądarka opróżnia mikrozadania między słuchaczami popstate, więc
@@ -529,6 +536,26 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
       await wylogujZPaska(user);
       expect(okno()).toHaveTextContent('Zmiana transakcji zapisana offline nie została jeszcze wysłana');
       expect(okno()).toHaveTextContent('Przepadną też niezatwierdzone zmiany w kolejce');
+    });
+
+    it('sieć wraca przy otwartym pytaniu: najpierw „są właśnie wysyłane", potem zwykłe pytanie', async () => {
+      const user = userEvent.setup();
+      let zwolnij;
+      api.processOfflineOperation.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
+      renderApp();
+      await screen.findByText('Transakcje (3)');
+      setOffline(true);
+      niewyslana();
+      await wylogujZPaska(user);
+      expect(okno()).toHaveTextContent('nie została jeszcze wysłana');
+      setOffline(false);
+      await waitFor(() => expect(okno()).toHaveTextContent('jest właśnie wysyłana i mogła jeszcze nie dotrzeć'));
+      await act(async () => { zwolnij({ success: true }); });
+      const zwykle = await screen.findByRole('dialog', { name: 'Wylogować się?' });
+      expect(zwykle).toHaveTextContent('Nic nie przepadnie');
+      expect(pytanie()).not.toBeInTheDocument();
+      await user.click(within(zwykle).getByRole('button', { name: 'Wyloguj' }));
+      expect(auth.logout).toHaveBeenCalledTimes(1);
     });
 
     it('zmiany innego konta nie wywołują pytania', async () => {

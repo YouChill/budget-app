@@ -15,7 +15,6 @@ vi.mock('../../lib/supabase', async () => {
 
 import { AuthProvider, useAuth } from '../AuthContext';
 import { supabase } from '../../lib/supabase';
-import { LIMIT_WYLOGOWANIA_MS } from '../../lib/wylogowanie';
 import { addToQueue, getQueuedOperations } from '../../services/offlineQueue';
 
 const KLUCZ = 'sb-atrapa-auth-token';
@@ -55,14 +54,12 @@ beforeEach(async () => {
 });
 afterEach(() => {
   cleanup();
-  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 const wylogowanyDoCzysta = () => {
   expect(screen.getByText('wylogowany')).toBeInTheDocument();
-  expect(auth.isLoggingOut).toBe(false);
   expect(zostaw()).toBeNull();
   expect(sessionStorage.length).toBe(0);
   expect(getQueuedOperations().map(op => op.userId)).toEqual(['B']); // cudzych nie ruszamy
@@ -71,7 +68,7 @@ const wylogowanyDoCzysta = () => {
 describe('„Wyloguj"', () => {
   it('online: unieważnia sesję na serwerze i czyści urządzenie', async () => {
     await act(() => auth.logout());
-    expect(serwer).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(serwer).toHaveBeenCalledTimes(1)); // w tle
     expect(serwer.mock.calls[0][0]).toContain('/logout?scope=global');
     wylogowanyDoCzysta();
   });
@@ -94,23 +91,45 @@ describe('„Wyloguj"', () => {
     wylogowanyDoCzysta();
   });
 
-  it('serwer nie odpowiada: czeka najwyżej limit, a spóźniona odpowiedź nie rusza nowej sesji', async () => {
+  it('serwer nie odpowiada: urządzenie jest czyste od razu, a spóźniona odpowiedź nie rusza nowej sesji', async () => {
     let zwolnij;
     serwer.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     let koniec;
-    await act(async () => { koniec = auth.logout(); });
-    expect(auth.isLoggingOut).toBe(true);
-    await act(() => vi.advanceTimersByTimeAsync(LIMIT_WYLOGOWANIA_MS - 100));
-    expect(auth.isLoggingOut).toBe(true);
-    await act(() => vi.advanceTimersByTimeAsync(100));
-    await act(() => koniec);
+    act(() => { koniec = auth.logout(); });
+    // Bez czekania na cokolwiek: zamknięcie karty w tej chwili nie zostawia sesji.
     wylogowanyDoCzysta();
+    await act(() => koniec);
+    await vi.waitFor(() => expect(serwer).toHaveBeenCalled());
 
     localStorage.setItem(KLUCZ, JSON.stringify(sesja('B')));
     await act(async () => { zwolnij(odpowiedz(204)); });
-    await act(() => vi.advanceTimersByTimeAsync(100));
+    await new Promise(r => setTimeout(r, 20));
     expect(JSON.parse(zostaw()).user.id).toBe('B');
+  });
+
+  it('wygasły token i wiszące odświeżenie: serwer dostaje tylko token wylogowanego, nigdy następnej osoby', async () => {
+    const tokenA = JSON.parse(zostaw()).access_token;
+    const wygasla = sesja('A', -60);
+    localStorage.setItem(KLUCZ, JSON.stringify(wygasla));
+    let zwolnij;
+    serwer.mockImplementation(async (url) => (url.includes('/token')
+      ? new Promise(ok => { zwolnij = ok; })
+      : odpowiedz(204)));
+    const odswiezenie = supabase.auth.getSession(); // trwa w chwili kliknięcia
+    await vi.waitFor(() => expect(zwolnij).toBeTypeOf('function'));
+    let koniec;
+    act(() => { koniec = auth.logout(); });
+    wylogowanyDoCzysta();
+    await act(() => koniec);
+
+    const b = sesja('B');
+    localStorage.setItem(KLUCZ, JSON.stringify(b));
+    await act(async () => { zwolnij(odpowiedz(200, sesja('A'))); await odswiezenie; });
+    await new Promise(r => setTimeout(r, 20));
+    const wylogowania = serwer.mock.calls.filter(([url]) => url.includes('/logout'));
+    expect(wylogowania).toHaveLength(1);
+    expect(new Headers(wylogowania[0][1].headers).get('authorization')).toBe(`Bearer ${tokenA}`);
+    expect(JSON.parse(zostaw()).access_token).toBe(b.access_token);
   });
 
   it('odświeżenie tokenu, które kończy się po wylogowaniu, nie odtwarza sesji', async () => {

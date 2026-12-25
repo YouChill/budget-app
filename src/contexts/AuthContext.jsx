@@ -1,8 +1,8 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { clearProfileCache } from '../services/api';
 import { usunOperacjeUzytkownika } from '../services/offlineQueue';
 import { supabase } from '../lib/supabase';
-import { usunSesjeZUrzadzenia, wylogujNaSerwerze } from '../lib/wylogowanie';
+import { uniewaznijNaSerwerze, usunSesjeZUrzadzenia } from '../lib/wylogowanie';
 
 const AuthContext = createContext(null);
 
@@ -40,8 +40,6 @@ export function AuthProvider({ children }) {
   const [sessionExpired, setSessionExpired] = useState(false);
   const [infoMessage, setInfoMessage] = useState(null);
   const [isRecoveringPassword, setIsRecoveringPassword] = useState(false);
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
-  const wylogowanieRef = useRef(false);
 
   useEffect(() => {
     // Supabase puts the recovery token in the URL hash; detect it before the
@@ -147,25 +145,19 @@ export function AuthProvider({ children }) {
 
   const user = useMemo(() => normalizeUser(session?.user), [session]);
 
-  // „Wyloguj" zawsze kończy się wylogowaniem tego urządzenia (#200): najpierw
-  // serwer, a gdy nie odpowiada — tylko lokalnie. O tym, co przepadnie,
-  // uprzedza wcześniej Aplikacja.
+  // „Wyloguj" od razu wylogowuje to urządzenie (#200): wszystko, co jest na nim,
+  // znika przed pierwszym `await`. Serwer dowiaduje się w tle. O tym, co
+  // przepadnie, uprzedza wcześniej Aplikacja.
   const userId = user?.id;
+  const token = session?.access_token;
   const logout = useCallback(async () => {
-    if (wylogowanieRef.current) return;
-    wylogowanieRef.current = true;
-    setIsLoggingOut(true);
-    try {
-      await wylogujNaSerwerze();
-      if (userId) usunOperacjeUzytkownika(userId);
-      wyczyscDaneKarty();
-      setSession(null);
-      await usunSesjeZUrzadzenia();
-    } finally {
-      wylogowanieRef.current = false;
-      setIsLoggingOut(false);
-    }
-  }, [userId]);
+    if (userId) usunOperacjeUzytkownika(userId);
+    wyczyscDaneKarty();
+    setSession(null);
+    const lokalnie = usunSesjeZUrzadzenia();
+    uniewaznijNaSerwerze(token);
+    await lokalnie;
+  }, [userId, token]);
 
   // Wygaśnięcie sesji: niewysłane zmiany offline zostają do ponownego zalogowania.
   useEffect(() => {
@@ -188,7 +180,6 @@ export function AuthProvider({ children }) {
     setInfoMessage,
     sessionExpired,
     isRecoveringPassword,
-    isLoggingOut,
     signIn,
     signUp,
     resetPassword,
