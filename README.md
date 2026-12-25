@@ -217,6 +217,7 @@ budget-app/
 │   │   └── AuthContext.jsx      # Kontekst autoryzacji (JWT)
 │   ├── hooks/
 │   │   ├── useMonthlyData.js    # Dane miesiąca (transakcje, kategorie, osoby)
+│   │   ├── useDaneOkresu.js     # Pobieranie danych okresu odporne na kolejność odpowiedzi
 │   │   ├── useTransactionActions.js # Dodawanie/edycja/usuwanie + kolejka offline
 │   │   ├── useTransactionFilters.js # Wyszukiwanie, filtr kategorii, grupy dni
 │   │   ├── useRealtimeSync.js   # Subskrypcje realtime Supabase
