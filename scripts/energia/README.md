@@ -123,6 +123,7 @@ Tauron i Panasonic nie udostępniają oficjalnego API, więc po zmianach na ich 
 | `konto Panasonic widzi 0 pomp` | udostępnij pompę temu kontu w aplikacji |
 | `Brak danych logowania w pęku kluczy` | `python -m energia setup` |
 | `brak biblioteki …` | `pip install -r requirements-lock.txt` |
+| `Open-Meteo: wyczerpany dzienny limit zapytań` | spróbuj jutro; pozostałe źródła się zapisały |
 | `brak współrzędnych domu` | krok 1 pierwszego uruchomienia |
 | `nie oddał żadnych odczytów za: …` | reszta zakresu się zapisała; spróbuj później z `--od` i pierwszą z podanych dat |
 | `wierszy z pustym statusem` | nic się nie zapisało; wyeksportuj dane ponownie albo zgłoś błąd |
@@ -152,7 +153,7 @@ folder. Dla pompy zadziała plik w formacie `aquarea_dzienne.csv`.
 |---|---|
 | `--dry-run` | loguje się i pobiera, ale nic nie zapisuje i nie przenosi plików |
 | `--zrodlo` | jedno lub kilka z: `csv`, `elicznik`, `aquarea`, `pogoda` |
-| `--od`, `--do` | własny zakres (RRRR-MM-DD); domyślnie ostatni dzień z danymi minus 3 dni (wyjątki niżej) … wczoraj |
+| `--od`, `--do` | własny zakres (RRRR-MM-DD); domyślnie ostatni dzień z danymi minus 3 dni, dla pogody 14 (wyjątki niżej) … wczoraj |
 | `--raport` | raport także do pliku (nadpisuje poprzedni) |
 
 - Reguły danych są te same co w imporcie ([niżej](#reguły-danych-166)); eLicznik i ręczny CSV czyta ten sam parser.
@@ -164,7 +165,10 @@ folder. Dla pompy zadziała plik w formacie `aquarea_dzienne.csv`.
 - **Szacunki i braki w eLiczniku:** pobieranie cofa się do najstarszego szacunku lub brakującej godziny z ostatnich
   60 dni, żeby podmienić je na odczyt. Starsze tylko przez `--od`. Raport podaje w linii „Zakres”, skąd wynika data początku.
 - eLicznik: jedno logowanie, okna po 31 dni. Brak kolumny lub wartości „Status” = błąd źródła, bez zapisu.
-- Pogoda: ERA5 z kilkudniowym opóźnieniem, od 1 stycznia roku z pola `data_uruchomienia` w `[inwestycja]` (bez niego: od
+- Pogoda: domyślny model Open-Meteo, ten sam co w arkuszu (zapytanie bez parametru `models`). Ostatnie 14 dni jest
+  pobierane ponownie, więc późniejsze korekty modelu i spóźnione dni wchodzą same; `zmienione` większe od zera przy pogodzie
+  jest wtedy prawidłowe.
+- Zakres pogody: od 1 stycznia roku z pola `data_uruchomienia` w `[inwestycja]` (bez niego: od
   początku danych licznika). Brakujący początek uzupełnia się sam, także gdy nowsze dni są już w bazie.
 - Hasła, loginy i współrzędne są w raporcie zasłaniane. Raport zawiera Twoje zużycie, więc trzymaj go w `dane/`.
 

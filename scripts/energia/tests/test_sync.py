@@ -1,3 +1,4 @@
+import json
 import logging
 import shlex
 from datetime import date, timedelta
@@ -107,7 +108,7 @@ def test_pelna_synchronizacja_i_idempotencja(swiat):
     w = t["pogoda_dzienna"]["2030-01-01"]
     assert (D(w["naslonecznienie_kwh_m2"]), D(w["temp_sr_c"])) == (D("1.00"), D("1.3"))  # 3,6 MJ/m² = 1 kWh/m²
     q = swiat.meteo.zapytania[0]
-    assert (q["latitude"], q["longitude"], q["models"]) == ("52.12", "21.99", "era5")
+    assert (q["latitude"], q["longitude"]) == ("52.12", "21.99") and "models" not in q  # model domyślny (#208)
     assert {w["zrodlo"] for w in swiat.licznik(WCZORAJ)} == {"elicznik_api"}
     assert {w["zrodlo"] for w in swiat.licznik(date(2030, 1, 8))} == {"elicznik_csv"}  # bez zmian = bez zapisu
 
@@ -127,7 +128,7 @@ def test_pogoda_od_roku_uruchomienia_i_uzupelnia_poczatek(swiat):
     assert min(t) == "2028-01-01" and len(t) == 366 + 365 + 14
     # potem już tylko zakładka
     kod, out = swiat.uruchom("--zrodlo", "pogoda")
-    assert "Zakres: 2030-01-11 … 2030-01-19 (początek: ostatni dzień z danymi 2030-01-14 minus 3 dni)" in out
+    assert "Zakres: 2029-12-31 … 2030-01-19 (początek: ostatni dzień z danymi 2030-01-14 minus 14 dni)" in out
     swiat.baza.tabele["licznik_godzinowy"].clear()
     t.clear()
     assert swiat.uruchom("--zrodlo", "pogoda")[0] == 0 and min(t) == "2028-01-01"  # nie wymaga licznika
@@ -572,6 +573,49 @@ def test_pogoda_zmiana_jednostki_i_blad(monkeypatch):
         pogoda.pobierz("1", "2", DZIS, DZIS, odp(200, {"daily": {}, "daily_units": dict.fromkeys(pogoda.JEDNOSTKI, "°F")}))
     with pytest.raises(pogoda.BladZrodla, match="HTTP 400 za dużo"):
         pogoda.pobierz("1", "2", DZIS, DZIS, odp(400, {"error": True, "reason": "za dużo"}))
+
+
+def test_pogoda_korekta_ostatnich_dni_a_null_nie_nadpisuje(swiat):
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": "2029-06-15"})
+    swiat.uruchom("--zrodlo", "pogoda")
+    t = swiat.baza.tabele["pogoda_dzienna"]
+    odpowiedz = swiat.meteo
+
+    def skorygowana(r):
+        d = json.loads(odpowiedz(r).content)
+        i = d["daily"]["time"].index("2029-12-31")  # najstarszy dzień zakładki
+        d["daily"]["temperature_2m_mean"][i] = -7.0
+        i = d["daily"]["time"].index("2030-01-13")
+        d["daily"]["temperature_2m_mean"][i] = 2.0
+        d["daily"]["shortwave_radiation_sum"][i] = None
+        for k in pogoda.KOLUMNY:  # dzień, który nagle zniknął z archiwum
+            d["daily"][k][i - 1] = None
+        return httpx.Response(200, json=d)
+
+    swiat.meteo = skorygowana
+    kod, out = swiat.uruchom("--zrodlo", "pogoda")
+    assert kod == 0 and "nowe 0, zmienione 2" in out
+    assert D(t["2029-12-31"]["temp_sr_c"]) == -7
+    assert (D(t["2030-01-13"]["temp_sr_c"]), D(t["2030-01-13"]["naslonecznienie_kwh_m2"])) == (2, 1)
+    assert D(t["2030-01-12"]["temp_sr_c"]) == D("1.3")
+
+
+@pytest.mark.parametrize("tresc", [
+    {"json": {"error": True, "reason": "Daily API request limit exceeded. Please try again tomorrow."}},
+    {"text": "<html>Too Many Requests</html>"},
+])
+def test_pogoda_limit_zapytan_bez_ponawiania(swiat, tresc):
+    proby = []
+
+    def limit(r):
+        proby.append(r)
+        return httpx.Response(429, **tresc)
+
+    swiat.meteo = limit
+    kod, out = swiat.uruchom()
+    assert kod == 1 and len(proby) == 1 and "WYNIK: BŁĄD W ŹRÓDŁACH: Open-Meteo\n" in out
+    assert "wyczerpany dzienny limit zapytań (HTTP 429) — spróbuj jutro" in out
+    assert {x for x, _ in swiat.baza.zapisy} == {"licznik_godzinowy", "pompa_dzienna"}
 
 
 def test_setup_zapisuje_tylko_podane_konta(monkeypatch, capsys):

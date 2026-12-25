@@ -1,8 +1,8 @@
 """Synchronizacja modułu Prąd (#167): `python -m energia sync`.
 
 Kolejność: pliki CSV z dane/wejscie → eLicznik → Aquarea → Open-Meteo. Każde źródło
-osobno: awaria jednego nie blokuje reszty. Zakres: od (ostatni dzień z danymi − 3 dni)
-do wczoraj; eLicznik cofa się do najstarszego szacunku lub braku z 60 dni, pogoda uzupełnia okres
+osobno: awaria jednego nie blokuje reszty. Zakres: od (ostatni dzień z danymi − 3 dni,
+pogoda − 14 dni) do wczoraj; eLicznik cofa się do najstarszego szacunku lub braku z 60 dni, pogoda uzupełnia okres
 od początku roku uruchomienia instalacji. Zapis jako zalogowany użytkownik (RLS), tylko wiersze nowe i zmienione.
 
 Ostatnia linia: WYNIK: OK | BŁĄD W ŹRÓDŁACH: … | BŁĄD. Kod wyjścia: 0 = w porządku,
@@ -29,7 +29,10 @@ from .wyjscie import Parser, Wyjscie
 from .zrodla import BladZrodla
 
 DZIEN = timedelta(days=1)
-ZAKLADKA = 3          # dni pobieranych ponownie (Tauron zamienia szacunki na odczyty)
+# Dni pobierane ponownie. eLicznik, pompa: 3 (Tauron zamienia szacunki na odczyty). Pogoda: 14, bo
+# domyślny model Open-Meteo może korygować ostatnie dni: źródła archiwum dochodzą z opóźnieniem
+# 2–5 dni, reszta to zapas. Dzień przestaje być pobierany dopiero, gdy w chwili pobrania miał ponad 14 dni.
+ZAKLADKI = {"elicznik": 3, "aquarea": 3, "pogoda": 14}
 OKNO_POPRAWEK = 60    # dni wstecz, z których szacunki i braki są pobierane ponownie
 OKNO_BRAKOW = 90      # dni wstecz, w których raport szuka braków
 DANE = Path(__file__).resolve().parents[1] / "dane"
@@ -93,12 +96,14 @@ class Przebieg:
                 return start, powod + (f"; w bazie pogoda jest dopiero od {pierwszy}" if pierwszy else "")
         if not ostatni:
             raise BladZrodla(IMPORT_NAJPIERW)
-        zakladka = min(ostatni, self.do) - ZAKLADKA * DZIEN
+        zakladka = min(ostatni, self.do) - ZAKLADKI[zrodlo] * DZIEN
         if zrodlo == "elicznik":
             do_poprawy = self._najstarszy_do_poprawy()
             if do_poprawy and do_poprawy[0] < zakladka:
                 return do_poprawy
-        return zakladka, f"ostatni dzień z danymi {ostatni} minus {ZAKLADKA} dni"
+        elif zrodlo == "pogoda" and pierwszy and zakladka < pierwszy <= self.do:
+            return pierwszy, "początek pogody w bazie"  # świeża baza: nie dokładać dni sprzed początku
+        return zakladka, f"ostatni dzień z danymi {ostatni} minus {ZAKLADKI[zrodlo]} dni"
 
     def _najstarszy_do_poprawy(self) -> tuple[date, str] | None:
         """Najstarsza doba z ostatnich 60 dni z szacunkiem albo brakiem odczytu (NULL lub brak
@@ -333,7 +338,7 @@ def argumenty(argv: list[str]) -> argparse.Namespace:
                formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     p.add_argument("--dry-run", action="store_true",
                    help="loguje się i pobiera dane, ale niczego nie zapisuje w bazie i nie przenosi plików")
-    p.add_argument("--od", type=data, help="pobierz od tego dnia (RRRR-MM-DD) zamiast od ostatniego w bazie minus 3 dni")
+    p.add_argument("--od", type=data, help="pobierz od tego dnia (RRRR-MM-DD) zamiast od ostatniego w bazie minus 3 dni (pogoda: 14)")
     p.add_argument("--do", type=data, help="pobierz do tego dnia (domyślnie i najpóźniej: wczoraj)")
     p.add_argument("--zrodlo", choices=list(NAZWY), nargs="+", default=list(NAZWY), help="tylko wybrane źródła")
     p.add_argument("--raport", type=Path, help="zapisz raport także do tego pliku (nadpisuje)")

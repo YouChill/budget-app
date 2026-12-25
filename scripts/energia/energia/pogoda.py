@@ -1,7 +1,10 @@
-"""Pogoda dzienna z archiwum Open-Meteo (ERA5), bez logowania (#167).
+"""Pogoda dzienna z archiwum Open-Meteo, bez logowania (#167).
 
-Archiwum ma kilka dni opóźnienia: brakujące ostatnie dni przychodzą jako null
-i są pomijane — dociągnie je następne uruchomienie.
+Model domyślny: zapytanie celowo bez parametru `models`, tak jak w arkuszu, z którego
+pochodzi historia w bazie (decyzja właściciela 2026-12-25, #208). Inny model wymieszałby dane.
+
+Ostatnie dni mogą przyjść jako null (są pomijane) albo zostać później skorygowane —
+jedno i drugie załatwia zakładka przy następnym uruchomieniu (`sync.ZAKLADKI`).
 """
 from __future__ import annotations
 
@@ -17,7 +20,6 @@ from .pliki import BladFormatu
 from .zrodla import BladZrodla, cisza
 
 ADRES = "https://archive-api.open-meteo.com/v1/archive"
-MODEL = "era5"
 KOLUMNY = {"temperature_2m_mean": "temp_sr_c", "temperature_2m_min": "temp_min_c",
            "temperature_2m_max": "temp_max_c", "shortwave_radiation_sum": "naslonecznienie_kwh_m2"}
 JEDNOSTKI = {"temperature_2m_mean": "°C", "temperature_2m_min": "°C", "temperature_2m_max": "°C",
@@ -32,7 +34,7 @@ class WynikPogody:
 
 
 def wspolrzedna(x) -> str:
-    """Dwa miejsca po przecinku (ok. 1 km): siatka ERA5 ma ok. 25 km, dokładny adres jest zbędny."""
+    """Dwa miejsca po przecinku (ok. 1 km): siatka modelu ma od kilku do ok. 25 km, dokładny adres jest zbędny."""
     return f"{Decimal(str(x)):.2f}"
 
 
@@ -67,11 +69,13 @@ def pobierz(szer: str, dl: str, od: date, do: date, transport: httpx.BaseTranspo
         with cisza("httpx", "httpcore"), httpx.Client(transport=transport, timeout=60) as http:
             r = http.get(ADRES, params={
                 "latitude": szer, "longitude": dl, "start_date": od.isoformat(), "end_date": do.isoformat(),
-                "daily": ",".join(KOLUMNY), "timezone": STREFA, "models": MODEL})
+                "daily": ",".join(KOLUMNY), "timezone": STREFA})
     except httpx.TimeoutException as e:
         raise BladZrodla("Open-Meteo nie odpowiedziało na czas — spróbuj później") from e
     except httpx.HTTPError as e:
         raise BladZrodla(f"brak połączenia z Open-Meteo ({type(e).__name__}) — sprawdź internet") from e
+    if r.status_code == 429:  # przed odczytem treści: bywa nie-JSON; bez ponawiania, limit liczy też próby
+        raise BladZrodla("Open-Meteo: wyczerpany dzienny limit zapytań (HTTP 429) — spróbuj jutro")
     try:
         dane = r.json()
     except ValueError as e:
