@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "test": "vitest",
-    "test:run": "vitest run"
+    "test:run": "vitest run",
+    "energia:sync": "cd scripts/energia && .venv/bin/python -m energia sync"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",

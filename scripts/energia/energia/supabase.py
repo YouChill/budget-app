@@ -78,8 +78,10 @@ class Klient:
             raise BladSupabase("logowanie do Supabase nieudane — sprawdź email/hasło (`python -m energia setup`)")
         _sprawdz(r, "logowanie")
         dane = self._tresc(r, "logowanie")
-        self.token = dane["access_token"]
-        self.user_id = dane["user"]["id"]
+        try:
+            self.token, self.user_id = dane["access_token"], dane["user"]["id"]
+        except (KeyError, TypeError) as e:
+            raise BladSupabase("logowanie: odpowiedź bez tokenu użytkownika — sprawdź adres Supabase w .env") from e
         self.http.headers["Authorization"] = f"Bearer {self.token}"
         r = _sprawdz(self._wyslij("GET", "/rest/v1/profiles", "odczyt profilu",
                                   params={"select": "household_id", "id": f"eq.{self.user_id}"}), "odczyt profilu")
@@ -96,6 +98,25 @@ class Klient:
         if prefer:
             h["Prefer"] = prefer
         return h
+
+    def pobierz(self, tabela: str, kolumny: str, filtry: list[tuple[str, str]] | None = None,
+                sortuj: str | None = None, limit: int | None = None) -> list[dict]:
+        """Wiersze jako słowniki (liczby jako Decimal). Bez `limit` — wszystkie strony:
+        PostgREST obcina odpowiedź do max_rows, więc czytamy aż do pustej strony."""
+        wynik: list[dict] = []
+        while True:
+            parametry = [("select", kolumny), *(filtry or []), ("limit", str(limit or PACZKA)), ("offset", str(len(wynik)))]
+            if sortuj:
+                parametry.append(("order", sortuj))
+            r = _sprawdz(self._wyslij("GET", f"/rest/v1/{tabela}", f"odczyt {tabela}", params=parametry,
+                                      headers=self._naglowki()), f"odczyt {tabela}")
+            try:
+                strona = json.loads(r.text, parse_float=Decimal)
+            except ValueError as e:
+                raise BladSupabase(f"odczyt {tabela}: odpowiedź to nie JSON") from e
+            wynik += strona
+            if limit or not strona:
+                return wynik
 
     def policz(self, tabela: str) -> int:
         r = _sprawdz(self._wyslij("GET", f"/rest/v1/{tabela}", f"liczenie {tabela}",

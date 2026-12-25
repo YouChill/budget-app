@@ -1,14 +1,172 @@
-# Moduł Prąd — import historii (#166)
+# Moduł Prąd — import historii (#166) i synchronizacja (#167)
+
+- **Co tydzień lub miesiąc:** [synchronizacja](#moduł-prąd-synchronizacja) (`python -m energia sync`).
+- **Raz, na początku:** [import historii](#instrukcja-krok-po-kroku-mac).
 
 Jednorazowe załadowanie historii do schematu `energia`: licznik godzinowy
 (eLicznik od 03.2022), pompa ciepła (Aquarea od 01.2023), odczyty miesięczne
 2019 – 03.2022 i parametry (taryfy, faktury, inwestycja, ceny węgla, instalacja,
-zmiany ustawień). Te same parsery wykorzysta `energia sync` (#167) w ścieżce
-awaryjnej CSV.
+zmiany ustawień). Tych samych parserów używa `energia sync`.
 
 > **Repo jest publiczne.** Pliki z danymi trzymaj wyłącznie w
 > `scripts/energia/dane/` (cały katalog i pliki `*.csv`/`*.jsonl` w `scripts/energia/`
 > są w `.gitignore`). W `tests/fixtures/` są tylko liczby syntetyczne.
+
+## Moduł Prąd: synchronizacja
+
+Jedno polecenie dociąga nowe dane z eLicznika Tauron, Aquarea Smart Cloud i Open-Meteo. Uruchamiasz je
+ręcznie na Macu, np. raz w tygodniu lub miesiącu. Najpierw musi być zrobiony [import historii](#instrukcja-krok-po-kroku-mac).
+
+### Pierwsze uruchomienie
+
+Idź po kolei i przejdź dalej dopiero, gdy krok się powiedzie. Kroki 4–6 łączą się z usługami, ale **niczego nie zapisują**.
+
+1. **Import historii.** Zrób go [według instrukcji](#instrukcja-krok-po-kroku-mac) do końca. W `dane/parametry.toml`,
+   w sekcji `[inwestycja]`, usuń znak `#` przed `szer_geo` i `dl_geo` i wpisz współrzędne domu (potrzebne do pogody; do
+   Open-Meteo trafiają zaokrąglone do ok. 1 km). Jeśli import jest już zrobiony, a współrzędnych brakuje, uzupełnij plik i wykonaj:
+
+   ```bash
+   python import_historii.py --parametry dane/parametry.toml
+   ```
+
+2. **Biblioteki.** W katalogu skryptu, z włączonym środowiskiem (ramka w [kroku 2](#2-python)):
+
+   ```bash
+   pip install -r requirements-lock.txt
+   ```
+
+3. **Hasła.** Skrypt pyta po kolei o Supabase, Tauron i Panasonic; samym Enterem pomijasz konto, którego nie
+   zmieniasz. Hasła nie widać przy wpisywaniu.
+
+   ```bash
+   python -m energia setup
+   ```
+
+   - **Tauron:** login i hasło do [eLicznika](https://elicznik.tauron-dystrybucja.pl).
+   - **Panasonic:** najlepiej osobne konto, któremu udostępnisz pompę w aplikacji Panasonic. Logowanie skryptu
+     na Twoje główne konto może wylogować aplikację w telefonie.
+
+4. **Próba: pogoda** (bez hasła do zewnętrznej usługi, sprawdza też połączenie z bazą):
+
+   ```bash
+   python -m energia sync --dry-run --zrodlo pogoda
+   ```
+
+5. **Próba: eLicznik. Tylko jedna.** Przy błędzie logowania **nie powtarzaj polecenia**: najpierw zaloguj się na stronie
+   eLicznika w przeglądarce, bo Tauron może zablokować konto po kilku nieudanych próbach.
+
+   ```bash
+   python -m energia sync --dry-run --zrodlo elicznik
+   ```
+
+   Porównaj sumę z jednego miesiąca lub kilku dni ze stroną Taurona.
+
+6. **Próba: pompa.**
+
+   ```bash
+   python -m energia sync --dry-run --zrodlo aquarea
+   ```
+
+   W linii „Do zapisu (dry-run)” powinno być **`zmienione 0`**: dni pobrane ponownie zgadzają się z importem.
+   Jeśli jest inna liczba, nie przechodź do kroku 7, tylko zgłoś to razem z raportem (doby mogą być przesunięte).
+
+7. **Pełna synchronizacja:**
+
+   ```bash
+   python -m energia sync
+   ```
+
+8. **Kontrola.** Uruchom to samo jeszcze raz. Przy każdym źródle powinno być `nowe 0, zmienione 0`:
+
+   ```bash
+   python -m energia sync
+   ```
+
+### Synchronizacja
+
+```bash
+python -m energia sync
+```
+
+Raport z ekranu możesz też zapisać do pliku:
+
+```bash
+python -m energia sync --raport dane/raport_sync.txt
+```
+
+Z folderu `budget-app` działa również `npm run energia:sync` (bez włączania środowiska).
+
+| Ostatnia linia | Kod | Co zrobić |
+|---|---|---|
+| `WYNIK: OK` | 0 | nic, dane są w bazie |
+| `WYNIK: BŁĄD W ŹRÓDŁACH: …` | 1 | wymienione źródło zawiodło, pozostałe się zapisały; przyczyna jest w „Podsumowaniu” |
+| `WYNIK: BŁĄD` | 2 lub 3 | przeczytaj linię „BŁĄD” wyżej (konfiguracja, logowanie do Supabase, przerwanie), popraw i powtórz |
+
+Polecenie można powtarzać: drugie uruchomienie nie dodaje wierszy. Gdy nie ma linii `WYNIK`, skrypt nie
+dobiegł do końca — uruchom go ponownie.
+
+Sekcja „Braki w bazie” pokazuje dni bez danych z ostatnich 90 dni (albo z całego pobieranego zakresu, jeśli jest dłuższy) i gotowe polecenie do ponownej próby, np.:
+
+```bash
+python -m energia sync --zrodlo elicznik --od 2026-12-01
+```
+
+### Gdy pobieranie nie działa
+
+Tauron i Panasonic nie udostępniają oficjalnego API, więc po zmianach na ich stronach pobieranie może przestać działać.
+
+| Komunikat | Co zrobić |
+|---|---|
+| `logowanie do eLicznika nieudane` | zaloguj się w przeglądarce; jeśli działa, `python -m energia setup tauron`. Nie próbuj wiele razy pod rząd, Tauron może zablokować konto |
+| `Tauron czasowo zablokował dostęp` | odczekaj kilka godzin |
+| `logowanie do Panasonic nieudane` / `przerwane w nieznanym kroku` | zaloguj się tym kontem w aplikacji Panasonic, zaakceptuj regulamin; konto z kodem SMS (2FA) nie zadziała. Potem `python -m energia setup panasonic` |
+| `konto Panasonic widzi 0 pomp` | udostępnij pompę temu kontu w aplikacji |
+| `Brak danych logowania w pęku kluczy` | `python -m energia setup` |
+| `brak biblioteki …` | `pip install -r requirements-lock.txt` |
+| `brak współrzędnych domu` | krok 1 pierwszego uruchomienia |
+| `nie oddał żadnych odczytów za: …` | reszta zakresu się zapisała; spróbuj później z `--od` i pierwszą z podanych dat |
+| `wierszy z pustym statusem` | nic się nie zapisało; wyeksportuj dane ponownie albo zgłoś błąd |
+| `CSV z innymi kolumnami` / `zamiast CSV` | użyj ręcznego pliku (niżej) i zgłoś błąd |
+
+**Ręczny plik CSV.** Wyeksportuj dane ze strony eLicznika (CSV, godzinowo, wszystkie cztery rodzaje energii), utwórz
+folder i przenieś do niego plik bez zmiany treści:
+
+```bash
+mkdir -p dane/wejscie
+```
+
+```bash
+open dane/wejscie
+```
+
+```bash
+python -m energia sync --zrodlo csv
+```
+
+Wczytany plik trafia do `dane/przetworzone/`, a błędny zostaje w `dane/wejscie/`. Zwykłe `energia sync` też sprawdza ten
+folder. Dla pompy zadziała plik w formacie `aquarea_dzienne.csv`.
+
+### Opcje i reguły
+
+| Opcja | Znaczenie |
+|---|---|
+| `--dry-run` | loguje się i pobiera, ale nic nie zapisuje i nie przenosi plików |
+| `--zrodlo` | jedno lub kilka z: `csv`, `elicznik`, `aquarea`, `pogoda` |
+| `--od`, `--do` | własny zakres (RRRR-MM-DD); domyślnie ostatni dzień z danymi minus 3 dni (wyjątki niżej) … wczoraj |
+| `--raport` | raport także do pliku (nadpisuje poprzedni) |
+
+- Reguły danych są te same co w imporcie ([niżej](#reguły-danych-166)); eLicznik i ręczny CSV czyta ten sam parser.
+- **Lepsze dane zostają:** NULL i same zera nie nadpisują wartości w bazie, a szacunek nie nadpisuje odczytu.
+  Prawdziwy odczyt nadpisuje szacunek i zdejmuje jego flagę, także nadaną z arkusza.
+- Godzina, w której wszystkie cztery wartości eLicznika są zerem, to brak odczytu (NULL): świeża doba bywa gotowa tylko
+  częściowo. Import historii takie pojedyncze zera zostawia.
+- Wiersze bez odczytu nie przesuwają początku zakresu, więc spóźnione dane dociągną się same.
+- **Szacunki i braki w eLiczniku:** pobieranie cofa się do najstarszego szacunku lub brakującej godziny z ostatnich
+  60 dni, żeby podmienić je na odczyt. Starsze tylko przez `--od`. Raport podaje w linii „Zakres”, skąd wynika data początku.
+- eLicznik: jedno logowanie, okna po 31 dni. Brak kolumny lub wartości „Status” = błąd źródła, bez zapisu.
+- Pogoda: ERA5 z kilkudniowym opóźnieniem, od 1 stycznia roku z pola `data_uruchomienia` w `[inwestycja]` (bez niego: od
+  początku danych licznika). Brakujący początek uzupełnia się sam, także gdy nowsze dni są już w bazie.
+- Hasła, loginy i współrzędne są w raporcie zasłaniane. Raport zawiera Twoje zużycie, więc trzymaj go w `dane/`.
 
 ## Instrukcja krok po kroku (Mac)
 
@@ -69,7 +227,7 @@ source .venv/bin/activate
 ```
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-lock.txt
 ```
 
 Na początku wiersza widać teraz `(.venv)`.
@@ -109,7 +267,7 @@ Zapisz w pęku kluczy macOS email i hasło, którymi logujesz się do aplikacji 
 (hasło nie pokazuje się przy wpisywaniu):
 
 ```bash
-python -m energia setup
+python -m energia setup supabase
 ```
 
 Hasło nie trafia do `.env` ani do raportu. Zmiana hasła: to samo polecenie jeszcze raz.
@@ -156,7 +314,8 @@ open -e dane/parametry.toml
 ```
 
 Przepisz liczby z arkusza według komentarzy w pliku i zapisz. Wartości w szablonie są
-przykładowe — zastąp wszystkie, a niepotrzebne sekcje usuń.
+przykładowe — zastąp wszystkie, a niepotrzebne sekcje usuń. Import odrzuca plik, w którym zostały
+wartości z szablonu (daty z 2000 r., numer `XX/0000/0000`, `…`, zerowe ceny lub współrzędne).
 
 ### 6. Dry-run: sprawdzenie bez zapisu
 
@@ -179,6 +338,7 @@ Patrz na **ostatnią linię**:
 |---|---|
 | `WYNIK: OK` | sprawdź jeszcze, czy wyżej jest „Adres i klucz anon Supabase: znalezione”, i przejdź do kroku 7 |
 | `WYNIK: ROZBIEŻNOŚCI: N` | nie importuj; szukaj w raporcie „rozbieżności”, „ROZBIEŻNOŚĆ” i „BŁĘDNE DOBY” |
+| `WYNIK: ZAPISANO MIMO ROZBIEŻNOŚCI: N` | tylko przy imporcie z `--dopusc-…`: dane są w bazie, rozbieżności opisane w raporcie |
 | `WYNIK: BŁĄD` | przeczytaj linię powyżej (`BRAK PLIKU` albo `BŁĄD FORMATU` z nazwą pliku i numerem wiersza), popraw i powtórz |
 
 ### 7. Import
@@ -280,8 +440,8 @@ albo dodanie.
   `licznik` — założenie do potwierdzenia; raport wypisuje wszystkie statusy z liczbą wierszy.
 - Szacunek dla godzin **bez surowego eksportu** (`--szacunki-z-arkusza`): arkusz podaje tylko
   liczbę godzin szacowanych na dobę (całkowitą, 0–25), nie wiadomo których, więc każda liczba > 0 oznacza całą
-  dobę. Doby z liczbą mniejszą niż liczba godzin w imporcie raport wypisuje jako „oznaczone
-  z nadmiarem”, z liczbą z arkusza. Godziny z surowych eksportów zachowują status z eksportu.
+  dobę. Doby z liczbą mniejszą niż liczba godzin w imporcie raport wypisuje jako „częściowe”:
+  liczba z arkusza i liczba godzin faktycznie oznaczonych. Godziny z surowych eksportów zachowują status z eksportu.
   Doby z szacunkiem w arkuszu, których nie ma w imporcie, są wypisane w raporcie. Bez tej
   opcji godziny spoza surowych eksportów mają `szacunek = false`.
 - Aquarea: wiersze przed 25.01.2023 pomijane; dni po ostatnim dniu z danymi i po `--aquarea-do`

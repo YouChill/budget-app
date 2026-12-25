@@ -62,6 +62,13 @@ def test_zle_haslo_i_brak_gospodarstwa():
         klient(Atrapa(profil=False))
 
 
+@pytest.mark.parametrize("tresc", [{}, {"access_token": "T"}, []])
+def test_logowanie_200_bez_tokenu(tresc):
+    k = Klient(URL, "anon", transport=httpx.MockTransport(lambda r: httpx.Response(200, json=tresc)))
+    with pytest.raises(BladSupabase, match="bez tokenu"):
+        k.zaloguj("a@example.com", "haslo")
+
+
 def test_upsert_paczki_i_naglowki():
     a = Atrapa()
     k = klient(a)

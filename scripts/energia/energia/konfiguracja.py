@@ -9,6 +9,11 @@ from pathlib import Path
 USLUGA = "budget-app-energia"
 KLUCZ_EMAIL = "supabase_email"
 KLUCZ_HASLO = "supabase_haslo"
+KONTA = {  # konto → (opis przy pytaniu o login, klucz loginu, klucz hasła)
+    "supabase": ("Email użytkownika aplikacji Budżet (Supabase)", KLUCZ_EMAIL, KLUCZ_HASLO),
+    "tauron": ("Login do eLicznika Tauron", "tauron_login", "tauron_haslo"),
+    "panasonic": ("Email konta Panasonic (Aquarea Smart Cloud)", "panasonic_login", "panasonic_haslo"),
+}
 
 KORZEN_REPO = Path(__file__).resolve().parents[3]
 
@@ -50,27 +55,37 @@ def adres_i_klucz(env: dict[str, str] | None = None, plik_env: Path | None = Non
     return url, klucz
 
 
-def dane_logowania() -> tuple[str, str]:
+def dane_logowania(konto: str = "supabase") -> tuple[str, str]:
+    _, klucz_loginu, klucz_hasla = KONTA[konto]
     import keyring
     import keyring.errors
     try:
-        email = keyring.get_password(USLUGA, KLUCZ_EMAIL)
-        haslo = keyring.get_password(USLUGA, KLUCZ_HASLO)
+        email = keyring.get_password(USLUGA, klucz_loginu)
+        haslo = keyring.get_password(USLUGA, klucz_hasla)
     except keyring.errors.KeyringError as e:
         raise SystemExit(f"Nie da się odczytać pęku kluczy ({e}) — odblokuj go i zezwól Pythonowi na dostęp.") from e
     if not email or not haslo:
-        raise SystemExit("Brak danych logowania w pęku kluczy — uruchom: python -m energia setup")
+        raise SystemExit(f"Brak danych logowania w pęku kluczy ({konto}) — uruchom: python -m energia setup {konto}")
     return email, haslo
 
 
-def setup() -> None:
-    """Jednorazowo: email i hasło użytkownika aplikacji do pęku kluczy (#167 dopisze Tauron/Panasonic)."""
+def setup(konta: list[str] | None = None) -> None:
+    """Loginy i hasła do pęku kluczy. Pusty login = konto pominięte (zostaje to, co było)."""
     import getpass
     import keyring
-    email = input("Email użytkownika aplikacji (Supabase): ").strip()
-    haslo = getpass.getpass("Hasło (nie jest wyświetlane): ")
-    if not email or not haslo:
-        raise SystemExit("Przerwano — puste pole.")
-    keyring.set_password(USLUGA, KLUCZ_EMAIL, email)
-    keyring.set_password(USLUGA, KLUCZ_HASLO, haslo)
-    print(f"Zapisano w pęku kluczy (usługa „{USLUGA}”).")
+    import keyring.errors
+    for konto in konta or list(KONTA):
+        opis, klucz_loginu, klucz_hasla = KONTA[konto]
+        login = input(f"{opis} [Enter = pomiń]: ").strip()
+        if not login:
+            print("  pominięto")
+            continue
+        haslo = getpass.getpass("  Hasło (nie jest wyświetlane): ")
+        if not haslo:
+            raise SystemExit("Przerwano — puste hasło. Tego konta nie zapisano.")
+        try:
+            keyring.set_password(USLUGA, klucz_loginu, login)
+            keyring.set_password(USLUGA, klucz_hasla, haslo)
+        except keyring.errors.KeyringError as e:
+            raise SystemExit(f"Nie da się zapisać w pęku kluczy ({type(e).__name__}) — odblokuj go i powtórz.") from e
+        print(f"  zapisano w pęku kluczy (usługa „{USLUGA}”)")

@@ -17,15 +17,17 @@ Reguły (#166, doprecyzowane na danych):
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
-from datetime import date, timedelta
-from decimal import Decimal
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from .pliki import BladFormatu, data as parsuj_date, komorka, liczba, wczytaj_csv
+from .pliki import BladFormatu, TrescCsv, data as parsuj_date, komorka, liczba, wczytaj_csv
 
 DANE_OD = date(2023, 1, 25)
 DZIEN = timedelta(days=1)
+TEMP_BRAK = 126
 
 
 @dataclass
@@ -57,7 +59,7 @@ class WynikAquarea:
     bez_temperatury: list[date] = field(default_factory=list)  # dni z danymi pompy, ale bez temperatury
 
 
-def wczytaj_dzienne(sciezka: Path | str, do_dnia: date | None = None) -> WynikAquarea:
+def wczytaj_dzienne(sciezka: Path | str | TrescCsv, do_dnia: date | None = None) -> WynikAquarea:
     do_dnia = do_dnia or date.today() - timedelta(days=1)
     t = wczytaj_csv(sciezka)
     i_data = t.indeks("data")
@@ -81,7 +83,12 @@ def wczytaj_dzienne(sciezka: Path | str, do_dnia: date | None = None) -> WynikAq
     if wszystkie and all(d.temp_zewn is None for d in wszystkie):
         raise BladFormatu(f"{sciezka}: kolumna temperatury jest pusta we wszystkich wierszach — "
                           "bez niej nie da się odróżnić przerwy w chmurze od prawdziwego zera")
-    wszystkie.sort(key=lambda x: x.data)
+    return zastosuj_reguly(wszystkie, do_dnia)
+
+
+def zastosuj_reguly(wszystkie: list[Dzien], do_dnia: date) -> WynikAquarea:
+    """Reguły jakości danych z #166 — wspólne dla pliku i odpowiedzi API (#167)."""
+    wszystkie = sorted(wszystkie, key=lambda x: x.data)
     z_danymi = [d.data for d in wszystkie if d.ma_dane()]
     koniec = min(do_dnia, z_danymi[-1]) if z_danymi else do_dnia
     # puste dni z przyszłości (plik sięga poza dziś) to nie przerwa w chmurze
@@ -105,6 +112,44 @@ def wczytaj_dzienne(sciezka: Path | str, do_dnia: date | None = None) -> WynikAq
             wynik.bez_temperatury.append(dz.data)
         wynik.dni.append(dz)
     return wynik
+
+
+def z_odpowiedzi(rekordy: list[dict], do_dnia: date) -> WynikAquarea:
+    """Dzienne rekordy `historyDataList` z Aquarea Smart Cloud (tryb miesięczny, #167).
+
+    `dataTime` = RRRRMMDD; zużycie w kWh. Temperatura 126 to znacznik czujnika bez
+    odczytu, ujemne zużycie jest niemożliwe — oba → NULL.
+    """
+    for pole in ("dataTime", "heatConsumption", "tankConsumption", "outdoorTemp"):
+        if rekordy and not any(pole in r for r in rekordy):
+            raise BladFormatu(f"Aquarea: w odpowiedzi nie ma pola {pole} — Panasonic mógł zmienić API")
+    dni: dict[date, Dzien] = {}
+    for r in rekordy:
+        try:
+            d = datetime.strptime(re.sub(r"\D", "", str(r["dataTime"]))[:8], "%Y%m%d").date()
+            zuzycie = [_liczba_api(r.get(k)) for k in ("heatConsumption", "tankConsumption", "coolConsumption")]
+            temp = _liczba_api(r.get("outdoorTemp"))
+        except (KeyError, ValueError, TypeError, InvalidOperation) as e:
+            raise BladFormatu(f"Aquarea: nieznany format rekordu dziennego ({type(e).__name__}: {e}) — "
+                              "Panasonic mógł zmienić API") from e
+        if d in dni:
+            raise BladFormatu(f"Aquarea: data {d} powtórzona w odpowiedzi")
+        ogrz, cwu, chl = (None if x is not None and x < 0 else x for x in zuzycie)
+        dni[d] = Dzien(d, ogrz, cwu, chl, None if temp == TEMP_BRAK else temp)
+    return zastosuj_reguly(list(dni.values()), do_dnia)
+
+
+def _liczba_api(x) -> Decimal | None:
+    return None if x is None or x == "" else Decimal(str(x))
+
+
+def ogranicz(wynik: WynikAquarea, od: date | None, do: date) -> None:
+    """Zostawia dni z zakresu [od, do] — po regułach, bo te patrzą na dni sąsiednie."""
+    def w_zakresie(d: date) -> bool:
+        return (od is None or d >= od) and d <= do
+    wynik.dni = [d for d in wynik.dni if w_zakresie(d.data)]
+    for nazwa in ("wyzerowane_przerwy", "podejrzane_zera", "bez_temperatury"):
+        setattr(wynik, nazwa, [d for d in getattr(wynik, nazwa) if w_zakresie(d)])
 
 
 def wiersze_do_bazy(wynik: WynikAquarea, household_id: str) -> list[dict]:
