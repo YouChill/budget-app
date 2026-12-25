@@ -169,4 +169,27 @@ describe('ConfirmDialog', () => {
       globalThis.IS_REACT_ACT_ENVIRONMENT = act;
     }
   });
+
+  it('poZamknieciuModali: bezpiecznik poprzedniej akcji nie wymusza następnej', async () => {
+    await new Promise(r => setTimeout(r, 20)); // popstate po poprzednich testach
+    window.history.replaceState(null, '');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const pierwsza = vi.fn();
+      const druga = vi.fn();
+      poZamknieciuModali(pierwsza);
+      vi.advanceTimersByTime(400);
+      expect(pierwsza).toHaveBeenCalledTimes(1);
+
+      window.history.replaceState({ modal: true }, ''); // menu jeszcze się cofa
+      poZamknieciuModali(druga);
+      vi.advanceTimersByTime(450); // 850 ms od pierwszej, 450 od drugiej
+      expect(druga).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(50); // jej własny bezpiecznik
+      expect(druga).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      window.history.replaceState(null, '');
+    }
+  });
 });
