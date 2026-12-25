@@ -150,6 +150,15 @@ describe('zatwierdzanie w toku', () => {
     expect(onZmiana).toHaveBeenCalled();
   });
 
+  it('błąd, choć zapisał się komplet: osobny komunikat', async () => {
+    await otworz();
+    api.zatwierdzKolejke.mockRejectedValue(new Error('sieć'));
+    nowe = [nowe[2]];
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    await waitFor(() => niema('ORLEN'));
+    expect(screen.getByRole('alert')).toHaveTextContent('wszystkie wysłane operacje są już rozliczone');
+  });
+
   it('zatwierdzone wiersze znikają od razu, bez czekania na odświeżenie listy', async () => {
     api.zatwierdzKolejke.mockResolvedValue(wynikZatwierdzenia('bie', 'orl'));
     await otworz();
@@ -254,6 +263,17 @@ describe('wykluczanie w toku', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Nie udało się wykluczyć');
     odblokowany('XYZ');
     expect(wiersz('XYZ').getByLabelText('Osoba')).toHaveValue('Ola');
+  });
+
+  it('zapisane, ale odpowiedź zginęła: liczy się jako wykluczone', async () => {
+    api.ustawStatusKolejki.mockRejectedValue(new Error('sieć'));
+    const onZmiana = vi.fn();
+    await otworz({ onZmiana });
+    nowe = nowe.slice(0, 2);
+    wyklucz('XYZ');
+    await waitFor(() => expect(onZmiana).toHaveBeenCalled());
+    niema('XYZ');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('zakończone po przejściu na „Wykluczone" odświeża tę zakładkę', async () => {

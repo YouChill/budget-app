@@ -263,7 +263,9 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
       const wBazie = await odswiez();
       const zapisane = wBazie ? ids.filter(id => !wBazie.has(id)).length : 0;
       if (zapisane > 0) {
-        setError(`Zapis przerwał błąd, ale część operacji jest już rozliczona (${zapisane} z ${ids.length}) i zniknęła z listy.`);
+        setError(zapisane === ids.length
+          ? 'Odpowiedź serwera nie dotarła, ale wszystkie wysłane operacje są już rozliczone.'
+          : `Zapis przerwał błąd, ale część operacji jest już rozliczona (${zapisane} z ${ids.length}) i zniknęła z listy.`);
         onZmiana?.();
       }
       return;
@@ -293,8 +295,15 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
       n = await api.ustawStatusKolejki([id], 'wykluczony');
     } catch (err) {
       logger.error('Kolejka', 'wykluczenie nie powiodło się:', err);
-      setError('Nie udało się wykluczyć operacji');
-      await odswiez(); // odpowiedź mogła zginąć po zapisie
+      const blad = 'Nie udało się wykluczyć operacji';
+      setError(blad);
+      const wBazie = await odswiez();
+      if (wBazie && !wBazie.has(id)) { // zapisane, zginęła tylko odpowiedź
+        setError(prev => (prev === blad ? null : prev));
+        setWersjaWykluczonych(v => v + 1);
+        onZmiana?.();
+        return;
+      }
       ustawZapis([id], null);
       return;
     }
