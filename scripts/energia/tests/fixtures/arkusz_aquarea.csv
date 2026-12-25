@@ -3,3 +3,11 @@ Opis;
 ;
 Miesiąc;Ogrzewanie domu (kWh);Ciepła woda CWU (kWh);Pompa razem (kWh);Śr. temp. z czujnika pompy (°C);Stopniodni ERA5 (°C·d);Ogrzewanie / stopniodni (kWh/°C·d);Udział pompy w zużyciu domu;Uwagi
 2023-01;70;14;84;-1,8;120;0,6;18%;
+;;;;;;;;
+;;;;;;;;
+Sezony grzewcze (lipiec–czerwiec);;;;;;;;
+Sezon;Ogrzewanie domu (kWh);Ciepła woda CWU (kWh);Pompa razem (kWh);;;;;
+2022/23;70;14;84;;;;;
+2023/24;80;15;95;;;;;
+;;;;;;;;
+Opis sezonów (syntetyczny).;;;;;;;;

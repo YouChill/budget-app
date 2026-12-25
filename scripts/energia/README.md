@@ -38,7 +38,7 @@ python -m energia setup             # email i hasło użytkownika aplikacji → 
 | `--arkusz-odczyty` | zakładka „Odczyty” → *Plik → Pobierz → CSV* | `odczyty_miesieczne` (do `--odczyty-do`, domyślnie 2022-03) |
 | `--parametry` | `dane/parametry.toml` (kopia `parametry.example.toml`) | `inwestycja`, `taryfy`, `faktury`, `ceny_wegla`, `instalacja`, `zmiany_ustawien` |
 | `--porownaj-elicznik-dziennie` | zakładka „eLicznik dziennie” (CSV) | tylko porównanie |
-| `--porownaj-aquarea` | zakładka „Aquarea” (CSV) | tylko porównanie |
+| `--porownaj-aquarea` | zakładka „Aquarea” (CSV; czytana tylko tabela miesięcy, tabela sezonów pod nią pomijana) | tylko porównanie |
 
 ```bash
 mkdir -p dane/surowe                              # tu surowe eksporty Dane_*.csv
@@ -61,11 +61,19 @@ python import_historii.py --dry-run \
 Raport pokazuje: sumy miesięczne poboru/oddania (przed i po bilansowaniu), liczbę
 godzin z szacunkiem i bez odczytu (NULL), dziury w danych, doby pominięte
 (nieprzeliczalne godziny), doby wyzerowane regułą „pobór i oddanie = 0 przy
-bilansie > 0”, doby o identycznym profilu (podejrzenie szacunku), sumy pompy,
-przerwy chmury i podejrzane zera, sumy roczne odczytów i kontrolę autokonsumpcji,
-a na końcu **rozbieżności z arkuszem** (tolerancja 0,1 kWh/dzień; zakładka
-Aquarea — 1 kWh/miesiąc, bo ma liczby całkowite). Kod wyjścia 1 = są rozbieżności
-albo błędne doby.
+bilansie > 0”, doby samych zer, doby o identycznym profilu (podejrzenie szacunku),
+sumy pompy, przerwy chmury i podejrzane zera, sumy roczne odczytów i kontrolę
+autokonsumpcji, a na końcu **porównanie z arkuszem** (tolerancja 0,1 kWh/dzień;
+zakładka Aquarea — 1 kWh/miesiąc, bo ma liczby całkowite).
+
+Różnice z arkuszem są w trzech kategoriach; kod wyjścia 1 = są **rozbieżności**
+albo błędne doby, dwie pozostałe na niego nie wpływają:
+
+| Kategoria | Co obejmuje |
+|---|---|
+| rozbieżności | wszystko poza dwiema kategoriami niżej, m.in. import 0 przy pustym arkuszu, import NULL przy wartości w arkuszu, dzień lub miesiąc tylko po jednej stronie |
+| import ma więcej niż arkusz | (a) komórka w arkuszu pusta, a import ma wartość ≠ 0; (b) jesienna doba 25 h, w której surowy eksport dodał godzinę 02:00–03:00 CEST zgubioną w połączonym pliku, a różnica równa się wartości tej godziny (± 0,1 kWh) |
+| oczekiwane (tylko „eLicznik dziennie”) | import NULL nadany regułą (patrz „Reguły danych”), w arkuszu 0 |
 
 Godziny (potwierdzone na plikach 2026-12-09): surowe eksporty — etykieta `1:00…24:00` = koniec
 godziny lokalnej; połączony plik — `godzina_od` 0–23 = początek godziny (`--elicznik-godzina`,
@@ -92,14 +100,20 @@ Błędy:
   letni, potem zimowy).
 - NULL ≠ 0: pusta komórka = NULL; wartości po bilansowaniu przed 1.04.2022 → NULL;
   doba z poborem i oddaniem = 0 przy bilansie > 0 → pobór i oddanie NULL.
+- Doba samych zer: pobór, oddanie i obie wartości po bilansowaniu = 0 w każdej godzinie →
+  wszystkie cztery NULL (dom nie zużywa zera przez dobę, to brak odczytu). Tylko pełne doby
+  (23/24/25 h) od 1.04.2022; pojedyncze godziny z zerami zostają 0.
 - Surowe eksporty: deduplikacja po (godzina, rodzaj); odczyt wygrywa z szacunkiem,
   przy równym statusie nowszy plik (mtime); różne wartości tej samej godziny w kilku plikach
   są liczone w raporcie. Brak wiersza danego rodzaju (np. po bilansowaniu przed 1.04.2022) = NULL.
 - **Szacunek = status inny niż `licznik`** (`--status-odczytu`). Próbki zawierały tylko
   `licznik` — założenie do potwierdzenia; raport wypisuje wszystkie statusy z liczbą wierszy.
 - Aquarea: wiersze przed 25.01.2023 pomijane; dni po ostatnim dniu z danymi i po `--aquarea-do`
-  (plik sięga w przyszłość) pomijane; ogrzewanie i CWU = 0 w sezonie grzewczym (X–IV) →
-  NULL (przerwa w chmurze — wykrywana z danych, nie z dat); zera poza sezonem tylko w raporcie.
+  (plik sięga w przyszłość) pomijane.
+- Aquarea, przerwa w chmurze: same zera i pusta temperatura → NULL, niezależnie od miesiąca.
+  Same zera z temperaturą w dniu bezpośrednio przed przerwą albo po niej → też NULL
+  (temperatura zostaje). Zera z temperaturą bez przyległej przerwy zostają 0 i są
+  wypisane w raporcie jako podejrzane.
 
 ## Testy
 

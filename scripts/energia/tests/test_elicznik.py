@@ -54,14 +54,73 @@ def test_bilansowanie_przed_kwietniem_2022_null(tmp_path):
 def test_doba_zer_przy_bil_to_brak_odczytu(tmp_path):
     p = plik_godzinowy(tmp_path / "g.csv", {
         date(2023, 2, 1): pelna_doba(pobor="0", oddanie="0", pbil="0,5", obil="0"),
-        date(2023, 2, 2): pelna_doba(pobor="0", oddanie="0", pbil="0", obil="0"),  # same zera — zostają 0
     })
     w = elicznik.wczytaj_godzinowe(p, "koniec")
     assert w.doby_bez_odczytu == [date(2023, 2, 1)]
     d1 = [g for g in w.godziny if lokalna_doba(g.od) == date(2023, 2, 1)]
-    d2 = [g for g in w.godziny if lokalna_doba(g.od) == date(2023, 2, 2)]
     assert all(g.pobor is None and g.oddanie is None and g.pobor_bil == Decimal("0.5") for g in d1)
-    assert all(g.pobor == 0 for g in d2)
+    assert not w.doby_same_zera
+
+
+ZERA = dict(pobor="0", oddanie="0", pbil="0,000", obil="0")
+
+
+def wartosci(w, dzien: date) -> set:
+    return {getattr(g, r) for g in w.godziny if lokalna_doba(g.od) == dzien for r in elicznik.RODZAJE}
+
+
+def test_doba_samych_zer_to_brak_odczytu(tmp_path):
+    pelne = [date(2022, 4, 1), date(2023, 2, 2)]
+    dst = {date(2023, 3, 26): 23, date(2023, 10, 29): 25}
+    p = plik_godzinowy(tmp_path / "g.csv", {**{d: pelna_doba(**ZERA) for d in pelne},
+                                            **{d: pelna_doba(n, **ZERA) for d, n in dst.items()}})
+    w = elicznik.wczytaj_godzinowe(p, "koniec")
+    assert w.doby_same_zera == [*pelne, *dst] and not w.doby_bez_odczytu
+    assert all(wartosci(w, d) == {None} for d in w.doby_same_zera)
+    assert len(w.godziny) == 24 * 2 + 23 + 25  # wiersze zostają, tylko z NULL
+
+
+@pytest.mark.parametrize("dzien,ws", [
+    (date(2022, 3, 31), pelna_doba(**ZERA)),                                     # przed 1.04.2022
+    (date(2023, 2, 2), pelna_doba(23, **ZERA)),                                  # niepełna doba
+    (date(2023, 2, 2), pelna_doba(23, **ZERA) + [(24, "0,1", "0", "0", "0")]),   # jedna godzina z poborem
+    (date(2023, 2, 2), pelna_doba(23, **ZERA) + [(24, "0", "0", "0", "")]),      # brak wartości ≠ 0
+])
+def test_doba_samych_zer_tylko_pelna_od_kwietnia_2022(tmp_path, dzien, ws):
+    w = elicznik.wczytaj_godzinowe(plik_godzinowy(tmp_path / "g.csv", {dzien: ws}), "koniec")
+    assert not w.doby_same_zera and all(g.pobor == 0 for g in w.godziny[:23])
+
+
+R4 = ("pobór [kWh]", "oddanie [kWh]", "pobrana po zbilansowaniu [kWh]", "oddana po zbilansowaniu [kWh]")
+
+
+def doba_surowa(dzien: str, wartosc: str, rodzaje=R4) -> list[tuple]:
+    return [(f"{dzien} {h}:00", wartosc, r, "licznik") for r in rodzaje for h in range(1, 25)]
+
+
+def test_scal_doby_samych_zer(tmp_path):
+    d = [date(2023, 7, i) for i in range(1, 7)]
+    w = elicznik.wczytaj_godzinowe(plik_godzinowy(tmp_path / "g.csv", {
+        **{x: pelna_doba(**ZERA) for x in d[:4]}, d[4]: pelna_doba()}), "koniec")
+    assert w.doby_same_zera == d[:4]
+    s = elicznik.wczytaj_surowe([surowy(tmp_path / "s.csv", [
+        *doba_surowa("2023-07-02", "0,000", R4[:2]),   # F2 bez bilansu: zera nie mogą wrócić
+        *doba_surowa("2023-07-03", "0,700"),           # F2 przywraca wartości
+        *doba_surowa("2023-07-04", "0,300", R4[2:3]),  # F2 ma tylko bilans > 0: doba bez odczytu
+        *doba_surowa("2023-07-06", "0,000")])])        # doba tylko w F2
+    assert s.doby_same_zera == [d[5]]
+    elicznik.scal(w, s)
+    assert w.doby_same_zera == [d[0], d[1], d[5]] and w.doby_bez_odczytu == [d[3]]
+    assert all(wartosci(w, x) == {None} for x in w.doby_same_zera)
+    assert wartosci(w, d[2]) == {Decimal("0.700")} and wartosci(w, d[3]) == {None, Decimal("0.300")}
+
+
+def test_scal_doba_bez_odczytu_tylko_z_surowych(tmp_path):
+    w = elicznik.wczytaj_godzinowe(plik_godzinowy(tmp_path / "g.csv", {date(2023, 7, 1): pelna_doba()}), "koniec")
+    s = elicznik.wczytaj_surowe([surowy(tmp_path / "s.csv", doba_surowa("2023-07-02", "0,000", R4[:2])
+                                        + doba_surowa("2023-07-02", "0,300", R4[2:3]))])
+    elicznik.scal(w, s)
+    assert w.doby_bez_odczytu == [date(2023, 7, 2)]
 
 
 def test_brak_kolumny(tmp_path):

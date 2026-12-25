@@ -122,6 +122,110 @@ def test_porownanie_odwrotna_para_to_rozbieznosc(tmp_path):
     assert n == 1  # import 0, arkusz puste
 
 
+def test_porownanie_import_ma_wiecej_puste_w_arkuszu(tmp_path, capsys):
+    from energia import raport
+    d = date(2023, 1, 10)
+    g = plik_godzinowy(tmp_path / "g.csv", {d: pelna_doba(oddanie="0,001", pbil="", obil="0")})
+    w = import_historii.elicznik.wczytaj_godzinowe(g, "koniec")
+    linie, n = raport.porownaj_elicznik(w, None, {d: _dzien(None, None, pbil=Decimal(5), obil=None)})
+    tekst = "\n".join(linie)
+    # pobór i oddanie (także mniejsze niż tolerancja) — import ma więcej;
+    # bil: import NULL przy wartości i import 0 przy pustym — nadal rozbieżności
+    assert n == 2, tekst
+    assert "Import ma więcej niż arkusz (nie liczone do rozbieżności): 2 (puste w arkuszu, w imporcie wartość ≠ 0: 2;" in tekst
+    assert "pobor import 24,0 ≠ arkusz —" in tekst
+    assert "pobor_bil import — ≠ arkusz 5,0" in tekst and "oddanie_bil import 0,0 ≠ arkusz —" in tekst
+
+
+def test_porownanie_import_ma_wiecej_nie_zmienia_kodu_wyjscia(tmp_path, capsys):
+    d = date(2023, 1, 10)
+    g = plik_godzinowy(tmp_path / "g.csv", {d: pelna_doba()})
+    ark = tmp_path / "ark.csv"
+    ark.write_text("Data;Pobór (kWh);Oddanie (kWh);Pobór po zbilansowaniu (kWh);Oddanie po zbilansowaniu (kWh)\n"
+                   "2023-01-10;;2,4;21,6;0,0\n", encoding="utf-8")
+    assert import_historii.main(["--elicznik", str(g), "--elicznik-godzina", "koniec", "--dry-run",
+                                 "--porownaj-elicznik-dziennie", str(ark)]) == 0
+    assert "(nie liczone do rozbieżności): 1 " in capsys.readouterr().out
+
+
+def _jesien(tmp_path, cest: str, z_surowym=True):
+    """Doba 25 h: plik godzinowy bez godziny CEST 02–03 (24 × 1,0), surowy eksport ją dodaje."""
+    e = import_historii.elicznik
+    d = date(2023, 10, 29)
+    w = e.wczytaj_godzinowe(plik_godzinowy(tmp_path / "g.csv", {d: pelna_doba(semantyka="poczatek")}))
+    if z_surowym:
+        s = tmp_path / "s.csv"
+        etyk = [1, 2, 3, 3, *range(4, 25)]
+        s.write_text("Data; Strefa; Wartość ;Rodzaj;Status;\n" + "".join(
+            f"{d} {h}:00; T1;{cest if i == 2 else '1,000'};pobór [kWh]; licznik; \n" for i, h in enumerate(etyk)),
+            encoding="utf-8")
+        e.scal(w, e.wczytaj_surowe([s]))
+    return d, w
+
+
+@pytest.mark.parametrize("arkusz_pobor,rozbieznosci,jesienne", [
+    ("24.0", 0, 1),   # różnica = dodana godzina
+    ("23.95", 0, 1),  # w tolerancji zaokrągleń arkusza
+    ("23.8", 1, 0),   # różnica większa niż dodana godzina
+    ("24.3", 1, 0),   # różnica mniejsza niż dodana godzina
+    ("26.0", 1, 0),   # arkusz ma więcej
+])
+def test_porownanie_jesienna_godzina_z_surowego(tmp_path, arkusz_pobor, rozbieznosci, jesienne):
+    from energia import raport
+    d, w = _jesien(tmp_path, "0,600")
+    ark = {d: _dzien(Decimal(arkusz_pobor), Decimal("2.4"), pbil=Decimal("21.6"))}
+    linie, n = raport.porownaj_elicznik(w, None, ark)
+    tekst = "\n".join(linie)
+    assert n == rozbieznosci, tekst
+    assert f"jesienna godzina CEST dodana z surowego eksportu: {jesienne})" in tekst
+
+
+def test_porownanie_doba_25h_bez_surowego_to_rozbieznosc(tmp_path):
+    """Ta sama różnica, ale godziny nie dodał surowy eksport — rozbieżność."""
+    from energia import raport
+    d, w = _jesien(tmp_path, "0,600")
+    w.godziny_dodane = set()
+    _, n = raport.porownaj_elicznik(w, None, {d: _dzien(Decimal(24), Decimal("2.4"), pbil=Decimal("21.6"))})
+    assert n == 1
+
+
+def test_porownanie_godzina_dodana_w_zwyklej_dobie_to_rozbieznosc(tmp_path):
+    """Surowy eksport uzupełnił dziurę w zwykłej dobie — wyjątek dotyczy tylko jesiennej zmiany czasu."""
+    from energia import raport
+    e = import_historii.elicznik
+    d = date(2023, 1, 10)
+    w = e.wczytaj_godzinowe(plik_godzinowy(tmp_path / "g.csv", {d: [x for x in pelna_doba() if x[0] != 3]}), "koniec")
+    s = tmp_path / "s.csv"
+    s.write_text(f"Data; Strefa; Wartość ;Rodzaj;Status;\n{d} 3:00; T1;1,000;pobór [kWh]; licznik; \n", encoding="utf-8")
+    e.scal(w, e.wczytaj_surowe([s]))
+    assert w.z_surowych_dodane == 1
+    _, n = raport.porownaj_elicznik(w, None, {d: _dzien(Decimal(23), Decimal("2.3"), pbil=Decimal("20.7"))})
+    assert n == 1
+
+
+def test_porownanie_doba_samych_zer(tmp_path):
+    """NULL z reguły samych zer: 0 w arkuszu oczekiwane, wartość w arkuszu — rozbieżność."""
+    from energia import raport
+    dni = [date(2023, 7, 10), date(2023, 7, 11)]
+    g = plik_godzinowy(tmp_path / "g.csv", {d: pelna_doba(pobor="0", oddanie="0", pbil="0", obil="0") for d in dni})
+    w = import_historii.elicznik.wczytaj_godzinowe(g, "koniec")
+    zero = Decimal(0)
+    linie, n = raport.porownaj_elicznik(w, None, {dni[0]: _dzien(zero, zero, zero, zero),
+                                                  dni[1]: _dzien(Decimal(5), zero, zero, zero)})
+    assert n == 1 and "nie liczone do rozbieżności): 7" in "\n".join(linie)
+    assert "→ wszystkie NULL): 2: 2023-07-10…2023-07-11" in "\n".join(raport.raport_elicznik(w))
+
+
+def test_porownanie_aquarea_miesiac_pusty_w_arkuszu():
+    from energia import aquarea, raport
+    from energia.arkusz import MiesiacAquarea
+    w = aquarea.WynikAquarea([aquarea.Dzien(date(2024, 7, 1), Decimal(0), Decimal(2), None, None)])
+    linie, n = raport.porownaj_aquarea(w, {date(2024, 7, 1): MiesiacAquarea(None, None, None)})
+    tekst = "\n".join(linie)
+    assert n == 1 and "ogrzewanie import 0,0 ≠ arkusz —" in tekst  # import 0 — rozbieżność
+    assert "Import ma więcej niż arkusz (nie liczone do rozbieżności): 1 " in tekst and "cwu import 2,0 ≠ arkusz —" in tekst
+
+
 def test_porownanie_pompa_przerwa_vs_poza_przerwa(tmp_path):
     from energia import aquarea, raport
     dni = [date(2024, 1, 28), date(2024, 7, 1)]

@@ -31,7 +31,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from .czas import etykieta, lokalna_doba, przelicz_dobe
+from .czas import etykieta, godzin_w_dobie, lokalna_doba, przelicz_dobe
 from .pliki import BladFormatu, data as parsuj_date, komorka, liczba, wczytaj_csv
 
 # Wartości po bilansowaniu godzinowym są dopiero od tej daty (#166).
@@ -56,12 +56,14 @@ class WynikElicznika:
     godziny: list[Godzina]
     bledne_doby: dict[date, str] = field(default_factory=dict)       # doba → przyczyna (pominięta)
     doby_bez_odczytu: list[date] = field(default_factory=list)       # pobór i oddanie → NULL
+    doby_same_zera: list[date] = field(default_factory=list)         # wszystkie cztery wartości 0 przez dobę → NULL
     bil_wyzerowane_przed: int = 0                                     # godzin z bil przed 1.04.2022 → NULL
     szacunki_bez_godziny: int = 0                                     # szacunek w surowym, brak w godzinowym
     statusy: Counter = field(default_factory=Counter)                 # status → liczba wierszy (surowe)
     konflikty_wartosci: int = 0                                       # (godzina, rodzaj) z różnymi wartościami w plikach
     z_surowych_nadpisane: int = 0                                     # godziny F1 zmienione przez F2
     z_surowych_dodane: int = 0                                        # godziny tylko w F2 (np. zgubione CEST)
+    godziny_dodane: set[datetime] = field(default_factory=set)        # `od` godzin tylko w F2
     doby_z_surowych: set[date] = field(default_factory=set)           # doby pokryte surowym eksportem (znany status)
 
 
@@ -125,6 +127,17 @@ def _zastosuj_reguly(wynik: WynikElicznika) -> None:
             for g in gs:
                 g.pobor = g.oddanie = None
             wynik.doby_bez_odczytu.append(dzien)
+        # pełna doba samych zer (pobór, oddanie i obie po bilansowaniu) = brak odczytu:
+        # dom nie zużywa zera przez całą dobę; przed 1.04.2022 bilans jest NULL, więc reguła nie działa
+        elif len(gs) == godzin_w_dobie(dzien) and all(getattr(g, r) == 0 for g in gs for r in RODZAJE):
+            _wyczysc(gs)
+            wynik.doby_same_zera.append(dzien)
+
+
+def _wyczysc(godziny: list[Godzina]) -> None:
+    for g in godziny:
+        for r in RODZAJE:
+            setattr(g, r, None)
 
 
 def rodzaj(tekst: str) -> str:
@@ -210,6 +223,7 @@ def scal(wynik: WynikElicznika, surowe: WynikElicznika) -> None:
         g = f1.get(g2.od)
         if g is None:
             f1[g2.od] = g2
+            wynik.godziny_dodane.add(g2.od)
             wynik.z_surowych_dodane += 1
             continue
         if any(getattr(g, r) != getattr(g2, r) for r in g2.rodzaje):
@@ -222,15 +236,20 @@ def scal(wynik: WynikElicznika, surowe: WynikElicznika) -> None:
         wynik.bledne_doby.setdefault(dzien, przyczyna)
     wynik.statusy = surowe.statusy
     wynik.konflikty_wartosci = surowe.konflikty_wartosci
-    # doby wyzerowane regułą w F1 zostają, chyba że F2 przywrócił pobór lub oddanie
+    # doby wyzerowane regułą w F1 lub F2 zostają, chyba że drugie źródło przywróciło wartości
     po_dobach: dict[date, list[Godzina]] = defaultdict(list)
     for g in wynik.godziny:
         po_dobach[lokalna_doba(g.od)].append(g)
-    z_f1 = {d for d in wynik.doby_bez_odczytu
-            if all(g.pobor is None and g.oddanie is None for g in po_dobach.get(d, []))}
-    wynik.doby_bez_odczytu = []
+    zera = set(wynik.doby_same_zera) | set(surowe.doby_same_zera)
+    same_zera = {d for d in zera if not any(getattr(g, r) for g in po_dobach[d] for r in RODZAJE)}
+    for d in same_zera:
+        _wyczysc(po_dobach[d])  # F2 bez części rodzajów mógł przywrócić zera
+    bez_odczytu = {d for d in (zera - same_zera) | set(wynik.doby_bez_odczytu) | set(surowe.doby_bez_odczytu)
+                   if all(g.pobor is None and g.oddanie is None for g in po_dobach[d])}
+    wynik.doby_bez_odczytu, wynik.doby_same_zera = [], []
     _zastosuj_reguly(wynik)
-    wynik.doby_bez_odczytu = sorted(z_f1 | set(wynik.doby_bez_odczytu))
+    wynik.doby_bez_odczytu = sorted(bez_odczytu | set(wynik.doby_bez_odczytu))
+    wynik.doby_same_zera = sorted(same_zera | set(wynik.doby_same_zera))
     wynik.doby_z_surowych = set(surowe.doby_z_surowych)
 
 
