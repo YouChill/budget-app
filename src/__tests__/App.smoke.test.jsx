@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -6,9 +7,10 @@ import { RouterProvider } from 'react-router/dom';
 // Test dymny złożenia App z hooków i komponentów: zalogowany użytkownik,
 // API zamockowane, offline wyłączony.
 
+const auth = vi.hoisted(() => ({ user: null, powiadom: null }));
 vi.mock('../contexts/AuthContext', () => ({
   useAuth: () => ({
-    user: { id: 'u1', email: 'a@test' },
+    user: useSyncExternalStore((fn) => { auth.powiadom = fn; return () => {}; }, () => auth.user),
     isAuthenticated: true,
     isLoading: false,
     isRecoveringPassword: false,
@@ -72,8 +74,9 @@ const dane = () => ({
 
 // Prawdziwa historia przeglądarki (jsdom) — „wstecz" działa jak w aplikacji.
 let router;
-const renderApp = (adres = '/') => {
-  window.history.pushState(null, '', adres);
+const renderApp = (adres = '/', stan = null) => {
+  auth.user = { id: 'u1', email: 'a@test' };
+  window.history.pushState(stan, '', adres);
   router = utworzRouter(trasy);
   return render(<ToastProvider><RouterProvider router={router} /></ToastProvider>);
 };
@@ -213,6 +216,56 @@ describe('App — adresy i historia', () => {
     expect(await screen.findByText('podsumowanie 2025')).toBeInTheDocument();
   });
 
+  it('szybkie dotknięcia strzałki nie giną, gdy render nie nadąża', async () => {
+    renderApp('/wydatki/miesiac/2026-12');
+    await screen.findByText('Transakcje (3)');
+    const wstecz = screen.getByRole('button', { name: 'Poprzedni miesiąc' });
+    await act(async () => {
+      for (let i = 0; i < 6; i++) {
+        wstecz.click();
+        await Promise.resolve();
+      }
+    });
+    await waitFor(() => expect(adres()).toBe('/wydatki/miesiac/2026-06'));
+  });
+
+  it('start bez sieci: po powrocie połączenia dociąga słowniki i otwiera widok', async () => {
+    const siec = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    renderApp('/ustawienia');
+    expect(await screen.findByText('Niedostępne offline')).toBeInTheDocument();
+    expect(api.getAllData).not.toHaveBeenCalled();
+    siec.mockReturnValue(true);
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(await screen.findByRole('button', { name: 'Usuń kategorię Transport' })).toBeInTheDocument();
+  });
+
+  it('nieudane pobranie słowników: ponowienie zamiast pustego widoku', async () => {
+    api.getAllData.mockRejectedValueOnce(new Error('sieć'));
+    const user = userEvent.setup();
+    renderApp('/ustawienia');
+    await user.click(await screen.findByRole('button', { name: 'Spróbuj ponownie' }));
+    expect(await screen.findByRole('button', { name: 'Usuń kategorię Transport' })).toBeInTheDocument();
+  });
+
+  it('odświeżenie przy otwartym modalu: wpis historii przestaje być modalem', async () => {
+    renderApp('/wydatki/rok/2025', { idx: 2, modal: true });
+    await screen.findByText('podsumowanie 2025');
+    expect(window.history.state.modal).toBeUndefined();
+    expect(window.history.state.idx).toBe(2);
+  });
+
+  it('inne konto startuje z czystym stanem', async () => {
+    renderApp('/ustawienia');
+    await screen.findByRole('button', { name: 'Usuń kategorię Transport' });
+    api.getAllData.mockReturnValue(new Promise(() => {}));
+    act(() => {
+      auth.user = { id: 'u2', email: 'b@test' };
+      auth.powiadom();
+    });
+    expect(screen.queryByRole('button', { name: 'Usuń kategorię Transport' })).not.toBeInTheDocument();
+    expect(screen.getByText('Ładowanie danych...')).toBeInTheDocument();
+  });
+
   it('offline: pozycje bez sieci wyszarzone, wejście z adresu pokazuje komunikat', async () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     renderApp('/wydatki/budzety');
@@ -291,11 +344,24 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
     nietkniete();
   });
 
+  it('otwarcie i zamknięcie „Więcej" („wstecz") nie pyta', async () => {
+    const user = await otworzZeZmianami();
+    await user.click(dolny().getByRole('button', { name: 'Więcej' }));
+    const menu = screen.getByRole('dialog', { name: 'Więcej' });
+    act(() => window.history.back());
+    await waitFor(() => expect(menu).not.toBeInTheDocument());
+    await act(() => new Promise(r => setTimeout(r, 30)));
+    expect(pytanie()).not.toBeInTheDocument();
+    nietkniete();
+  });
+
   it('chwilowy brak sieci nie zamyka kolejki ze zmianami', async () => {
     await otworzZeZmianami();
     setOffline(true);
     nietkniete();
+    const pobran = api.getAllData.mock.calls.length;
     setOffline(false);
+    await waitFor(() => expect(api.getAllData).toHaveBeenCalledTimes(pobran + 1));
     nietkniete();
   });
 

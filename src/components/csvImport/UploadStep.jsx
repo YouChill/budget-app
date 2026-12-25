@@ -100,7 +100,7 @@ export default function UploadStep({ onFile, selectedFileName }) {
           ].map(({ icon, label, desc }) => (
             <div key={label} className="flex items-center gap-2 text-sm text-gray-500">
               <span className="text-indigo-400 leading-none">{icon}</span>
-              <span className="font-medium text-gray-700 whitespace-nowrap">{label}:</span>
+              <span className="font-medium text-gray-700">{label}:</span>
               <span className="text-gray-500 min-w-0">{desc}</span>
             </div>
           ))}

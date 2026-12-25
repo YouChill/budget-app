@@ -4,8 +4,8 @@ import { getQueuedOperations, processQueue } from '../services/offlineQueue';
 // Tracks offline queue size and auto-syncs when connectivity is restored —
 // and after login, if the user still has operations queued from an earlier
 // session (the queue lives in localStorage). Only operations of `userId` are
-// counted and sent. `onSynced` is called after a flush so the caller can
-// re-fetch server-side state. Callbacks are captured via refs so identity
+// counted and sent. `onSynced` is called after a flush — and on reconnect with
+// nothing to flush — so the caller can re-fetch server-side state. Callbacks are captured via refs so identity
 // changes don't re-run the sync effect.
 export function usePendingOperations({ isOffline, userId, onSynced, addToast }) {
   const [pendingCount, setPendingCount] = useState(() => getQueuedOperations(userId).length);
@@ -28,7 +28,11 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
     const syncQueue = async () => {
       const queue = getQueuedOperations(userId);
       setPendingCount(queue.length);
-      if (queue.length === 0) return;
+      if (queue.length === 0) {
+        // Nic do wysłania, ale dane mogły się nie wczytać albo zestarzeć offline.
+        if (backOnline) await onSyncedRef.current?.();
+        return;
+      }
 
       setIsSyncing(true);
       try {

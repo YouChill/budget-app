@@ -92,7 +92,7 @@ export default function PeopleTab({ osoby, transakcje, onOsobyChange, isProcessi
             placeholder="Imię lub nazwa osoby"
             value={newOsoba}
             onChange={e => setNewOsoba(e.target.value)}
-            className="flex-1 rounded-xl border border-gray-200 px-4 py-2.5 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all"
+            className="flex-1 min-w-0 rounded-xl border border-gray-200 px-4 py-2.5 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all"
             onKeyDown={e => e.key === 'Enter' && handleAddOsoba()}
           />
           <button

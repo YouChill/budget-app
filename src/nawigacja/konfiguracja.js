@@ -93,6 +93,11 @@ export function adresPozycji({ sciezka, okres }, { miesiac = getCurrentMonth(), 
   return sciezka;
 }
 
-/** Pozycja, do której należy adres (aktywna w pasku), albo undefined. */
-export const pozycjaDlaAdresu = (pathname) =>
-  POZYCJE.find(({ sciezka }) => pathname === sciezka || pathname.startsWith(`${sciezka}/`));
+/**
+ * Pozycja, do której należy adres (aktywna w pasku), albo undefined.
+ * Bez rozróżniania wielkości liter — tak samo dopasowuje trasy React Router.
+ */
+export function pozycjaDlaAdresu(pathname) {
+  const adres = pathname.toLowerCase();
+  return POZYCJE.find(({ sciezka }) => adres === sciezka || adres.startsWith(`${sciezka}/`));
+}

@@ -31,18 +31,20 @@ export default function AppHeader({
   modul,
   widok,
   tytulRef,
+  podBanerem = false,
   currentPeriod,
   isCurrentMonth,
   onChangeMonth,
   onCurrentMonth,
   selectedYear,
   onChangeYear,
+  onCurrentYear,
   currentYear,
   minYear,
   maxYear,
 }) {
   return (
-    <header className="sticky top-0 z-30 backdrop-blur-lg bg-white/70 border-b border-gray-200/50 pt-[env(safe-area-inset-top)]">
+    <header className={`backdrop-blur-lg bg-white/70 border-b border-gray-200/50 ${podBanerem ? '' : 'pt-[env(safe-area-inset-top)]'}`}>
       <div className="max-w-4xl mx-auto px-4 py-2 min-h-16 flex items-center justify-between gap-2">
         <div className="min-w-0">
           {modul && <p className="text-xs text-gray-500 truncate">{modul}</p>}
@@ -64,9 +66,9 @@ export default function AppHeader({
             etykieta={String(selectedYear)}
             biezacy={selectedYear === currentYear}
             opisPowrotu="bieżącego roku"
-            onPowrot={() => onChangeYear(currentYear)}
-            poprzedni={{ onClick: () => onChangeYear(selectedYear - 1), disabled: selectedYear <= minYear, 'aria-label': 'Poprzedni rok' }}
-            nastepny={{ onClick: () => onChangeYear(selectedYear + 1), disabled: selectedYear >= maxYear, 'aria-label': 'Następny rok' }}
+            onPowrot={() => onCurrentYear()}
+            poprzedni={{ onClick: () => onChangeYear(-1), disabled: selectedYear <= minYear, 'aria-label': 'Poprzedni rok' }}
+            nastepny={{ onClick: () => onChangeYear(1), disabled: selectedYear >= maxYear, 'aria-label': 'Następny rok' }}
           />
         )}
       </div>

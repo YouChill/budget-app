@@ -41,7 +41,7 @@ Aplikacja do śledzenia domowych wydatków i przychodów. Stworzona z myślą o 
 
 ## Wymagania
 
-- Node.js 18+
+- Node.js 22.22+ (`.nvmrc`)
 - Konto Supabase (baza danych PostgreSQL + Auth)
 - Klucz OpenAI API *(opcjonalnie — do kategoryzacji AI, ustawiany po stronie serwera)*
 

@@ -6,6 +6,7 @@ import AppHeader from './components/AppHeader';
 import SummaryCard from './components/SummaryCard';
 import TransactionForm from './components/TransactionForm';
 import TransactionList from './components/TransactionList';
+import Button from './components/Button';
 import { Icons } from './components/Icons';
 import { useToast } from './contexts/ToastContext';
 import { useOffline } from './hooks/useOffline';
@@ -94,6 +95,7 @@ export default function Aplikacja({ user, onLogout }) {
     kategorie,
     osoby,
     isLoading,
+    zaladowane: slownikiGotowe,
     error,
     setTransakcje,
     setKategorie,
@@ -104,12 +106,6 @@ export default function Aplikacja({ user, onLogout }) {
     month: currentPeriod.month,
     year: currentPeriod.year,
   });
-
-  // Kolejka i formularze potrzebują słowników już przy montowaniu (propozycje
-  // kategorii, wartość początkowa). Po pierwszym wczytaniu zostają na ekranie —
-  // późniejsze odświeżenia ich nie odmontowują.
-  const [slownikiGotowe, setSlownikiGotowe] = useState(false);
-  if (!isLoading && !slownikiGotowe) setSlownikiGotowe(true);
 
   // Widok kolejki z niezatwierdzonymi edycjami — wyjście wymaga potwierdzenia
   // (edycje żyją tylko w pamięci, bez localStorage).
@@ -138,7 +134,7 @@ export default function Aplikacja({ user, onLogout }) {
   const { pendingCount, isSyncing, refreshPendingCount } = usePendingOperations({
     isOffline,
     userId: user?.id,
-    onSynced: () => fetchData(false),
+    onSynced: () => fetchData(!slownikiGotowe),
     addToast,
   });
 
@@ -181,6 +177,17 @@ export default function Aplikacja({ user, onLogout }) {
   // widoku, a nie przez kolejne przeglądane miesiące.
   const pokazMiesiac = (miesiac) => navigate(adresPozycji(POZYCJA.miesiac, { miesiac }), { replace: true });
   const pokazRok = (rok) => navigate(adresPozycji(POZYCJA.rok, { rok }), { replace: true });
+  // Strzałki liczą od adresu, nie od stanu: na wolnym telefonie render nie
+  // nadąża za dotknięciami, a adres zmienia się od razu.
+  const zAdresu = (czytaj) => czytaj(window.location.pathname.split('/')[3]);
+  const przesunMiesiac = (delta) => {
+    const { month, year } = zAdresu(czytajMiesiac) ?? currentPeriod;
+    pokazMiesiac(computeMonthChange(month, year, delta));
+  };
+  const przesunRok = (delta) => {
+    const rok = (zAdresu(czytajRok) ?? selectedYear) + delta;
+    if (delta < 0 ? rok >= minYear : rok <= maxYear) pokazRok(rok);
+  };
 
   // Nowy miesiąc czyści wyszukiwanie, żeby filtr z poprzedniego nie ukrywał
   // danych — także gdy miesiąc zmienił się przez historię przeglądarki.
@@ -275,10 +282,17 @@ export default function Aplikacja({ user, onLogout }) {
     </>
   );
 
-  // Widok wymagający sieci i wczytanych słowników (kategorie, osoby).
+  // Widok wymagający sieci i słowników (kategorie, osoby) już przy montowaniu:
+  // propozycje kategorii, wartości początkowe. Po pierwszym udanym pobraniu
+  // zostaje na ekranie — późniejsze odświeżenia go nie odmontowują.
   const zeSlownikami = (element) => (
     <TylkoOnline isOffline={isOffline}>
-      {slownikiGotowe ? element : <Wczytywanie />}
+      {slownikiGotowe ? element : isLoading ? <Wczytywanie /> : (
+        <div className="rounded-3xl bg-white/80 border border-gray-100 shadow-sm px-6 py-16 text-center space-y-4">
+          <p className="text-sm text-gray-600">Nie udało się wczytać kategorii i osób.</p>
+          <Button onClick={() => fetchData()}>Spróbuj ponownie</Button>
+        </div>
+      )}
     </TylkoOnline>
   );
 
@@ -290,23 +304,28 @@ export default function Aplikacja({ user, onLogout }) {
       <PasekBoczny {...nawigacja} zwiniety={zwiniety} onZwin={przelaczPasek} />
 
       <div className={`pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] ${zwiniety ? 'lg:pl-18' : 'lg:pl-60'}`}>
-        <OfflineBanner isOffline={isOffline} pendingCount={pendingCount} isSyncing={isSyncing} />
-
-        <AppHeader
-          tytul={tytul}
-          modul={modul?.etykieta}
-          widok={widok?.id}
-          tytulRef={tytulRef}
-          currentPeriod={currentPeriod}
-          isCurrentMonth={isCurrentMonth}
-          onChangeMonth={(delta) => pokazMiesiac(computeMonthChange(currentPeriod.month, currentPeriod.year, delta))}
-          onCurrentMonth={() => pokazMiesiac(getCurrentMonth())}
-          selectedYear={selectedYear}
-          onChangeYear={pokazRok}
-          currentYear={currentYear}
-          minYear={minYear}
-          maxYear={maxYear}
-        />
+        {/* Baner i nagłówek przyklejone razem — bezpieczny obszar u góry
+            (wcięcie iPhone'a) należy do tego, co jest najwyżej. */}
+        <div className="sticky top-0 z-30">
+          <OfflineBanner isOffline={isOffline} pendingCount={pendingCount} isSyncing={isSyncing} />
+          <AppHeader
+            tytul={tytul}
+            modul={modul?.etykieta}
+            widok={widok?.id}
+            tytulRef={tytulRef}
+            podBanerem={isOffline || isSyncing}
+            currentPeriod={currentPeriod}
+            isCurrentMonth={isCurrentMonth}
+            onChangeMonth={przesunMiesiac}
+            onCurrentMonth={() => pokazMiesiac(getCurrentMonth())}
+            selectedYear={selectedYear}
+            onChangeYear={przesunRok}
+            onCurrentYear={() => pokazRok(currentYear)}
+            currentYear={currentYear}
+            minYear={minYear}
+            maxYear={maxYear}
+          />
+        </div>
 
         <main className="max-w-4xl mx-auto px-4 pt-6 pb-[calc(8rem+env(safe-area-inset-bottom))] lg:pb-6 space-y-6">
           {/* Komunikat błędu */}

@@ -49,6 +49,7 @@ describe('konfiguracja nawigacji', () => {
   it('adres rozpoznaje pozycję; /prad/* jest nieznany do #170', () => {
     BEZ_PRADU.pozycje.forEach(p => expect(pozycjaDlaAdresu(adresPozycji(p, okresy)).id).toBe(p.id));
     expect(adresPozycji(BEZ_PRADU.pozycje[0], okresy)).toBe('/wydatki/miesiac/2026-03');
+    expect(pozycjaDlaAdresu('/WYDATKI/BUDZETY').id).toBe('budzety');
     expect(pozycjaDlaAdresu('/wydatki/rokoko')).toBeUndefined();
     expect(pozycjaDlaAdresu('/prad/pulpit')).toBeUndefined();
   });
