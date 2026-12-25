@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import * as api from '../../services/api';
 import * as categoryAI from '../../services/categoryAI';
 import { useToast } from '../../contexts/ToastContext';
+import { odmiana } from '../../utils/format';
 import { biezacyUzytkownik } from '../../lib/wlasciciel';
 import { logger } from '../../utils/logger';
 import { zastosujRegule } from '../../lib/csvImport/kategoryzacja';
@@ -15,7 +16,8 @@ import {
   miesiaceKolejki,
   zrodlaKolejki,
 } from '../../lib/csvImport/rozliczenie';
-import { useRecognitionRules, MIN_KEYWORD } from './useRecognitionRules';
+import { MIN_KEYWORD } from '../../lib/lokalneReguly';
+import { useRecognitionRules } from './useRecognitionRules';
 import { useAiCategorization } from './useAiCategorization';
 import LocalRulesMigrationDialog from './LocalRulesMigrationDialog';
 import KolejkaLista from './KolejkaLista';
@@ -34,6 +36,20 @@ const nalozRegule = (regula, lista) => {
 
 const wgDaty = (a, b) => a.data.localeCompare(b.data);
 
+const zawsze = () => true;
+
+// Tekst serwera („internal error", „Failed to fetch") nic nie mówi — szczegóły
+// są w logu.
+const opisBledu = (err) => {
+  if (err.brakMigracji) return 'Baza nie ma migracji kolejki importu.';
+  if (/failed to fetch|networkerror|load failed/i.test(err.message ?? '')) return 'Nie udało się połączyć z serwerem. Spróbuj ponownie.';
+  if (err.code === '23503') return 'Wpis, do którego dołączasz dowód, już nie istnieje. Wybierz „Dodaj jako nową”.';
+  return 'Nie udało się zatwierdzić operacji. Spróbuj ponownie.';
+};
+
+const BLAD_KOLEJKI = 'Nie udało się wczytać kolejki. Sprawdź połączenie i spróbuj ponownie.';
+const BLAD_WYKLUCZONYCH = 'Nie udało się wczytać wykluczonych operacji.';
+
 const FILTRY_POCZATKOWE = { status: 'wszystkie', miesiac: '', zrodlo: '' };
 
 /**
@@ -48,7 +64,7 @@ const FILTRY_POCZATKOWE = { status: 'wszystkie', miesiac: '', zrodlo: '' };
  * nigdy tę sprzed zapisu. Stan wiersza jest w nim samym: `_zmieniony` — ma
  * niezatwierdzone zmiany (#194), `_zapis` — trwa jego zapis, zablokowany.
  */
-export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyChange }) {
+export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, czySesjaTrwa = zawsze, onZmiana, onDirtyChange }) {
   const { addToast } = useToast();
   const aiEnabled = categoryAI.isAIEnabled();
   const {
@@ -79,6 +95,20 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
   const { aiLoading, aiMatchCount } = useAiCategorization({
     uruchom: ladowania, aiEnabled, transactions: lista, setTransactions: setLista, kategorie,
   });
+
+  // Komunikat jest nad listą, a „Zatwierdź" pod nią — na telefonie przy długiej
+  // liście byłby poza ekranem.
+  const bladRef = useRef(null);
+  useEffect(() => {
+    const ramka = error && bladRef.current?.getBoundingClientRect();
+    if (ramka && (ramka.top < 80 || ramka.bottom > window.innerHeight)) {
+      bladRef.current.scrollIntoView?.({ block: 'center' });
+    }
+  }, [error]);
+
+  // Nowa próba zdejmuje komunikat po poprzedniej (#216). Błąd wczytania
+  // kolejki zostaje: pusta lista bez niego wyglądałaby na rozliczoną.
+  const nowaProba = () => setError(prev => (prev === BLAD_KOLEJKI ? prev : null));
 
   // ── Ładowanie ────────────────────────────────────────────────────────────────
 
@@ -115,7 +145,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
       logger.error('Kolejka', 'ładowanie kolejki nie powiodło się:', err);
       setError(err.brakMigracji
         ? 'Baza nie ma migracji kolejki importu.'
-        : 'Nie udało się wczytać kolejki. Sprawdź połączenie i spróbuj ponownie.');
+        : BLAD_KOLEJKI);
     } finally {
       pobraniaRef.current.delete(przywrocone);
       setIsLoading(false);
@@ -135,10 +165,14 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
     if (zakladka !== 'wykluczony') return;
     let anulowane = false;
     api.getKolejka({ status: 'wykluczony' }).then(
-      d => { if (!anulowane) setWykluczone(d); },
+      d => {
+        if (anulowane) return;
+        setWykluczone(d);
+        setError(prev => (prev === BLAD_WYKLUCZONYCH ? null : prev));
+      },
       err => {
         logger.error('Kolejka', 'ładowanie wykluczonych nie powiodło się:', err);
-        if (!anulowane) setError('Nie udało się wczytać wykluczonych operacji.');
+        if (!anulowane) setError(BLAD_WYKLUCZONYCH);
       }
     );
     return () => { anulowane = true; };
@@ -195,6 +229,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
     if (!kategoria) { setError('Wybierz kategorię'); return false; }
     const autor = biezacyUzytkownik();
     const regula = { keyword: keyword.trim(), kategoria, podkategoria: podkategoria || '', typ };
+    nowaProba();
     try {
       const wynik = await addRule(regula);
       if (wynik.duplikat) { setError(`Reguła „${regula.keyword}” już istnieje`); return false; }
@@ -203,7 +238,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
       setError('Nie udało się zapisać reguły');
       return false;
     }
-    if (aiEnabled) {
+    if (aiEnabled && czySesjaTrwa()) {
       categoryAI.saveCategoryRule(regula.keyword, kategoria, podkategoria, 'manual', autor)
         .catch(err => logger.error('Kolejka', 'saveCategoryRule failed:', err));
     }
@@ -214,10 +249,13 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
     return true;
   };
 
-  const handleDeleteRule = (id) => deleteRule(id).catch(err => {
-    logger.error('Kolejka', 'deleteRule failed:', err);
-    setError('Nie udało się usunąć reguły');
-  });
+  const handleDeleteRule = (id) => {
+    nowaProba();
+    return deleteRule(id).catch(err => {
+      logger.error('Kolejka', 'deleteRule failed:', err);
+      setError('Nie udało się usunąć reguły');
+    });
+  };
 
   // ── Zatwierdzanie i wykluczanie ─────────────────────────────────────────────
 
@@ -246,12 +284,38 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
     }
   };
 
+  // Operacje z nieudanego zapisu, o których nie wiadomo, czy dotarły.
+  const niepewneRef = useRef([]);
+
+  // Powrót po zalogowaniu (#214): błąd z czasu bez sesji nic już nie znaczy.
+  // Sprawdzamy, co jest w bazie, i odzywamy się tylko, gdy coś zostało do zrobienia.
+  const poPowrocieRef = useRef(null);
+  useLayoutEffect(() => {
+    poPowrocieRef.current = async () => {
+      setError(null);
+      const wBazie = await odswiez();
+      const zostaly = niepewneRef.current.filter(id => !wBazie || wBazie.has(id));
+      if (wBazie) niepewneRef.current = [];
+      if (zostaly.length === 0) return;
+      setError(wBazie
+        ? `Ostatni zapis się nie powiódł. Do zatwierdzenia ${odmiana(zostaly.length, 'została', 'zostały', 'zostało')} ${zostaly.length} ${odmiana(zostaly.length, 'operacja', 'operacje', 'operacji')}.`
+        : 'Ostatni zapis się nie powiódł i nie udało się sprawdzić, co zapisano. Spróbuj ponownie.');
+    };
+  });
+  const bylaBezSesjiRef = useRef(bezSesji);
+  useEffect(() => {
+    const powrot = bylaBezSesjiRef.current && !bezSesji;
+    bylaBezSesjiRef.current = bezSesji;
+    if (powrot) poPowrocieRef.current();
+  }, [bezSesji]);
+
   const handleZatwierdz = async () => {
     if (doZatwierdzenia.length === 0) return;
     if (doZatwierdzenia.some(tx => !tx.osoba)) { setError('Każda zatwierdzana operacja musi mieć osobę'); return; }
     if (doZatwierdzenia.some(tx => !tx.kategoria)) { setError('Każda zatwierdzana operacja musi mieć kategorię'); return; }
 
     const ids = doZatwierdzenia.map(tx => tx.dowodId);
+    nowaProba();
     const autor = biezacyUzytkownik();
     setIsSaving(true);
     ustawZapis(ids, 'zatwierdzanie');
@@ -260,16 +324,18 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
       wynik = await api.zatwierdzKolejke(pozycjeZatwierdzenia(doZatwierdzenia), autor);
     } catch (err) {
       logger.error('Kolejka', 'zatwierdzanie nie powiodło się:', err);
-      setError(err.message || 'Nie udało się zatwierdzić operacji');
+      setError(opisBledu(err));
+      niepewneRef.current = ids;
       // Błąd nie znaczy, że nic nie zapisano: odpowiedź mogła zginąć albo padła
       // dopiero kolejna partia. Wiersze odblokujemy, gdy znikną już zapisane.
       const wBazie = await odswiez();
+      if (wBazie) niepewneRef.current = [];
       const zapisane = wBazie ? ids.filter(id => !wBazie.has(id)).length : 0;
       if (zapisane > 0) {
         setError(zapisane === ids.length
           ? 'Odpowiedź serwera nie dotarła, ale wszystkie wysłane operacje są już rozliczone.'
           : `Zapis przerwał błąd, ale część operacji jest już rozliczona (${zapisane} z ${ids.length}) i zniknęła z listy.`);
-        onZmiana?.();
+        if (czySesjaTrwa()) onZmiana?.();
       }
       return;
     } finally {
@@ -278,20 +344,24 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
     }
     usunZListy(wynik.wyniki.map(w => w.dowod_id));
 
+    // Od tego miejsca tylko w tej samej sesji: następna osoba nie może zobaczyć
+    // powiadomień poprzedniej ani zapisać jej opisów u siebie.
+    if (!czySesjaTrwa()) return;
     const zapisane = wynik.zatwierdzone + wynik.dolaczone;
-    if (zapisane > 0) addToast(`Zatwierdzono ${zapisane} ${zapisane === 1 ? 'operację' : 'operacji'}`);
+    if (zapisane > 0) addToast(`Zatwierdzono ${zapisane} ${odmiana(zapisane, 'operację', 'operacje', 'operacji')}`);
     if (wynik.pominiete > 0) {
-      addToast(`${wynik.pominiete} ${wynik.pominiete === 1 ? 'operacja była' : 'operacji było'} już rozliczonych na innym urządzeniu — lista odświeżona`, 'info');
+      addToast(`${wynik.pominiete} ${odmiana(wynik.pominiete, 'operacja była już rozliczona', 'operacje były już rozliczone', 'operacji było już rozliczonych')} na innym urządzeniu — lista odświeżona`, 'info');
     }
     if (aiEnabled) {
       categoryAI.saveCategoryRulesBatch(doZatwierdzenia.filter(tx => tx._dedup?.akcja !== 'dolacz'), autor)
         .catch(err => logger.error('Kolejka', 'saveCategoryRulesBatch failed:', err));
     }
     await odswiez();
-    onZmiana?.();
+    if (czySesjaTrwa()) onZmiana?.();
   };
 
   const handleWyklucz = async (id) => {
+    nowaProba();
     ustawZapis([id], 'wykluczanie');
     let n;
     try {
@@ -304,7 +374,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
       if (wBazie && !wBazie.has(id)) { // zapisane, zginęła tylko odpowiedź
         setError(prev => (prev === blad ? null : prev));
         setWersjaWykluczonych(v => v + 1);
-        onZmiana?.();
+        if (czySesjaTrwa()) onZmiana?.();
         return;
       }
       ustawZapis([id], null);
@@ -312,13 +382,15 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
     }
     usunZListy([id]);
     setWersjaWykluczonych(v => v + 1);
+    if (!czySesjaTrwa()) return;
     if (n === 0) addToast('Operacja była już rozliczona na innym urządzeniu — lista odświeżona', 'info');
     await odswiez();
-    onZmiana?.();
+    if (czySesjaTrwa()) onZmiana?.();
   };
 
   const handlePrzywroc = async (dowod) => {
     const nowy = { ...dowod, status: 'nowy' };
+    nowaProba();
     setPrzywracane(prev => new Set(prev).add(dowod.id));
     try {
       const n = await api.ustawStatusKolejki([dowod.id], 'nowy');
@@ -329,7 +401,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
         const [wiersz] = propozycjeRef.current([nowy]);
         setLista(prev => (prev.some(tx => tx.dowodId === dowod.id) ? prev : [...prev, wiersz].sort(wgDaty)));
       }
-      onZmiana?.();
+      if (czySesjaTrwa()) onZmiana?.();
     } catch (err) {
       logger.error('Kolejka', 'przywrócenie nie powiodło się:', err);
       setError('Nie udało się przywrócić operacji');
@@ -366,7 +438,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], onZmiana, onDirtyC
         </div>
 
         {error && (
-          <div role="alert" className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700 flex items-center justify-between">
+          <div ref={bladRef} role="alert" className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700 flex items-center justify-between">
             <span>{error}</span>
             <button onClick={() => setError(null)} aria-label="Zamknij komunikat błędu" className="text-rose-400 hover:text-rose-600 ml-2 font-bold">&#10005;</button>
           </div>

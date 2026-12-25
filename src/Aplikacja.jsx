@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef, lazy, Suspense } from 'react';
+import { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useBlocker, useLocation, useMatch, useNavigate, useNavigationType } from 'react-router';
 import ConfirmDialog from './components/ConfirmDialog';
 import OfflineBanner from './components/OfflineBanner';
@@ -10,6 +10,7 @@ import Button from './components/Button';
 import { NieWczytano, Nieaktualne } from './components/BladPobrania';
 import { Icons } from './components/Icons';
 import { useToast } from './contexts/ToastContext';
+import { ileLokalnychRegul } from './lib/lokalneReguly';
 import { getQueuedOperations } from './services/offlineQueue';
 import { uniewaznij as uniewaznijLata } from './lib/pamiecRoku';
 import { useOffline } from './hooks/useOffline';
@@ -56,10 +57,13 @@ const POZYCJA = Object.fromEntries(POZYCJE.map(p => [p.id, p]));
 const MIESIAC = POZYCJA.miesiac.sciezka;
 const ROK = POZYCJA.rok.sciezka;
 
-// Co przepadnie przy wylogowaniu (#200). Liczone na bieżąco: przy otwartym
+// Co przepadnie przy wylogowaniu: zmiany offline (#200) i reguły z tego
+// urządzenia nieprzeniesione do bazy (#215). Liczone na bieżąco: przy otwartym
 // pytaniu może wrócić sieć i zmiany zostaną wysłane.
-const pytanieOWylogowanie = ({ niewyslane, wysylanie, kolejkaDirty }) => {
-  if (niewyslane === 0) {
+const ileDoUtraty = (user) => ({ niewyslane: getQueuedOperations(user?.id).length, reguly: ileLokalnychRegul() });
+
+const pytanieOWylogowanie = ({ niewyslane, reguly, wysylanie, kolejkaDirty }) => {
+  if (niewyslane + reguly === 0) {
     return kolejkaDirty ? {} : {
       title: 'Wylogować się?',
       message: 'Zmiany zapisane offline nie czekają już na wysłanie. Nic nie przepadnie.',
@@ -68,12 +72,18 @@ const pytanieOWylogowanie = ({ niewyslane, wysylanie, kolejkaDirty }) => {
   }
   const jedna = niewyslane === 1;
   const zmiany = jedna ? 'Zmiana transakcji zapisana offline' : `Zmiany transakcji zapisane offline (${niewyslane})`;
-  const stan = wysylanie
-    ? `${zmiany} ${jedna ? 'jest właśnie wysyłana i mogła' : 'są właśnie wysyłane i mogły'} jeszcze nie dotrzeć. Wylogowanie przerwie wysyłanie, a tego, co nie dotarło, nie da się odzyskać.`
-    : `${zmiany} ${jedna ? 'nie została' : 'nie zostały'} jeszcze ${jedna ? 'wysłana' : 'wysłane'}. Wylogowanie usunie ${jedna ? 'ją' : 'je'} z tego urządzenia i nie da się ${jedna ? 'jej' : 'ich'} odzyskać.`;
+  const przepadnie = [
+    niewyslane > 0 && (wysylanie
+      ? `${zmiany} ${jedna ? 'jest właśnie wysyłana i mogła' : 'są właśnie wysyłane i mogły'} jeszcze nie dotrzeć.`
+      : `${zmiany} ${jedna ? 'nie została jeszcze wysłana' : 'nie zostały jeszcze wysłane'}.`),
+    reguly > 0 && `Reguły rozpoznawania z tego urządzenia (${reguly}) nie zostały przeniesione do bazy — możesz to zrobić w „Do rozliczenia”.`,
+    kolejkaDirty && 'W kolejce „Do rozliczenia” są niezatwierdzone zmiany.',
+  ].filter(Boolean);
   return {
-    title: 'Wylogować się i usunąć niewysłane zmiany?',
-    message: `${stan}${kolejkaDirty ? ' Przepadną też niezatwierdzone zmiany w kolejce „Do rozliczenia”.' : ''}`,
+    title: reguly > 0 ? 'Wylogować się i usunąć dane z tego urządzenia?' : 'Wylogować się i usunąć niewysłane zmiany?',
+    message: `${przepadnie.join(' ')} ${wysylanie && niewyslane > 0
+      ? 'Wylogowanie przerwie wysyłanie, a tego, co nie dotarło, nie da się odzyskać.'
+      : 'Wylogowanie usunie to bezpowrotnie.'}`,
     confirmLabel: 'Wyloguj i usuń',
   };
 };
@@ -88,9 +98,20 @@ const Wczytywanie = () => (
 // ============================================
 // GŁÓWNA APLIKACJA
 // ============================================
-export default function Aplikacja({ user, onLogout }) {
+export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = false, onNiezapisane }) {
   const { addToast } = useToast();
-  const { isOffline } = useOffline();
+  // Bez sesji (okno logowania nad aplikacją, #214) działamy jak bez sieci: nic
+  // nie jest wysyłane, a po zalogowaniu dane i zaległe zmiany się odświeżają.
+  const brakSieci = useOffline().isOffline;
+  const isOffline = brakSieci || bezSesji;
+  // Dla kodu po `await`: czy sesja, w której go zaczęto, nadal trwa. Inne konto
+  // montuje aplikację od nowa, więc stara odpowiada wtedy „nie".
+  const sesjaTrwaRef = useRef(false);
+  useLayoutEffect(() => {
+    sesjaTrwaRef.current = !bezSesji;
+    return () => { sesjaTrwaRef.current = false; };
+  }, [bezSesji]);
+  const czySesjaTrwa = useCallback(() => sesjaTrwaRef.current, []);
 
   // Widok i okres wynikają z adresu. Poza widokami Miesiąc/Rok zostaje okres
   // oglądany ostatnio — do niego wraca pasek i z niego korzystają budżety.
@@ -137,16 +158,20 @@ export default function Aplikacja({ user, onLogout }) {
   // Widok kolejki z niezatwierdzonymi edycjami — wyjście wymaga potwierdzenia
   // (edycje żyją tylko w pamięci, bez localStorage).
   const [kolejkaDirty, setKolejkaDirty] = useState(false);
+  useEffect(() => {
+    onNiezapisane?.(kolejkaDirty);
+    return () => onNiezapisane?.(false);
+  }, [kolejkaDirty, onNiezapisane]);
   // Blokada routera obejmuje pasek, przyciski i „wstecz"/„dalej" przeglądarki;
   // odświeżenie i wpisanie innego adresu łapie beforeunload w Kolejka.jsx.
   const blokada = useBlocker(({ currentLocation, nextLocation }) =>
     kolejkaDirty && currentLocation.pathname !== nextLocation.pathname);
   // Wylogowanie nie zmienia adresu, więc blokada routera go nie widzi (#193).
-  // Usuwa też zmiany zapisane offline, których jeszcze nie wysłano (#200).
+  // Usuwa też zmiany offline i stare reguły z tego urządzenia (#200, #215).
   const [pytaOWylogowanie, setPytaOWylogowanie] = useState(false);
   const wyloguj = () => {
-    const niewyslane = getQueuedOperations(user?.id).length > 0;
-    if (kolejkaDirty || niewyslane) setPytaOWylogowanie(true);
+    const { niewyslane, reguly } = ileDoUtraty(user);
+    if (kolejkaDirty || niewyslane + reguly > 0) setPytaOWylogowanie(true);
     else onLogout();
   };
 
@@ -352,9 +377,7 @@ export default function Aplikacja({ user, onLogout }) {
   const zablokowana = blokada.state === 'blocked';
   const porzucenie = (zablokowana || pytaOWylogowanie) && {
     historia: !zablokowana,
-    ...(!zablokowana && pytanieOWylogowanie({
-      niewyslane: getQueuedOperations(user?.id).length, wysylanie: isSyncing, kolejkaDirty,
-    })),
+    ...(!zablokowana && pytanieOWylogowanie({ ...ileDoUtraty(user), wysylanie: isSyncing, kolejkaDirty })),
     onConfirm: () => {
       setPytaOWylogowanie(false);
       if (zablokowana) blokada.proceed();
@@ -424,6 +447,8 @@ export default function Aplikacja({ user, onLogout }) {
                   <Kolejka
                     kategorie={kategorie}
                     osoby={osoby}
+                    bezSesji={bezSesji}
+                    czySesjaTrwa={czySesjaTrwa}
                     onDirtyChange={setKolejkaDirty}
                     onZmiana={() => {
                       kolejka.refresh();
