@@ -2,6 +2,9 @@
 // czeka na odświeżenie tokenu i po zmianie konta oddaje już sesję następnej
 // osoby. Zapis zapamiętuje autora przy starcie i sprawdza go tuż przed wysłaniem.
 //
+// W obsłudze kliknięcia autora trzeba wziąć przed pierwszym `await` i podać dalej:
+// funkcja api wywołana później ustaliłaby już następną osobę.
+//
 // undefined — nikt nie ustawił (testy bez AuthProvider), null — wylogowany.
 let biezacy;
 
@@ -12,6 +15,7 @@ export class ZmianaKonta extends Error {
   constructor() {
     super('Zapis przerwany: w międzyczasie zmieniło się zalogowane konto');
     this.name = 'ZmianaKonta';
+    this.brakSesji = true; // autor nie jest już zalogowany
   }
 }
 

@@ -56,7 +56,7 @@ export async function getUserProfile() {
 
   if (authError || !user) {
     clearProfileCache();
-    throw new Error('Użytkownik nie zalogowany');
+    throw Object.assign(new Error('Użytkownik nie zalogowany'), { brakSesji: true });
   }
 
   if (profileCache.userId === user.id && profileCache.promise) {
@@ -85,12 +85,20 @@ async function getHouseholdId(autor = biezacyUzytkownik()) {
   return profile.household_id;
 }
 
-/** To samo dla RPC, w których gospodarstwo wyznacza baza z tokenu. */
+/**
+ * To samo dla RPC, w których gospodarstwo wyznacza baza z tokenu. Zwraca token
+ * sprawdzonej sesji — supabase-js sam zapytałby o sesję jeszcze raz i mógłby
+ * dostać już inną.
+ */
 export async function potwierdzAutora(autor) {
-  if (autor === undefined) return;
+  if (autor === undefined) return null;
   const { data } = await supabase.auth.getSession();
   sprawdzAutora(autor, data?.session?.user?.id);
+  return data.session.access_token;
 }
+
+const zTokenem = (zapytanie, token) =>
+  (token ? zapytanie.setHeader('Authorization', `Bearer ${token}`) : zapytanie);
 
 /**
  * Wykrywa błędy wygasłej/nieważnej sesji. PostgREST zwraca obiekt błędu bez
@@ -112,6 +120,7 @@ function handleAuthError(error) {
   if (isSessionError(error)) {
     // Notify AuthContext to handle logout with session-expired reason
     window.dispatchEvent(new CustomEvent('auth:session-expired'));
+    error.brakSesji = true;
   }
   throw error;
 }
@@ -281,13 +290,12 @@ const ODCISKI_CHUNK = 500;
  * Zwraca { success, dodane, pominiete, polaczone, dolaczone, do_weryfikacji, wyniki }.
  * Błąd z kodem brakującej funkcji/tabeli ma ustawione `brakMigracji = true`.
  */
-export async function importujTransakcje(rekordy) {
-  const autor = biezacyUzytkownik();
+export async function importujTransakcje(rekordy, autor = biezacyUzytkownik()) {
   const suma = { dodane: 0, pominiete: 0, polaczone: 0, dolaczone: 0, do_weryfikacji: 0, wyniki: [] };
   for (let i = 0; i < rekordy.length; i += IMPORT_CHUNK) {
     const pozycje = rekordy.slice(i, i + IMPORT_CHUNK).map(pozycjaZRekordu);
-    await potwierdzAutora(autor);
-    const { data, error } = await db.budzet.rpc('importuj_transakcje', { p: { pozycje } });
+    const token = await potwierdzAutora(autor);
+    const { data, error } = await zTokenem(db.budzet.rpc('importuj_transakcje', { p: { pozycje } }), token);
     if (error) {
       if (brakMigracji014(error)) {
         const err = new Error('Baza nie ma jeszcze migracji 014 (odciski importu)');
@@ -389,12 +397,11 @@ function bladKolejki(error, nazwa) {
  * Zwraca { dodane, pominiete } — pominięte = już w kolejce, zaksięgowane
  * albo wykluczone. Bez migracji: błąd z `brakMigracji = true`, bez fallbacku.
  */
-export async function dodajDoKolejki(pozycje) {
-  const autor = biezacyUzytkownik();
+export async function dodajDoKolejki(pozycje, autor = biezacyUzytkownik()) {
   const suma = { dodane: 0, pominiete: 0 };
   for (let i = 0; i < pozycje.length; i += KOLEJKA_CHUNK) {
-    await potwierdzAutora(autor);
-    const { data, error } = await db.budzet.rpc('kolejka_dodaj', { p: { pozycje: pozycje.slice(i, i + KOLEJKA_CHUNK) } });
+    const token = await potwierdzAutora(autor);
+    const { data, error } = await zTokenem(db.budzet.rpc('kolejka_dodaj', { p: { pozycje: pozycje.slice(i, i + KOLEJKA_CHUNK) } }), token);
     if (error) bladKolejki(error, 'kolejka_dodaj');
     suma.dodane += data.dodane || 0;
     suma.pominiete += data.pominiete || 0;
@@ -448,12 +455,11 @@ export async function getLicznikKolejki({ od, do: doDaty } = {}) {
  * Zatwierdzenie pozycji kolejki (RPC kolejka_zatwierdz), partiami po 1000.
  * Zwraca { zatwierdzone, dolaczone, pominiete, polaczone, wyniki }.
  */
-export async function zatwierdzKolejke(pozycje) {
-  const autor = biezacyUzytkownik();
+export async function zatwierdzKolejke(pozycje, autor = biezacyUzytkownik()) {
   const suma = { zatwierdzone: 0, dolaczone: 0, pominiete: 0, polaczone: 0, wyniki: [] };
   for (let i = 0; i < pozycje.length; i += KOLEJKA_CHUNK) {
-    await potwierdzAutora(autor);
-    const { data, error } = await db.budzet.rpc('kolejka_zatwierdz', { p: { pozycje: pozycje.slice(i, i + KOLEJKA_CHUNK) } });
+    const token = await potwierdzAutora(autor);
+    const { data, error } = await zTokenem(db.budzet.rpc('kolejka_zatwierdz', { p: { pozycje: pozycje.slice(i, i + KOLEJKA_CHUNK) } }), token);
     if (error) bladKolejki(error, 'kolejka_zatwierdz');
     for (const k of ['zatwierdzone', 'dolaczone', 'pominiete', 'polaczone']) suma[k] += data[k] || 0;
     suma.wyniki.push(...(data.wyniki || []));

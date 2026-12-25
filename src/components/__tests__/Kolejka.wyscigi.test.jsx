@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 
 // Wyścigi w kolejce (#203): odpowiedź serwera przychodzi, gdy lista jest już
@@ -6,7 +6,10 @@ import { act, render, screen, fireEvent, waitFor, within } from '@testing-librar
 
 vi.mock('../../lib/supabase', async () =>
   (await import('../../test/mocks/supabase')).mockSupabase());
-vi.mock('../../services/categoryAI', () => ({ isAIEnabled: vi.fn(() => false) }));
+const ai = vi.hoisted(() => ({
+  isAIEnabled: vi.fn(), categorizeWithAI: vi.fn(), saveCategoryRule: vi.fn(), saveCategoryRulesBatch: vi.fn(),
+}));
+vi.mock('../../services/categoryAI', () => ai);
 const api = vi.hoisted(() => ({
   getKolejka: vi.fn(),
   getKontekstParowania: vi.fn(),
@@ -19,6 +22,7 @@ const api = vi.hoisted(() => ({
 vi.mock('../../services/api', () => api);
 
 import Kolejka from '../kolejka/Kolejka';
+import { ustawBiezacego } from '../../lib/wlasciciel';
 import { ToastProvider } from '../../contexts/ToastContext';
 
 const kategorie = {
@@ -52,6 +56,10 @@ beforeEach(() => {
   nowe = [dowod('bie', '01', 'BIEDRONKA'), dowod('orl', '02', 'ORLEN'), dowod('xyz', '03', 'XYZ')];
   wykluczone = [dowod('wyk', '04', 'WYKLUCZONY', 'wykluczony')];
   api.getReguly.mockResolvedValue([]);
+  ai.isAIEnabled.mockReturnValue(false);
+  ai.categorizeWithAI.mockResolvedValue([]);
+  ai.saveCategoryRule.mockResolvedValue(true);
+  ai.saveCategoryRulesBatch.mockResolvedValue();
   api.getKolejka.mockImplementation(async ({ status = 'nowy' } = {}) => (status === 'nowy' ? nowe : wykluczone));
   api.getKontekstParowania.mockResolvedValue(null);
 });
@@ -401,5 +409,37 @@ describe('przywracanie w toku', () => {
     await spozniona.zwolnij(przedPrzywroceniem);
     await waitFor(() => expect(screen.queryByText('WYKLUCZONY')).not.toBeInTheDocument());
     expect(screen.getByText('Brak wykluczonych operacji.')).toBeInTheDocument();
+  });
+});
+
+describe('konto zmienia się w trakcie zapisu (#200)', () => {
+  beforeEach(() => {
+    ustawBiezacego('A');
+    ai.isAIEnabled.mockReturnValue(true);
+  });
+  afterEach(() => ustawBiezacego(undefined));
+
+  it('reguły AI z zatwierdzenia mają autora z chwili kliknięcia', async () => {
+    const zapis = odroczona();
+    api.zatwierdzKolejke.mockReturnValue(zapis.obietnica);
+    await otworz();
+    await waitFor(() => expect(screen.getByText('Zatwierdź 2')).toBeEnabled());
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    ustawBiezacego('B');
+    await zapis.zwolnij(wynikZatwierdzenia('bie', 'orl'));
+    expect(api.zatwierdzKolejke.mock.lastCall[1]).toBe('A');
+    ai.saveCategoryRulesBatch.mock.calls.forEach(args => expect(args[1]).toBe('A'));
+    expect(ai.saveCategoryRulesBatch).toHaveBeenCalled();
+  });
+
+  it('nowa reguła też', async () => {
+    const zapis = odroczona();
+    api.addRegula.mockReturnValue(zapis.obietnica);
+    await otworz();
+    dodajRegule('xyz');
+    ustawBiezacego('B');
+    await zapis.zwolnij(regula('xyz'));
+    ai.saveCategoryRule.mock.calls.forEach(args => expect(args[4]).toBe('A'));
+    expect(ai.saveCategoryRule).toHaveBeenCalled();
   });
 });
