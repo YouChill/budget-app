@@ -25,7 +25,7 @@
       "headers": [{ "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }]
     },
     {
-      "source": "/(sw.js|registerSW.js|index.html|site.webmanifest)",
+      "source": "/(sw.js|sw-przejecie.js|ratunek.js|registerSW.js|index.html|site.webmanifest)",
       "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
     }
   ]

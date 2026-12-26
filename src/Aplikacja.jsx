@@ -239,7 +239,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     addToast,
   });
 
-  const filters = useTransactionFilters(transakcje);
+  const filters = useTransactionFilters(transakcje, { widoczne: widok?.id === 'miesiac' });
   const { selectedCategory, toggleCategory, clearFilters } = filters;
 
   // Otwórz formularz edycji — z ostatnią czekającą wersją, jeśli jest. Zapis

@@ -29,6 +29,7 @@ vi.mock('../lib/odswiezanieTokenu', async (oryginal) => ({ ...(await oryginal())
 
 import * as api from '../services/api';
 import { sprawdzOdswiezanie, ustawBezTokenu } from '../lib/odswiezanieTokenu';
+import { wolnoPrzeladowac } from '../lib/niezapisane';
 import { uniewaznij } from '../lib/pamiecRoku';
 import { ToastProvider } from '../contexts/ToastContext';
 import { trasy } from '../nawigacja/trasy';
@@ -75,6 +76,19 @@ describe('Miesiąc', () => {
     await klik('Spróbuj ponownie');
     expect(await screen.findByText('Transakcje (1)')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('wyszukiwanie wstrzymuje samo przejście na nową wersję tylko w widoku Miesiąc (#263)', async () => {
+    otworz('/wydatki/miesiac/2026-11');
+    await screen.findByText('Transakcje (1)');
+    await userEvent.type(screen.getByLabelText('Szukaj transakcji'), 'jedz');
+    expect(wolnoPrzeladowac()).toBe(false);
+    await act(() => router.navigate('/wydatki/rok/2026'));
+    expect(await screen.findByText(/wydatki roku/)).toBeInTheDocument();
+    expect(wolnoPrzeladowac()).toBe(true);
+    await act(() => router.navigate('/wydatki/miesiac/2026-11'));
+    expect(await screen.findByLabelText('Szukaj transakcji')).toHaveValue('jedz');
+    expect(wolnoPrzeladowac()).toBe(false);
   });
 
   it('nieudane odświeżenie: dane zostają z ostrzeżeniem', async () => {

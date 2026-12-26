@@ -17,7 +17,7 @@ import * as api from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { fetchSupabase } from '../../lib/fetchSupabase';
-import { saNiezapisane } from '../../lib/niezapisane';
+import { saNiezapisane, wolnoPrzeladowac } from '../../lib/niezapisane';
 import { przeladujMimoZmian } from '../../lib/przeladowanie';
 import { usePendingOperations } from '../../hooks/usePendingOperations';
 import { useTransactionFilters } from '../../hooks/useTransactionFilters';
@@ -75,6 +75,28 @@ describe('wpisane pola', () => {
     wpisanieWstrzymuje(screen.getAllByRole('combobox')[0], 'Przychód', 'Wydatek');
   });
 
+  it('„Anuluj” czyści nową regułę (#263)', async () => {
+    render(<RulesPanel rules={[]} kategorie={{ Wydatek: {} }} />);
+    await userEvent.click(screen.getByRole('button', { name: '+ Dodaj regułę' }));
+    await userEvent.type(screen.getByRole('textbox'), 'sklep');
+    await userEvent.click(screen.getByRole('button', { name: 'Anuluj' }));
+    expect(saNiezapisane()).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: '+ Dodaj regułę' }));
+    expect(screen.getByRole('textbox')).toHaveValue('');
+  });
+
+  it('„Anuluj” w trakcie zapisu reguły nie czyści: po błędzie jest co poprawić', async () => {
+    let koniec;
+    render(<RulesPanel rules={[]} kategorie={{ Wydatek: {} }} onAddRule={() => new Promise(r => { koniec = r; })} />);
+    await userEvent.click(screen.getByRole('button', { name: '+ Dodaj regułę' }));
+    await userEvent.type(screen.getByRole('textbox'), 'sklep');
+    await userEvent.click(screen.getByRole('button', { name: 'Dodaj i zastosuj' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Anuluj' }));
+    await act(async () => koniec(false));
+    await userEvent.click(screen.getByRole('button', { name: '+ Dodaj regułę' }));
+    expect(screen.getByRole('textbox')).toHaveValue('sklep');
+  });
+
   it('logowanie i ustawianie nowego hasła', () => {
     useAuth.mockReturnValue({ setError: vi.fn(), setInfoMessage: vi.fn() });
     const { container, rerender } = render(<LoginPage />);
@@ -88,12 +110,17 @@ describe('wpisane pola', () => {
   });
 });
 
-it('wyszukiwarka transakcji', () => {
-  const { result } = renderHook(() => useTransactionFilters([]));
+it('wyszukiwarka transakcji: wstrzymuje samo przejście, tylko na ekranie, i nie jest niezapisaną zmianą (#263)', () => {
+  const { result, rerender } = renderHook(({ widoczne }) => useTransactionFilters([], { widoczne }), { initialProps: { widoczne: true } });
   act(() => result.current.setSearchQuery('sklep'));
-  expect(saNiezapisane()).toBe(true);
-  act(() => result.current.clearFilters());
+  expect(wolnoPrzeladowac()).toBe(false);
   expect(saNiezapisane()).toBe(false);
+  rerender({ widoczne: false });
+  expect(wolnoPrzeladowac()).toBe(true);
+  rerender({ widoczne: true });
+  expect(wolnoPrzeladowac()).toBe(false);
+  act(() => result.current.clearFilters());
+  expect(wolnoPrzeladowac()).toBe(true);
 });
 
 it('wysyłka zmian offline, od początku do końca', async () => {

@@ -20,9 +20,10 @@ export function groupByDay(transakcje) {
 }
 
 // Wyszukiwanie, filtr kategorii i grupowanie listy transakcji po dniu.
-export function useTransactionFilters(transakcje) {
+// `widoczne`: czy lista jest na ekranie; filtr w niewidocznej nic nie wstrzymuje.
+export function useTransactionFilters(transakcje, { widoczne = true } = {}) {
   const [searchQuery, setSearchQuery] = useState('');
-  useNiezapisane(searchQuery.trim());
+  useNiezapisane(widoczne && searchQuery.trim(), { filtr: true });
   const [selectedCategory, setSelectedCategory] = useState(null);
 
   const sortedTransakcje = useMemo(() => sortTransactionsByDate(transakcje), [transakcje]);

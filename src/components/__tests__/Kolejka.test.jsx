@@ -27,7 +27,7 @@ vi.mock('../../services/api', () => api);
 
 import Kolejka from '../kolejka/Kolejka';
 import { ToastProvider } from '../../contexts/ToastContext';
-import { saNiezapisane } from '../../lib/niezapisane';
+import { saNiezapisane, wolnoPrzeladowac } from '../../lib/niezapisane';
 
 const kategorie = {
   Wydatek: { Jedzenie: ['Zakupy domowe'], Rachunki: ['Telefon'], Inne: ['Nieprzewidziane'] },
@@ -166,11 +166,12 @@ describe('Kolejka — ostrzeżenie o niezatwierdzonych zmianach', () => {
     return e.defaultPrevented;
   };
 
-  it('wybrany miesiąc wstrzymuje przejście na nową wersję, ale nie wyjście z widoku', async () => {
+  it('wybrany miesiąc wstrzymuje tylko samo przejście na nową wersję (#263)', async () => {
     await otworz();
-    expect(saNiezapisane()).toBe(false);
+    expect(wolnoPrzeladowac()).toBe(true);
     fireEvent.change(screen.getByLabelText('Miesiąc'), { target: { value: '2026-10' } });
-    expect(saNiezapisane()).toBe(true);
+    expect(wolnoPrzeladowac()).toBe(false);
+    expect(saNiezapisane()).toBe(false);
     expect(ostrzega()).toBe(false);
   });
 
