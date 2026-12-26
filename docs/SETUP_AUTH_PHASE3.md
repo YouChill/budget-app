@@ -87,7 +87,7 @@ Trigger `handle_new_user` w migracji 005 identyfikuje "stary" profil po emailu i
 ### Test 4: RLS — dostęp do obcych danych
 - [ ] Po zalogowaniu wykonaj w SQL Editor (jako ten user):
   ```sql
-  SELECT COUNT(*) FROM public.transakcje
+  SELECT COUNT(*) FROM budzet.transakcje
    WHERE household_id NOT IN (
      SELECT household_id FROM public.profiles WHERE id = auth.uid()
    );

@@ -9,7 +9,7 @@
  *   5. podobny wpis bez dowodu (ręczny) → ostrzeżenie, decyzja użytkownika
  *
  * Moduł jest czysty — dostaje dane z bazy jako argumenty. Zapis (dowody,
- * transakcje, zamknięcie zobowiązań) robi RPC public.importuj_transakcje.
+ * transakcje, zamknięcie zobowiązań) robi RPC budzet.importuj_transakcje.
  */
 import { normalizujOpis, normalizujDokument, tylkoCyfry, naGrosze, udzialWGroszach } from './odciski.js';
 

@@ -279,8 +279,8 @@ więc ponowiony „Zapisz” po zerwanym połączeniu nie robi duplikatu (#251, 
 
 ## Struktura bazy danych
 
-> Tabele modułu wydatków są w schemacie `budzet` (#162); w `public` na czas
-> przejścia zostają widoki o tych samych nazwach. Szczegóły: [Schematy `budzet` i `energia`](#schematy-budzet-i-energia).
+> Tabele modułu wydatków są w schemacie `budzet`, nie w `public`.
+> Szczegóły: [Schematy `budzet` i `energia`](#schematy-budzet-i-energia).
 
 ### transakcje
 | Pole | Typ | Opis |
@@ -439,16 +439,21 @@ npx supabase@2.120.0 migration new nazwa_zmiany   # → supabase/migrations/<tim
 ```
 
 - bez `BEGIN;`/`COMMIT;` — CLI wykonuje plik we własnej transakcji (CI to sprawdza);
-- **nowa tabela w `public` = jawny `GRANT` w tej samej migracji** — od 2026-10-30
-  Supabase nie nadaje rolom API dostępu automatycznie, a bez niego supabase-js
-  dostaje „permission denied” (CI to sprawdza):
+- **nowe tabele modułu wydatków tworzymy w `budzet`**, modułu Prąd w `energia`;
+  `public` to tylko część wspólna (`profiles`, `households`);
+- **nowa tabela albo widok = jawny `GRANT` w tej samej migracji, w każdym
+  schemacie**. Supabase nie nadaje rolom API dostępu sam (w `public` od
+  2026-10-30, w pozostałych schematach nigdy), a bez niego supabase-js dostaje
+  „permission denied”. CI sprawdza to w `public`, `budzet`, `energia` i każdym
+  nowym schemacie:
   ```sql
-  GRANT SELECT, INSERT, UPDATE, DELETE ON public.nowa_tabela TO authenticated, service_role;
+  GRANT SELECT, INSERT, UPDATE, DELETE ON budzet.nowa_tabela TO authenticated, service_role;
   ```
+  Nowy schemat wymaga też `GRANT USAGE ON SCHEMA` i dopisania do Exposed schemas.
   `anon` tylko gdy tabela ma być czytelna bez logowania. Tabela celowo
-  niewystawiona przez API: komentarz `-- BEZ_DATA_API: nowa_tabela` w migracji;
+  niewystawiona przez API: komentarz `-- BEZ_DATA_API: budzet.nowa_tabela` w migracji;
 - test: `supabase/tests/<timestamp>_nazwa_zmiany.test.sql` (asercje `DO $$ … ASSERT … $$`),
-  opcjonalnie rollback: `supabase/rollbacks/<timestamp>_nazwa_zmiany.sql` — CI sprawdzi
+  opcjonalnie przygotowanie przed migracją (`….przed.sql`) i rollback: `supabase/rollbacks/<timestamp>_nazwa_zmiany.sql` — CI sprawdzi
   migracja → rollback → migracja (`migration/tests/run_sql_tests.sh`);
 - **zgodność wstecz** (expand → contract): Vercel wdraża frontend równolegle z
   migracją, więc przez chwilę stary kod działa na nowej bazie i odwrotnie.
@@ -481,23 +486,33 @@ część wspólna: `profiles`, `households`.
 
 | Schemat | Zawartość |
 |---|---|
-| `public` | `profiles`, `households`, `handle_new_user`, `profiles_lock_household` + **warstwa zgodności** (patrz niżej) |
+| `public` | `profiles`, `households`, `handle_new_user`, `profiles_lock_household`. Nic z modułów |
 | `budzet` | tabele i funkcje modułu wydatków: `transakcje`, `transakcje_dowody`, `budzety`, `kategorie`, `osoby`, `category_rules`, `reguly_rozpoznawania`, `kontrahenci_aliasy`, `zobowiazania`, kopie `transakcje_backup_*`; RPC `importuj_transakcje`, `kolejka_*`, `istniejace_odciski`, `match_category_rules`, … |
 | `energia` | moduł Prąd (#165); `odczyty_miesieczne` (#166). Widoki tylko do odczytu (#168): `v_dzienne`, `v_miesieczne`, `v_sezony`, `v_profil_godzinowy`, `v_zmiany_efekt` (+ `zmiany_efekt(p_dni)`), `v_wydajnosc`. Model zwrotu (#169): RPC `model_zwrotu(p_horyzont)`, `model_zwrotu_podsumowanie(p_horyzont)`. Import historii i synchronizacja `energia sync` (#167): [`scripts/energia/README.md`](scripts/energia/README.md) |
 
-Przenosiny idą w trybie expand → contract:
+Przenosiny szły w trybie expand → contract:
 
 1. **#162 (expand):** tabele i funkcje w `budzet`; w `public` widoki
    `public.<tabela>` (`security_invoker = true`, automatycznie aktualizowalne,
    RLS liczy się na tabeli bazowej) i wrappery `public.<rpc>(…)` wołające
-   `budzet.<rpc>(…)`. Front, `/api/v1` i skrypty działają bez zmian.
+   `budzet.<rpc>(…)`, żeby stary front, `/api/v1` i skrypty działały bez zmian.
 2. **`api/` (Refs #162):** `/api/v1` czyta i zapisuje przez `supabase.schema('budzet')`
    (`ctx.budzet` w `api/_lib/auth.js`); `profiles` i `households` zostają w `public`.
    **#163:** front (`src/`) na `supabase.schema('budzet')`.
-3. **#164 (contract):** usunięcie widoków i wrapperów z `public`.
+3. **#164 (contract):** widoki i wrappery usunięte z `public`. `public.transakcje`
+   i pozostałe stare nazwy już nie istnieją, także w ręcznych zapytaniach SQL.
+   Skrypty `migration/001–016` i `migration/rollback_*.sql` opisują stan sprzed
+   #162, więc na obecnej bazie ich nie uruchamiaj.
+
+Cofnięcie #164: `supabase/rollbacks/20261230120000_schemat_budzet_contract.sql`
+w SQL Editorze, potem `npx supabase migration repair --status reverted 20261230120000`
+i od razu revert PR-a. Dopóki plik migracji jest w `main`, każdy merge wdroży ją
+ponownie. Rollbacków `db push` nie czyta.
 
 **Krok ręczny na produkcji (CLI go nie robi):** Supabase → Project Settings →
-Data API → **Exposed schemas**.
+Data API → **Exposed schemas**. `public` musi na niej zostać, i to jako pierwszy:
+front i `/api/v1` czytają z niego `profiles` i `households`, a `energia sync`
+i keep-alive nie podają schematu, więc trafiają w pierwszy z listy.
 - `budzet` — **zrobione 2026-12-09**: pusty schemat utworzony ręcznie
   (`create schema if not exists budzet; grant usage on schema budzet to authenticated, service_role;`)
   i wystawiony przed wdrożeniem #162, żeby API nie miało przerwy. Migracja ma
@@ -506,9 +521,7 @@ Data API → **Exposed schemas**.
 - `energia` — dopiero **po wdrożeniu #165 (PR #174)** (schemat musi już istnieć w bazie). Lokalnie oba wystawia `supabase/config.toml`. Sprawdzenie: zapytanie REST z nagłówkiem
 `Accept-Profile: budzet` nie zwraca błędu `PGRST106`.
 
-Nowe tabele w `budzet` / `energia` potrzebują jawnych `GRANT` (jak w `public`)
-oraz `GRANT USAGE ON SCHEMA` dla `authenticated`, `service_role` — schemat
-spoza `public` nie dostaje domyślnych uprawnień Supabase.
+Uprawnienia nowych tabel: reguła o `GRANT` w [Migracje bazy](#migracje-bazy-supabase-cli).
 
 ## Roadmap
 
