@@ -76,10 +76,12 @@ describe('zmiana osoby w karcie', () => {
     ['od razu, z drugiej karty', async () => {}],
   ])('%s: jedno przeładowanie, po zniknięciu widoków, bez pokazania nowej osoby', async (_, przed) => {
     await przed();
+    sessionStorage.setItem('yearly_transakcje_A_2026', '[1]');
     await zdarzenie('SIGNED_IN', sesja('B'));
     await zdarzenie('TOKEN_REFRESHED', sesja('B'));
     expect(zdarzenia).toEqual(['odmontowanie widoku', 'przeładowanie']);
     expect(screen.getByText('ładowanie')).toBeInTheDocument();
+    expect(sessionStorage.length).toBe(0); // przeładowanie tego nie czyści
     expect(biezacyUzytkownik()).toBeNull(); // do przeładowania nikt nic nie zapisze
   });
 

@@ -225,17 +225,26 @@ describe('401 i kolejka offline (#222)', () => {
     vi.stubGlobal('fetch', vi.fn((url, o) => (warunek(String(url), o) ? odp(o) : zwykly(url, o))));
   };
 
-  it('trzy przeładowania przy 401 na profilu: zmiana zostaje, a sesja się kończy', async () => {
+  // Wylogowanie pomaga tylko na wygasły albo zepsuty token. PGRST303 z tym
+  // komunikatem to różnica zegarów — nowy token dostałby to samo.
+  it.each([
+    ['PGRST301', () => odmowa({ code: 'PGRST301', message: 'JWT invalid' }), true],
+    ['PGRST303, wygasł', () => odmowa({ code: 'PGRST303', message: 'JWT expired' }), true],
+    ['PGRST303, różnica zegarów', () => odmowa({ code: 'PGRST303', message: 'JWT issued at future' }), false],
+    ['z bramki, bez kodu', () => odmowa({ message: 'Unauthorized' }), false],
+    ['bez treści', () => new Response(null, { status: 401 }), false],
+    ['nie JSON', () => new Response('<h1>401</h1>', { status: 401 }), false],
+  ])('trzy przeładowania przy 401 na profilu (%s): zmiana zostaje bez zużytej próby', async (_, odp, wylogowuje) => {
     dodaj();
     const wygaslo = nasluch();
-    odpowiadaj(url => url.includes('/profiles'), async () => odmowa({ code: 'PGRST301', message: 'JWT invalid' }));
-    for (let i = 1; i <= 3; i++) {
+    odpowiadaj(url => url.includes('/profiles'), async () => odp());
+    for (let i = 0; i < 3; i++) {
       api.clearProfileCache(); // jak po przeładowaniu
       zaloguj('A');
       await processQueue('A');
-      expect(wygaslo).toHaveBeenCalledTimes(i);
     }
     expect(getQueuedOperations('A').map(op => op.attempts)).toEqual([undefined]);
+    expect(wygaslo).toHaveBeenCalledTimes(wylogowuje ? 3 : 0);
   });
 
   it('brak uprawnień (42501) to nie brak sesji: zużywa próbę i nie wylogowuje', async () => {
@@ -262,6 +271,34 @@ describe('401 i kolejka offline (#222)', () => {
     await processQueue('A');
     expect(wygaslo).toHaveBeenCalledTimes(ile);
     expect(getQueuedOperations('A').map(op => op.attempts)).toEqual([undefined]);
+  });
+});
+
+describe('fetchSupabase zmienia tylko 401 z danych', () => {
+  const zapytaj = (sciezka, odp) => {
+    zaloguj('A');
+    vi.stubGlobal('fetch', vi.fn(async () => odp));
+    return fetchSupabase(`https://atrapa.supabase.co${sciezka}`, { headers: { authorization: 'Bearer poprzedni' } });
+  };
+
+  it('odpowiedź logowania przechodzi bez zmian', async () => {
+    const odp = json({ code: 'bad_jwt', message: 'x' }, 401);
+    expect(await zapytaj('/auth/v1/user', odp)).toBe(odp);
+  });
+
+  it.each([200, 403, 409, 500])('status %i przechodzi bez zmian, także na stary token', async (status) => {
+    const odp = json({ code: 'x' }, status);
+    expect(await zapytaj('/dane', odp)).toBe(odp);
+  });
+
+  it('401 na stary token jest zastąpione, na bieżący zachowuje treść', async () => {
+    expect(await (await zapytaj('/dane', json({ code: 'PGRST301', message: 'JWT expired' }, 401))).json())
+      .toEqual({ code: 'STARY_TOKEN', message: expect.any(String), brakSesji: true });
+    ustawBiezacego('A', 'poprzedni');
+    globalThis.fetch.mockResolvedValue(json({ code: 'PGRST301', message: 'JWT expired', details: 'd' }, 401));
+    const odp = await fetchSupabase('https://atrapa.supabase.co/dane', { headers: { authorization: 'Bearer poprzedni' } });
+    expect(odp.status).toBe(401);
+    expect(await odp.json()).toEqual({ code: 'PGRST301', message: 'JWT expired', details: 'd', brakSesji: true });
   });
 });
 

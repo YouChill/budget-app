@@ -51,6 +51,7 @@ export function AuthProvider({ children }) {
     const id = nowa?.user?.id ?? null;
     if (id && ostatniRef.current && id !== ostatniRef.current) {
       ustawBiezacego(null);
+      wyczyscDaneKarty();
       setPrzeladowanie(true);
       return;
     }

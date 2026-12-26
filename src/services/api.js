@@ -2,7 +2,6 @@ import { supabase, db } from '../lib/supabase';
 import { DEFAULT_KATEGORIE } from '../data/defaultKategorie';
 import { pozycjaZRekordu, brakMigracji014, brakMigracji } from '../lib/importPozycje';
 import { fetchAll } from '../lib/fetchAll';
-import { KOD_STAREGO_TOKENU } from '../lib/fetchSupabase';
 import { biezacyUzytkownik, sprawdzAutora } from '../lib/wlasciciel';
 import { kanonicznyRachunek } from '../lib/odciski';
 
@@ -120,8 +119,6 @@ function handleAuthError(error) {
     // Notify AuthContext to handle logout with session-expired reason
     window.dispatchEvent(new CustomEvent('auth:session-expired'));
     error.brakSesji = true;
-  } else if (error?.code === KOD_STAREGO_TOKENU) {
-    error.brakSesji = true; // tamtej sesji już nie ma, ale obecna jest dobra
   }
   throw error;
 }
@@ -931,7 +928,8 @@ const YEARLY_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 export async function getTransakcjeForYear(rok) {
   // Check sessionStorage cache first (with TTL)
-  const cacheKey = `${YEARLY_CACHE_PREFIX}${rok}`;
+  // Id osoby: karta może zmienić konto, a sessionStorage przeżywa przeładowanie.
+  const cacheKey = `${YEARLY_CACHE_PREFIX}${biezacyUzytkownik() ?? ''}_${rok}`;
   const cacheTimestampKey = `${cacheKey}_ts`;
   const cached = sessionStorage.getItem(cacheKey);
   const cachedTs = sessionStorage.getItem(cacheTimestampKey);
