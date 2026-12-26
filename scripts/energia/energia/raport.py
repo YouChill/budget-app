@@ -62,10 +62,6 @@ def kontrola_scalania(wynik: WynikElicznika) -> list[str]:
             "(sprawdź --elicznik-godzina)"]
 
 
-def _okres(od: date, do: date) -> str:
-    return f"{od}" if od == do else f"{od}…{do}"
-
-
 def _zakresy_dat(dni: list[date]) -> list[str]:
     wynik, start, prev = [], None, None
     for d in sorted(dni):
@@ -74,10 +70,10 @@ def _zakresy_dat(dni: list[date]) -> list[str]:
         elif d == prev + timedelta(days=1):
             prev = d
         else:
-            wynik.append(_okres(start, prev))
+            wynik.append(f"{start}" if start == prev else f"{start}…{prev}")
             start = prev = d
     if start is not None:
-        wynik.append(_okres(start, prev))
+        wynik.append(f"{start}" if start == prev else f"{start}…{prev}")
     return wynik
 
 
