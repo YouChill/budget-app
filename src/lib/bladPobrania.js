@@ -3,6 +3,13 @@
 const SPRAWDZ_POLACZENIE = 'Sprawdź połączenie i spróbuj ponownie.';
 
 /**
+ * Dlaczego nic nie pobieramy. Przy działającej sieci czekamy na nowy token (#258),
+ * a wtedy wiadomo tylko tyle, że nie odpowiada serwer logowania.
+ */
+export const brakPolaczenia = () => (navigator.onLine
+  ? 'Serwer logowania nie odpowiada.' : 'Brak połączenia z internetem.');
+
+/**
  * Rada, gdy pobranie nie udało się przez logowanie (#242); null przy innym
  * błędzie. O serwerze mówi tylko po jego odpowiedzi 401 (fetchSupabase). Samo
  * `brakSesji` nadaje też api.js, gdy wygasłego tokenu nie dało się odświeżyć,

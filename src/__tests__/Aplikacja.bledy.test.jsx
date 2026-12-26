@@ -25,7 +25,10 @@ vi.mock('../services/api', () => ({
 vi.mock('../components/CategoryCharts', () => ({ default: () => null }));
 vi.mock('../components/yearly/OverviewTab', () => ({ default: ({ totalExpenses }) => <p>wydatki roku: {totalExpenses}</p> }));
 
+vi.mock('../lib/odswiezanieTokenu', async (oryginal) => ({ ...(await oryginal()), sprawdzOdswiezanie: vi.fn() }));
+
 import * as api from '../services/api';
+import { sprawdzOdswiezanie, ustawBezTokenu } from '../lib/odswiezanieTokenu';
 import { uniewaznij } from '../lib/pamiecRoku';
 import { ToastProvider } from '../contexts/ToastContext';
 import { trasy } from '../nawigacja/trasy';
@@ -259,5 +262,23 @@ describe('Rok', () => {
     siec.mockReturnValue(true);
     act(() => { window.dispatchEvent(new Event('online')); });
     expect(await screen.findByText('wydatki roku: 88', {}, CZEKAJ)).toBeInTheDocument();
+  });
+});
+
+describe('sieć jest, brakuje tylko nowego tokenu (#258)', () => {
+  beforeEach(() => ustawBezTokenu(true));
+  afterEach(() => ustawBezTokenu(false));
+
+  it.each([
+    ['/wydatki/miesiac/2026-11', 'Nie udało się wczytać tego miesiąca. Serwer logowania nie odpowiada.'],
+    ['/wydatki/rok/2026', 'Nie udało się wczytać tego roku. Serwer logowania nie odpowiada.'],
+  ])('%s: nie mówi o braku internetu, a „Spróbuj ponownie” prosi o token', async (adres, tekst) => {
+    sessionStorage.clear();
+    otworz(adres);
+    expect(await screen.findByText(tekst)).toBeInTheDocument();
+    expect(screen.queryByText(/internet/)).not.toBeInTheDocument();
+    sprawdzOdswiezanie.mockClear();
+    await klik('Spróbuj ponownie');
+    expect(sprawdzOdswiezanie).toHaveBeenCalledTimes(1);
   });
 });

@@ -4,12 +4,18 @@ import { usunLokalneReguly } from '../lib/lokalneReguly';
 import { usunCudzeSlowniki, usunSlowniki } from '../lib/pamiecSlownikow';
 import { usunOperacjeUzytkownika } from '../services/offlineQueue';
 import { supabase } from '../lib/supabase';
+import {
+  czyBezTokenu, czySesjaOdrzucona, sesjaBezTokenu, sprawdzOdswiezanie, ustawBezTokenu, zapomnijOdrzucenie,
+} from '../lib/odswiezanieTokenu';
 import { przeladujStrone } from '../lib/przeladowanie';
 import { biezacyUzytkownik, ustawBiezacego } from '../lib/wlasciciel';
 import { logger } from '../utils/logger';
 import { uniewaznijNaSerwerze, usunSesjeZUrzadzenia } from '../lib/wylogowanie';
 
 const AuthContext = createContext(null);
+
+// Tyle czekamy na nowy token, zanim aplikacja otworzy się z zapisanej sesji (#258).
+const CZEKAJ_NA_TOKEN_MS = 1500;
 
 function translateAuthError(err, nieznany = null) {
   if (!err) return null;
@@ -50,10 +56,11 @@ export function AuthProvider({ children }) {
   // nikt nie jest zalogowany, więc nic nie zostanie zapisane.
   const ostatniRef = useRef(null);
   const [przeladowanie, setPrzeladowanie] = useState(false);
-  const setSession = useCallback((nowa) => {
+  const setSession = useCallback((nowa, { bezTokenu = false } = {}) => {
     const id = nowa?.user?.id ?? null;
     if (id && ostatniRef.current && id !== ostatniRef.current) {
       ustawBiezacego(null);
+      ustawBezTokenu(false);
       wyczyscDaneKarty();
       setPrzeladowanie(true);
       return;
@@ -62,7 +69,8 @@ export function AuthProvider({ children }) {
       ostatniRef.current = id;
       usunCudzeSlowniki(id);
     }
-    ustawBiezacego(id, nowa?.access_token ?? null);
+    ustawBezTokenu(Boolean(id) && bezTokenu);
+    ustawBiezacego(id, bezTokenu ? null : nowa?.access_token ?? null);
     ustawSesje(nowa);
   }, []);
   // Dopiero po odmontowaniu widoków (isLoading niżej) — inaczej ostrzeżenie
@@ -84,12 +92,37 @@ export function AuthProvider({ children }) {
       setIsRecoveringPassword(true);
     }
 
+    // Wygasły token: getSession() czeka na serwer, więc bez sieci otwieramy
+    // aplikację z zapisanej sesji (#258). Kończy to pierwsza odpowiedź serwera.
+    let zegar;
+    const otworzBezTokenu = () => {
+      const zapisana = sesjaBezTokenu();
+      if (!zapisana) return;
+      setSession(zapisana, { bezTokenu: true });
+      setIsLoading(false);
+    };
+    if (navigator.onLine) zegar = setTimeout(otworzBezTokenu, CZEKAJ_NA_TOKEN_MS);
+    else otworzBezTokenu();
+
+    const przyjmij = (nowa) => {
+      clearTimeout(zegar);
+      sprawdzOdswiezanie(); // sesję mogła zmienić inna karta
+      if (nowa) {
+        zapomnijOdrzucenie();
+      } else {
+        if (czySesjaOdrzucona()) setSessionExpired(true);
+        // Wylogowanie w innej karcie, zanim dotrze jej zdarzenie.
+        if (czyBezTokenu()) wyczyscDaneKarty();
+      }
+      setSession(nowa);
+    };
+
     supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
+      przyjmij(data.session);
       setIsLoading(false);
     });
     const { data: sub } = supabase.auth.onAuthStateChange((event, newSession) => {
-      setSession(newSession);
+      przyjmij(newSession);
       if (event === 'PASSWORD_RECOVERY') {
         setIsRecoveringPassword(true);
         setError(null);
@@ -106,7 +139,10 @@ export function AuthProvider({ children }) {
         setIsRecoveringPassword(false);
       }
     });
-    return () => sub.subscription.unsubscribe();
+    return () => {
+      clearTimeout(zegar);
+      sub.subscription.unsubscribe();
+    };
   }, [setSession]);
 
   const signIn = useCallback(async (email, password) => {
@@ -183,10 +219,12 @@ export function AuthProvider({ children }) {
   const token = session?.access_token;
   const zawiadomionyRef = useRef(null);
   const zakonczSesje = useCallback(async () => {
+    const wygaslyToken = czyBezTokenu(); // serwer i tak by go nie przyjął
+    zapomnijOdrzucenie();
     wyczyscDaneKarty();
     setSession(null);
     const lokalnie = usunSesjeZUrzadzenia();
-    if (token !== zawiadomionyRef.current) {
+    if (!wygaslyToken && token !== zawiadomionyRef.current) {
       zawiadomionyRef.current = token;
       uniewaznijNaSerwerze(token);
     }

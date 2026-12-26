@@ -3,6 +3,7 @@ import { DEFAULT_KATEGORIE } from '../data/defaultKategorie';
 import { pozycjaZRekordu, brakMigracji014, brakMigracji } from '../lib/importPozycje';
 import { fetchAll } from '../lib/fetchAll';
 import { biezacyUzytkownik, sprawdzAutora } from '../lib/wlasciciel';
+import { czyBezTokenu } from '../lib/odswiezanieTokenu';
 import { LIMIT_HMAC_MS, fetchZLimitem } from '../lib/limitCzasu';
 import { kanonicznyRachunek } from '../lib/odciski';
 import * as pamiecRoku from '../lib/pamiecRoku';
@@ -21,6 +22,11 @@ let profileCache = { userId: null, promise: null };
 
 export function clearProfileCache() {
   profileCache = { userId: null, promise: null };
+}
+
+// Po starcie z wygasłym tokenem (#258) getSession() czeka na serwer bez limitu.
+function wymagajTokenu() {
+  if (czyBezTokenu()) throw Object.assign(new Error('Sesja czeka na nowy token'), { brakSesji: true });
 }
 
 async function fetchProfile(userId) {
@@ -51,6 +57,7 @@ async function fetchProfile(userId) {
  * i tak weryfikuje PostgREST przy każdym zapytaniu (RLS).
  */
 export async function getUserProfile() {
+  wymagajTokenu();
   const { data, error: authError } = await supabase.auth.getSession();
   const user = data?.session?.user;
 
@@ -92,6 +99,7 @@ export async function getHouseholdId(autor = biezacyUzytkownik()) {
  */
 export async function potwierdzAutora(autor) {
   if (autor === undefined) return null;
+  wymagajTokenu();
   const { data } = await supabase.auth.getSession();
   sprawdzAutora(autor, data?.session?.user?.id);
   return data.session.access_token;
