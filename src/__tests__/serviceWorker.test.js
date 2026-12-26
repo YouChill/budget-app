@@ -32,9 +32,8 @@ function pamieci(poczatkowe) {
   return {
     open: vi.fn(otworz),
     keys: async () => [...wszystkie.keys()],
-    match: async (q) => [...wszystkie.values()].map(p => p.get(klucz(q))).find(Boolean),
     delete: async (nazwa) => wszystkie.delete(nazwa),
-    zawartosc: (nazwa) => [...(wszystkie.get(nazwa)?.keys() ?? [])].map(u => u.slice(ADRES.length)),
+    pliki: (nazwa) => [...(wszystkie.get(nazwa)?.keys() ?? [])].filter(u => u.includes('/assets/')).map(u => u.slice(ADRES.length)),
   };
 }
 
@@ -47,7 +46,7 @@ function uruchom(caches) {
     addEventListener: (nazwa, fn) => { sluchacze[nazwa] = fn; },
   };
   const fetch = vi.fn(async () => 'z serwera');
-  runInNewContext(czytaj('sw-przejecie.js'), { self, caches, fetch, URL, Set });
+  runInNewContext(czytaj('sw-przejecie.js'), { self, caches, fetch, URL, Set, Response });
   const zdarzenie = async (nazwa, pola = {}) => {
     const e = { ...pola, waitUntil: vi.fn(), respondWith: vi.fn() };
     sluchacze[nazwa](e);
@@ -89,7 +88,35 @@ describe('sw-przejecie.js', () => {
       'poprzednia-wersja': { '/assets/index-A.js': 'A' },
     });
     await uruchom(caches).zdarzenie('install');
-    expect(caches.zawartosc('poprzednia-wersja')).toEqual(['/assets/index-B.js']);
+    expect(caches.pliki('poprzednia-wersja')).toEqual(['/assets/index-B.js']);
+  });
+
+  it('przerwana instalacja i dwa szybkie wdrożenia: zostają pliki działającej wersji, bez resztek nieudanej', async () => {
+    const caches = pamieci({ precache: { '/assets/index-A.js': 'A' } });
+    const precache = await caches.open('precache');
+    await uruchom(caches).zdarzenie('install'); // B, nigdy nieaktywowana
+    await precache.put(`${ADRES}/assets/index-B.js`, 'resztka');
+    const c = uruchom(caches);
+    await c.zdarzenie('install');
+    expect(caches.pliki('poprzednia-wersja')).toEqual(['/assets/index-A.js']);
+    await c.zdarzenie('activate');
+    await precache.delete(`${ADRES}/assets/index-A.js`);
+    await precache.delete(`${ADRES}/assets/index-B.js`);
+    await precache.put(`${ADRES}/assets/index-C.js`, 'C');
+    await uruchom(caches).zdarzenie('install'); // następna, np. wycofanie do A
+    expect(caches.pliki('poprzednia-wersja')).toEqual(['/assets/index-C.js']);
+  });
+
+  it('uszkodzona pamięć nie zatrzymuje instalacji, a plik bierze z serwera', async () => {
+    const caches = { ...pamieci({}), keys: async () => { throw new Error('uszkodzona'); } };
+    const { zdarzenie } = uruchom(caches);
+    await zdarzenie('install');
+    expect(await zdarzenie('fetch', { request: { url: `${ADRES}/assets/index-A.js`, method: 'GET' } })).toBe('z serwera');
+  });
+
+  it('bieżąca wersja ma pierwszeństwo przed odłożoną', async () => {
+    const { zdarzenie } = uruchom(pamieci({ 'poprzednia-wersja': { '/assets/x.js': 'stary' }, precache: { '/assets/x.js': 'nowy' } }));
+    expect(await zdarzenie('fetch', { request: { url: `${ADRES}/assets/x.js`, method: 'GET' } })).toBe('nowy');
   });
 
   it('brak miejsca nie zatrzymuje instalacji i niczego nie zostawia', async () => {
@@ -107,6 +134,8 @@ describe('sw-przejecie.js', () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(await pobierz(`${ADRES}/assets/index-X.js`)).toBe('z serwera');
     expect(await pobierz(`${ADRES}/wydatki/miesiac`)).toBeUndefined();
+    expect(await pobierz(`${ADRES}/index.html`)).toBeUndefined();
+    expect(await pobierz(`${ADRES}/api/v1/transakcje`)).toBeUndefined();
     expect(await pobierz(`${ADRES}/assets/index-A.js`, 'HEAD')).toBeUndefined();
     expect(await pobierz('https://inny.test/assets/index-A.js')).toBeUndefined();
   });

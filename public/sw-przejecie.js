@@ -14,34 +14,70 @@ const plikAplikacji = (adres) => {
   return origin === self.location.origin && pathname.startsWith('/assets/');
 };
 
-async function odlozPoprzednia() {
-  const cel = await caches.open(POPRZEDNIA);
-  const odlozone = new Set();
+// Czy odłożone pliki należą jeszcze do działającej wersji: 'odlozona' od końca
+// kopiowania do aktywacji nowej, potem 'aktywna'.
+const STAN = new URL('/poprzednia-wersja/stan', self.location.origin).href;
+const zapiszStan = async (stan) => (await caches.open(POPRZEDNIA)).put(STAN, new Response(stan));
+
+async function* innePamieci() {
   for (const nazwa of await caches.keys()) {
-    if (nazwa === POPRZEDNIA) continue;
-    const zrodlo = await caches.open(nazwa);
-    for (const plik of await zrodlo.keys()) {
-      if (!plikAplikacji(plik.url)) continue;
-      const tresc = await zrodlo.match(plik);
-      if (tresc) await cel.put(plik, tresc);
-      odlozone.add(plik.url);
+    if (nazwa !== POPRZEDNIA) yield caches.open(nazwa);
+  }
+}
+
+// Bez czekania na cokolwiek poza kopiowaniem: przeciągnięta instalacja trafiłaby
+// w aktywację poprzedniej wersji, a workbox skasowałby wtedy także jej nowe pliki.
+async function odlozPoprzednia() {
+  // Od razu: workbox równolegle dokłada pliki nowej wersji.
+  const zastane = [];
+  for await (const pamiec of innePamieci()) {
+    for (const plik of await pamiec.keys()) {
+      if (plikAplikacji(plik.url)) zastane.push([pamiec, plik]);
     }
+  }
+  const cel = await caches.open(POPRZEDNIA);
+  // Poprzednia instalacja nie doszła do aktywacji (przerwana albo zaraz potem
+  // następne wdrożenie): działa nadal ta wersja, którą wtedy odłożono, a w pamięci
+  // workboksa leżą też pliki tamtej.
+  if (await (await cel.match(STAN))?.text() === 'odlozona') return;
+  await cel.delete(STAN);
+  const odlozone = new Set();
+  for (const [pamiec, plik] of zastane) {
+    const tresc = await pamiec.match(plik);
+    if (!tresc) continue;
+    await cel.put(plik, tresc);
+    odlozone.add(plik.url);
   }
   for (const plik of await cel.keys()) {
     if (!odlozone.has(plik.url)) await cel.delete(plik);
   }
+  await zapiszStan('odlozona');
 }
 
 self.addEventListener('install', (e) => {
-  // Brak miejsca nie może zatrzymać instalacji nowej wersji.
+  // Brak miejsca ani uszkodzona pamięć nie mogą zatrzymać instalacji nowej wersji.
   e.waitUntil(odlozPoprzednia().catch(() => caches.delete(POPRZEDNIA)).catch(() => {}));
 });
+self.addEventListener('activate', (e) => {
+  e.waitUntil(zapiszStan('aktywna').catch(() => {}));
+});
 
-// Ten plik wczytuje się przed workboksem, więc odpowiada pierwszy. Szuka we
-// wszystkich pamięciach: w bieżącej wersji i w odłożonej.
+// Najpierw bieżąca wersja, odłożona tylko na dokładny adres, którego w niej nie ma.
+async function podaj(zadanie) {
+  try {
+    for await (const pamiec of innePamieci()) {
+      const plik = await pamiec.match(zadanie, { ignoreVary: true });
+      if (plik) return plik;
+    }
+    const plik = await (await caches.open(POPRZEDNIA)).match(zadanie, { ignoreVary: true });
+    if (plik) return plik;
+  } catch {
+    // pamięć niedostępna: zostaje serwer
+  }
+  return fetch(zadanie);
+}
+
+// Ten plik wczytuje się przed workboksem, więc odpowiada pierwszy.
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET' || !plikAplikacji(e.request.url)) return;
-  e.respondWith(caches.match(e.request, { ignoreVary: true })
-    .catch(() => undefined)
-    .then((zPamieci) => zPamieci ?? fetch(e.request)));
+  if (e.request.method === 'GET' && plikAplikacji(e.request.url)) e.respondWith(podaj(e.request));
 });
