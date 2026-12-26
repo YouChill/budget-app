@@ -55,7 +55,7 @@ export default function LoginPage({ niezapisaneZmiany = false }) {
   const [displayName, setDisplayName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   // Ustawianie nowego hasła zaczyna link z e-maila, po przeładowaniu trzeba by nowego.
-  useNiezapisane(isRecoveringPassword || email || password || displayName || submitting);
+  useNiezapisane(isRecoveringPassword || email || password || passwordConfirm || displayName || submitting);
 
   useEffect(() => {
     if (isRecoveringPassword) {

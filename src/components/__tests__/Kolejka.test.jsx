@@ -166,6 +166,14 @@ describe('Kolejka — ostrzeżenie o niezatwierdzonych zmianach', () => {
     return e.defaultPrevented;
   };
 
+  it('wybrany miesiąc wstrzymuje przejście na nową wersję, ale nie wyjście z widoku', async () => {
+    await otworz();
+    expect(saNiezapisane()).toBe(false);
+    fireEvent.change(screen.getByLabelText('Miesiąc'), { target: { value: '2026-10' } });
+    expect(saNiezapisane()).toBe(true);
+    expect(ostrzega()).toBe(false);
+  });
+
   it('zatwierdzenie jedynego zmienionego wiersza zdejmuje ostrzeżenie', async () => {
     zatwierdzaj();
     const onDirtyChange = vi.fn();

@@ -6,6 +6,7 @@ export const workbox = {
   // się po zwykłym odświeżeniu, tylko po zamknięciu wszystkich kart.
   skipWaiting: true,
   clientsClaim: true,
+  importScripts: ['/sw-przejecie.js'],
   globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
   // Widoki mają własne adresy (/wydatki/…) — service worker odpowiada na nie
   // powłoką aplikacji, także offline.

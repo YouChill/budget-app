@@ -1,5 +1,6 @@
 import { saNiezapisane, poZmianieNiezapisanych } from './niezapisane';
-import { pierwszaProba, przeladujStrone } from './przeladowanie';
+import { przeladujStrone } from './przeladowanie';
+import { jestSiec } from './siec';
 import { logger } from '../utils/logger';
 
 // Przejście na nową wersję po wdrożeniu (#196).
@@ -16,7 +17,53 @@ const ODSTEP_MS = 60_000; // najmniej tyle między sprawdzeniami
 const CO_ILE_MS = 30 * 60_000;
 const ZWLOKA_MS = 300; // przerwa między kolejnymi żądaniami jednego zapisu to nie koniec
 const SPOKOJ_MS = 1500; // pasek nie pojawia się pod palcem
-export const KLUCZ_PROBY = 'nowaWersja';
+const ODSTEP_PRZEJSC_MS = 5 * 60_000; // najmniej tyle między samoczynnymi przejściami
+const PRZEJECIE_MS = 3000; // tyle czekamy, aż service worker przejmie kartę
+const KLUCZ_PRZEJSCIA = 'nowaWersja';
+
+// Ostatnie samoczynne przejście w tej karcie. Serwer może przez chwilę podawać na
+// zmianę starą i nową wersję, więc sama zmiana wersji nie chroni przed pętlą.
+function wolnoSamo(nowa) {
+  try {
+    const { czas, wersja } = JSON.parse(sessionStorage.getItem(KLUCZ_PRZEJSCIA)) ?? {};
+    return czas === undefined || (wersja !== nowa && Math.abs(Date.now() - czas) >= ODSTEP_PRZEJSC_MS);
+  } catch {
+    return false; // bez pamięci nie da się tego dopilnować
+  }
+}
+function zapamietajPrzejscie(wersja) {
+  try {
+    sessionStorage.setItem(KLUCZ_PRZEJSCIA, JSON.stringify({ czas: Date.now(), wersja }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Prosi czekający service worker (public/sw-przejecie.js), żeby przejął karty.
+ * Bez tego odświeżenie wczytałoby starą wersję. Zwraca, czy żaden już nie czeka.
+ */
+export async function przejmijCzekajacy() {
+  try {
+    const rejestracja = await navigator.serviceWorker?.getRegistration();
+    const czekajacy = rejestracja?.waiting;
+    if (!czekajacy) return true;
+    await new Promise((gotowe) => {
+      const zegar = setTimeout(gotowe, PRZEJECIE_MS);
+      czekajacy.addEventListener('statechange', () => {
+        if (czekajacy.state === 'activating') return;
+        clearTimeout(zegar);
+        gotowe();
+      });
+      czekajacy.postMessage('przejmij');
+    });
+    return !rejestracja.waiting;
+  } catch (err) {
+    logger.warn('nowaWersja', 'service worker nie przejął karty:', err);
+    return false;
+  }
+}
 
 /** Pliki aplikacji wskazane w index.html. */
 export const plikiAplikacji = (html) =>
@@ -44,6 +91,9 @@ export function pilnujWersji() {
   const { signal } = koniec;
 
   let nowa = null; // pliki nowej wersji albo null
+  let zablokowana = false; // nowy service worker nie przejął kart mimo prośby
+  let sprawdzaSiec = false;
+  let przechodzi = false;
   let rejestracja = null;
   let ostatnioSprawdzono = -Infinity;
   let odKiedy = Date.now(); // otwarcie albo ostatni powrót
@@ -56,17 +106,35 @@ export function pilnujWersji() {
     zegar = setTimeout(ocen, ms);
   };
 
-  function ocen() {
-    if (document.hidden) return; // po powrocie ocenimy jeszcze raz
+  const wolnoTeraz = () => nowa && navigator.onLine && !document.hidden
+    && !uzywana && Date.now() - odKiedy < SWIEZO_MS && !saNiezapisane();
+
+  async function ocen() {
+    if (przechodzi || sprawdzaSiec || document.hidden) return; // po powrocie ocenimy jeszcze raz
     // Bez sieci przeładowanie zabrałoby z ekranu dane, których nie ma skąd wziąć.
-    if (!nowa || !navigator.onLine) {
+    if ((!nowa && !zablokowana) || !navigator.onLine) {
       ustawPasek(false);
       return;
     }
-    const swiezo = !uzywana && Date.now() - odKiedy < SWIEZO_MS;
-    if (swiezo && !saNiezapisane() && pierwszaProba(KLUCZ_PROBY, nowa)) {
-      przeladujStrone();
-      return;
+    if (wolnoTeraz() && wolnoSamo(nowa)) {
+      sprawdzaSiec = true;
+      const siec = await jestSiec();
+      sprawdzaSiec = false;
+      if (signal.aborted) return;
+      if (!siec) { // serwer nie odpowiada: jak bez sieci
+        ustawPasek(false);
+        return;
+      }
+      // W trakcie czekania wszystko mogło się zmienić.
+      if (!wolnoTeraz()) {
+        ocenZa(0);
+        return;
+      }
+      if (zapamietajPrzejscie(nowa)) {
+        przechodzi = true;
+        przeladujStrone();
+        return;
+      }
     }
     if (pasek) return;
     const spokoj = Date.now() - ostatniRuch;
@@ -87,17 +155,27 @@ export function pilnujWersji() {
     }
   }
 
+  async function przejmij() {
+    zablokowana = !(await przejmijCzekajacy());
+    if (signal.aborted) return;
+    if (zablokowana) ocenZa(0);
+    else porownaj();
+  }
+
+  // Zwykle nowy service worker przejmuje karty sam, zaraz po instalacji.
+  const sledz = (instalowany) => instalowany?.addEventListener('statechange', () => {
+    if (instalowany.state === 'installed') setTimeout(() => { if (!signal.aborted && rejestracja?.waiting) przejmij(); }, ZWLOKA_MS);
+    // iOS nie zawsze zgłasza controllerchange.
+    if (instalowany.state === 'activated') porownaj();
+  }, { signal });
+
   async function sprawdz() {
     if (document.hidden || !navigator.onLine || Date.now() - ostatnioSprawdzono < ODSTEP_MS) return;
     ostatnioSprawdzono = Date.now();
     await porownaj();
     try {
       await rejestracja?.update();
-      // iOS nie zawsze zgłasza controllerchange, więc patrzymy też na samą instalację.
-      const instalowany = rejestracja?.installing;
-      instalowany?.addEventListener('statechange', () => {
-        if (instalowany.state === 'activated') porownaj();
-      }, { signal });
+      if (rejestracja?.waiting) przejmij();
     } catch (err) {
       logger.warn('nowaWersja', 'nie udało się sprawdzić nowej wersji:', err);
     }
@@ -126,7 +204,10 @@ export function pilnujWersji() {
   for (const zdarzenie of ['pointerdown', 'keydown', 'wheel']) {
     window.addEventListener(zdarzenie, dotkniecie, { signal, capture: true, passive: true });
   }
-  window.addEventListener('scroll', ruch, { signal, capture: true, passive: true });
+  // Pasek przewijania nie zgłasza dotknięcia. Przewinięcie strony przywrócone przez
+  // przeglądarkę też tu trafia: wtedy zamiast samego przejścia będzie pasek.
+  // Przewijanie wewnątrz strony ustawia też sam kod, więc tylko opóźnia pasek.
+  window.addEventListener('scroll', (e) => (e.target === document ? dotkniecie() : ruch()), { signal, capture: true, passive: true });
   const przestanSluchac = poZmianieNiezapisanych(() => { if (nowa) ocenZa(ZWLOKA_MS); });
   const okresowo = setInterval(sprawdz, CO_ILE_MS);
 
@@ -135,6 +216,8 @@ export function pilnujWersji() {
   const zarejestruj = async () => {
     try {
       rejestracja = await sw?.register('/sw.js', { scope: '/' }) ?? null;
+      sledz(rejestracja?.installing); // zaczęta przez inną kartę
+      rejestracja?.addEventListener('updatefound', () => sledz(rejestracja.installing), { signal });
     } catch (err) {
       logger.warn('nowaWersja', 'rejestracja service workera nie powiodła się:', err);
     }

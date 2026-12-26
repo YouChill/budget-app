@@ -82,6 +82,18 @@ it('coś niezapisanego: bez automatycznego przeładowania, a „Odśwież” pyt
   zapisano();
 });
 
+it('coś zaczęte w trakcie sprawdzania sieci też wstrzymuje przeładowanie', async () => {
+  let odpowiedz;
+  jestSiec.mockReturnValue(new Promise(r => { odpowiedz = r; }));
+  otworz(brakPliku);
+  await waitFor(() => expect(jestSiec).toHaveBeenCalled());
+  const zapisano = zglosNiezapisane();
+  odpowiedz(true);
+  expect(await screen.findByText('Nie udało się wczytać tego widoku')).toBeInTheDocument();
+  expect(przeladujStrone).not.toHaveBeenCalled();
+  zapisano();
+});
+
 it('wszystkie widoki aplikacji wczytuje leniwy()', () => {
   const kod = readFileSync('src/Aplikacja.jsx', 'utf8');
   expect(kod.match(/import\('/g).length).toBe(kod.match(/leniwy\('\w+', \(\) => import\('/g).length);

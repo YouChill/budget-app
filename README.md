@@ -374,7 +374,8 @@ Nowy service worker przejmuje karty od razu, a `src/lib/nowaWersja.js` decyduje,
 kiedy przeładować stronę (#196):
 
 - sama, do 20 s po otwarciu lub powrocie do aplikacji, gdy nikt jej jeszcze nie
-  dotknął, jest sieć i nic nie jest niezapisane; inaczej pasek „Jest nowa wersja”;
+  dotknął, serwer odpowiada i nic nie jest niezapisane, najwyżej raz na 5 minut;
+  inaczej pasek „Jest nowa wersja”;
 - niezapisane zgłasza się przez `useNiezapisane(warunek)` albo `naCzasZapisu(fn)`.
   Okna (`ModalShell`) i zapisy do Supabase robią to same, **nowe pola formularza
   poza oknem trzeba zgłosić**;

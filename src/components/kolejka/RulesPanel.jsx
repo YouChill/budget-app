@@ -13,7 +13,7 @@ export default function RulesPanel({ rules, unmappedCount, aiEnabled, kategorie,
   const [ruleForm, setRuleForm] = useState(PUSTA_REGULA);
   const [zapisywana, setZapisywana] = useState(false);
 
-  useNiezapisane(ruleForm.keyword.trim() || ruleForm.kategoria);
+  useNiezapisane(Object.keys(PUSTA_REGULA).some(pole => ruleForm[pole] !== PUSTA_REGULA[pole]));
 
   const ruleCategories = Object.keys(kategorie?.[ruleForm.typ] || {});
   const ruleSubcategories = kategorie?.[ruleForm.typ]?.[ruleForm.kategoria] || [];

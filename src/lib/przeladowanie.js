@@ -16,10 +16,10 @@ export function przeladujMimoZmian() {
  * Najwyżej jedno automatyczne przeładowanie z danego powodu w tej karcie.
  * Bez sessionStorage nie da się tego dopilnować, więc nie ma żadnego.
  */
-export function pierwszaProba(klucz, wartosc = '1') {
+export function pierwszaProba(klucz) {
   try {
-    if (sessionStorage.getItem(klucz) === wartosc) return false;
-    sessionStorage.setItem(klucz, wartosc);
+    if (sessionStorage.getItem(klucz) !== null) return false;
+    sessionStorage.setItem(klucz, '1');
     return true;
   } catch {
     return false;

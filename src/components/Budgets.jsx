@@ -44,7 +44,9 @@ export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = 
     refresh: fetchAllBudgets,
   } = useBudzetyRoku(form.rok);
   const [isSaving, setIsSaving] = useState(false);
-  useNiezapisane(isSaving || form.limit !== '' || form.notatki);
+  // Po zapisie wybór zostaje w formularzu, ale nie ma już czego tracić.
+  const [zapisany, setZapisany] = useState(form);
+  useNiezapisane(isSaving || Object.keys(form).some(pole => form[pole] !== zapisany[pole]));
   const [confirmOverride, setConfirmOverride] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(null);
 
@@ -126,6 +128,7 @@ export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = 
         await fetchAllBudgets();
         if (onSaved) onSaved();
         setForm(prev => ({ ...prev, limit: '', notatki: '' }));
+        setZapisany({ ...form, limit: '', notatki: '' });
         addToast(`Zapisano budżet dla "${budgetData.kategoria}"`);
       }
     } catch (err) {

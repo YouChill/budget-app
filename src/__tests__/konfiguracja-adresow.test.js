@@ -56,5 +56,6 @@ describe('adresy widoków a API i pliki', () => {
 
   it('nowy service worker nie czeka na zamknięcie kart', () => {
     expect(workbox).toMatchObject({ skipWaiting: true, clientsClaim: true });
+    workbox.importScripts.forEach(plik => expect(existsSync(`public${plik}`)).toBe(true));
   });
 });

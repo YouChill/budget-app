@@ -2,9 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../przeladowanie', async (oryginal) => ({ ...await oryginal(), przeladujStrone: vi.fn() }));
 
-import { czyPasek, pilnujWersji, plikiAplikacji } from '../nowaWersja';
+vi.mock('../siec', () => ({ jestSiec: vi.fn() }));
+
+import { czyPasek, pilnujWersji, plikiAplikacji, przejmijCzekajacy } from '../nowaWersja';
 import { zglosNiezapisane } from '../niezapisane';
 import { przeladujStrone } from '../przeladowanie';
+import { jestSiec } from '../siec';
 
 const html = (wersja) => `<html><head><link rel="icon" href="/favicon.svg">
 <script type="module" crossorigin src="/assets/index-${wersja}.js"></script>
@@ -16,6 +19,7 @@ let ukryta;
 let siec;
 let sw;
 let rejestracja;
+let odwolaj = null;
 
 const zdarzenie = (cel, nazwa) => cel.dispatchEvent(new Event(nazwa));
 const minie = (ms) => vi.advanceTimersByTimeAsync(ms);
@@ -40,6 +44,7 @@ beforeEach(() => {
   sessionStorage.clear();
   ukryta = false;
   siec = true;
+  jestSiec.mockResolvedValue(true);
   podawany = html('A');
   document.head.innerHTML = '<script type="text/plain" src="/assets/index-A.js"></script><link rel="x" href="/assets/index-A.css">';
   vi.spyOn(document, 'hidden', 'get').mockImplementation(() => ukryta);
@@ -48,8 +53,8 @@ beforeEach(() => {
     if (!siec) throw new TypeError('Failed to fetch');
     return new Response(podawany);
   }));
-  rejestracja = { update: vi.fn(async () => {}), installing: null };
-  sw = Object.assign(new EventTarget(), { register: vi.fn(async () => rejestracja) });
+  rejestracja = Object.assign(new EventTarget(), { update: vi.fn(async () => {}), installing: null, waiting: null });
+  sw = Object.assign(new EventTarget(), { register: vi.fn(async () => rejestracja), getRegistration: vi.fn(async () => rejestracja) });
   Object.defineProperty(navigator, 'serviceWorker', { value: sw, configurable: true });
 });
 
@@ -193,6 +198,172 @@ describe('przejście na nową wersję', () => {
     podawany = html('B');
     await start();
     expect(przeladujStrone).toHaveBeenCalledTimes(1);
+  });
+});
+
+const przeladowana = async () => { // ta sama karta po przeładowaniu, z plików `podawany`
+  zakoncz();
+  document.head.innerHTML = plikiAplikacji(podawany).map(p => `<link rel="x" href="${p}">`).join('');
+  await start();
+};
+
+describe('najwyżej jedno samoczynne przejście na kilka minut', () => {
+  it('serwer podaje wersje na zmianę: jedno przejście, potem pasek', async () => {
+    await start();
+    await wdroz('B');
+    await minie(1000);
+    for (const wersja of ['A', 'B', 'A', 'B']) {
+      await przeladowana();
+      await wdroz(wersja);
+      await minie(3000);
+    }
+    expect(przeladujStrone).toHaveBeenCalledTimes(1);
+    expect(czyPasek()).toBe(true);
+  });
+
+  it('wycofanie wdrożenia: od razu pasek, po kilku minutach samo', async () => {
+    await start();
+    await wdroz('B');
+    await minie(1000);
+    await przeladowana();
+    await minie(5 * 60_000 - 3000);
+    await wdroz('A');
+    await minie(400);
+    expect(czyPasek()).toBe(true);
+    expect(przeladujStrone).toHaveBeenCalledTimes(1);
+    await minie(3000);
+    await wroc();
+    await minie(400);
+    expect(przeladujStrone).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('tuż przed przejściem', () => {
+  it('serwer nie odpowiada: dane zostają na ekranie, bez paska', async () => {
+    jestSiec.mockResolvedValue(false);
+    await start();
+    await wdroz('B');
+    await minie(3000);
+    expect(jestSiec).toHaveBeenCalled();
+    expect(przeladujStrone).not.toHaveBeenCalled();
+    expect(czyPasek()).toBe(false);
+  });
+
+  it.each([
+    ['dotknięcie', () => zdarzenie(window, 'pointerdown')],
+    ['przewinięcie strony', () => zdarzenie(document, 'scroll')],
+    ['otwarty formularz', () => { odwolaj = zglosNiezapisane(); }],
+    ['ukrycie', () => { ukryta = true; }],
+    ['utrata sieci', () => { siec = false; }],
+  ])('%s w trakcie sprawdzania serwera wstrzymuje', async (_, zmiana) => {
+    let odpowiedz;
+    jestSiec.mockReturnValue(new Promise(r => { odpowiedz = r; }));
+    await start();
+    await wdroz('B');
+    await minie(400);
+    zmiana();
+    odpowiedz(true);
+    await minie(3000);
+    odwolaj?.();
+    odwolaj = null;
+    expect(przeladujStrone).not.toHaveBeenCalled();
+  });
+});
+
+it('przewinięcie strony to użycie, przewinięcie wewnątrz niej nie', async () => {
+  await start();
+  const lista = document.body.appendChild(document.createElement('div'));
+  zdarzenie(lista, 'scroll');
+  await wdroz('B');
+  await minie(1000);
+  expect(przeladujStrone).toHaveBeenCalledTimes(1);
+  await przeladowana();
+  sessionStorage.clear();
+  zdarzenie(document, 'scroll');
+  await wdroz('A');
+  await minie(3000);
+  expect(przeladujStrone).toHaveBeenCalledTimes(1);
+  expect(czyPasek()).toBe(true);
+  lista.remove();
+});
+
+describe('powrót', () => {
+  const uzywanaZPaskiem = async () => {
+    await start();
+    zdarzenie(window, 'keydown');
+    await wdroz('B');
+    await minie(3000);
+    expect(czyPasek()).toBe(true);
+  };
+  const pageshow = (persisted) => window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+
+  it('zaczyna liczyć użycie od nowa', async () => {
+    await uzywanaZPaskiem();
+    await wroc();
+    await minie(400);
+    expect(przeladujStrone).toHaveBeenCalledTimes(1);
+  });
+
+  it('pageshow liczy się tylko dla karty wyjętej z pamięci', async () => {
+    await uzywanaZPaskiem();
+    pageshow(false);
+    await minie(400);
+    expect(przeladujStrone).not.toHaveBeenCalled();
+    pageshow(true);
+    await minie(400);
+    expect(przeladujStrone).toHaveBeenCalledTimes(1);
+  });
+
+  it('w ukrytej karcie nic się nie dzieje do powrotu', async () => {
+    await start();
+    ukryta = true;
+    await wdroz('B');
+    await minie(3000);
+    expect(jestSiec).not.toHaveBeenCalled();
+    expect(czyPasek()).toBe(false);
+  });
+});
+
+describe('service worker, który utknął w kolejce', () => {
+  const czekajacy = (przejmuje) => Object.assign(new EventTarget(), {
+    state: 'installed',
+    postMessage: vi.fn(function przejecie() {
+      if (!przejmuje) return;
+      this.state = 'activated';
+      rejestracja.waiting = null;
+      podawany = html('B');
+      zdarzenie(this, 'statechange');
+    }),
+  });
+
+  it('karta prosi go o przejęcie i przechodzi na nową wersję', async () => {
+    rejestracja.waiting = czekajacy(true);
+    await start();
+    expect(przeladujStrone).toHaveBeenCalledTimes(1);
+  });
+
+  it('utknął w trakcie instalacji zaczętej przez inną kartę', async () => {
+    const nowy = Object.assign(czekajacy(true), { state: 'installing' });
+    await start();
+    rejestracja.installing = nowy;
+    zdarzenie(rejestracja, 'updatefound');
+    Object.assign(rejestracja, { installing: null, waiting: nowy });
+    nowy.state = 'installed';
+    zdarzenie(nowy, 'statechange');
+    await minie(1000);
+    expect(nowy.postMessage).toHaveBeenCalledWith('przejmij');
+    expect(przeladujStrone).toHaveBeenCalledTimes(1);
+  });
+
+  it('nie reaguje: pasek zamiast ciszy', async () => {
+    rejestracja.waiting = czekajacy(false);
+    await start();
+    await minie(5000);
+    expect(czyPasek()).toBe(true);
+    expect(przeladujStrone).not.toHaveBeenCalled();
+    const wynik = przejmijCzekajacy();
+    await minie(3000);
+    expect(await wynik).toBe(false);
   });
 });
 

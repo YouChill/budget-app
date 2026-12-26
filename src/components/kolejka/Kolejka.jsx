@@ -241,7 +241,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
 
   // ── Niezapisane edycje ──────────────────────────────────────────────────────
 
-  useNiezapisane(saZmiany || isSaving);
+  useNiezapisane(saZmiany || isSaving || filtry.miesiac);
   useEffect(() => { onDirtyChange?.(saZmiany); }, [saZmiany, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   useEffect(() => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('../../lib/supabase', async () => (await import('../../test/mocks/supabase')).mockSupabase());
@@ -9,12 +9,19 @@ vi.mock('../../services/api', () => ({
 }));
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: vi.fn() }));
 
+vi.mock('../../services/offlineQueue', () => ({
+  processQueue: vi.fn(), getQueuedOperations: () => [], saDoWyslania: () => true, usunZmiane: vi.fn(),
+}));
+
 import * as api from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { fetchSupabase } from '../../lib/fetchSupabase';
 import { saNiezapisane } from '../../lib/niezapisane';
 import { przeladujMimoZmian } from '../../lib/przeladowanie';
+import { usePendingOperations } from '../../hooks/usePendingOperations';
+import { useTransactionFilters } from '../../hooks/useTransactionFilters';
+import { processQueue } from '../../services/offlineQueue';
 import Budgets from '../Budgets';
 import CSVImport from '../CSVImport';
 import LoginPage from '../LoginPage';
@@ -26,11 +33,11 @@ import SettingsPanel from '../settings/SettingsPanel';
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.unstubAllGlobals());
 
-const wpisanieWstrzymuje = (pole) => {
+const wpisanieWstrzymuje = (pole, wartosc = '5', pusta = '') => {
   expect(saNiezapisane()).toBe(false);
-  fireEvent.change(pole, { target: { value: '5' } }); // także w ukrytej zakładce
+  fireEvent.change(pole, { target: { value: wartosc } }); // także w ukrytej zakładce
   expect(saNiezapisane()).toBe(true);
-  fireEvent.change(pole, { target: { value: '' } });
+  fireEvent.change(pole, { target: { value: pusta } });
   expect(saNiezapisane()).toBe(false);
 };
 
@@ -38,6 +45,21 @@ describe('wpisane pola', () => {
   it.each(['0', /Święta/])('Budżety: %s', (pole) => {
     render(<ToastProvider><Budgets kategorie={{ Wydatek: { Dom: [] } }} month={12} year={2026} /></ToastProvider>);
     wpisanieWstrzymuje(screen.getByPlaceholderText(pole));
+  });
+
+  it('Budżety: kategoria, miesiąc, rok; po zapisie już nic', async () => {
+    api.setBudget.mockResolvedValue({ success: true });
+    render(<ToastProvider><Budgets kategorie={{ Wydatek: { Dom: [], Auto: [] } }} month={12} year={2026} /></ToastProvider>);
+    const [kategoria, miesiac] = screen.getAllByRole('combobox');
+    wpisanieWstrzymuje(kategoria, 'Auto', 'Dom');
+    wpisanieWstrzymuje(miesiac, '3', '12');
+    wpisanieWstrzymuje(screen.getByDisplayValue('2026'), '2027', '2026');
+    fireEvent.change(kategoria, { target: { value: 'Auto' } });
+    fireEvent.change(screen.getByPlaceholderText('0'), { target: { value: '7' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Zapisz budżet' }));
+    await waitFor(() => expect(saNiezapisane()).toBe(false));
+    expect(api.setBudget).toHaveBeenCalled();
+    expect(kategoria).toHaveValue('Auto');
   });
 
   it.each([/Nazwa kategorii/, /[Pp]odkategori/, /Imię/])('Ustawienia: %s', (pole) => {
@@ -49,16 +71,38 @@ describe('wpisane pola', () => {
     render(<RulesPanel rules={[]} kategorie={{ Wydatek: {} }} />);
     await userEvent.click(screen.getByRole('button', { name: '+ Dodaj regułę' }));
     wpisanieWstrzymuje(screen.getAllByRole('textbox')[0]);
+    wpisanieWstrzymuje(screen.getAllByRole('combobox')[0], 'Przychód', 'Wydatek');
   });
 
   it('logowanie i ustawianie nowego hasła', () => {
     useAuth.mockReturnValue({ setError: vi.fn(), setInfoMessage: vi.fn() });
     const { container, rerender } = render(<LoginPage />);
+    wpisanieWstrzymuje(container.querySelector('input[type=email]'), 'demo@example.com');
     wpisanieWstrzymuje(container.querySelector('input[type=password]'));
+    fireEvent.click(screen.getByRole('button', { name: /Zarejestruj się/ }));
+    wpisanieWstrzymuje(container.querySelectorAll('input[type=password]')[1]);
     useAuth.mockReturnValue({ setError: vi.fn(), setInfoMessage: vi.fn(), isRecoveringPassword: true });
     rerender(<LoginPage />);
     expect(saNiezapisane()).toBe(true);
   });
+});
+
+it('wyszukiwarka transakcji', () => {
+  const { result } = renderHook(() => useTransactionFilters([]));
+  act(() => result.current.setSearchQuery('sklep'));
+  expect(saNiezapisane()).toBe(true);
+  act(() => result.current.clearFilters());
+  expect(saNiezapisane()).toBe(false);
+});
+
+it('wysyłka zmian offline, od początku do końca', async () => {
+  let wyslane;
+  processQueue.mockReturnValue(new Promise(r => { wyslane = r; }));
+  renderHook(() => usePendingOperations({ isOffline: false, userId: 'u1' }));
+  await waitFor(() => expect(processQueue).toHaveBeenCalled());
+  expect(saNiezapisane()).toBe(true);
+  await act(async () => wyslane({ succeeded: 1 }));
+  expect(saNiezapisane()).toBe(false);
 });
 
 it('otwarte okno, do zamknięcia', () => {
