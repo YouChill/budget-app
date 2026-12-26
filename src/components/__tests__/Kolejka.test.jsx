@@ -27,6 +27,7 @@ vi.mock('../../services/api', () => api);
 
 import Kolejka from '../kolejka/Kolejka';
 import { ToastProvider } from '../../contexts/ToastContext';
+import { saNiezapisane } from '../../lib/niezapisane';
 
 const kategorie = {
   Wydatek: { Jedzenie: ['Zakupy domowe'], Rachunki: ['Telefon'], Inne: ['Nieprzewidziane'] },
@@ -172,12 +173,14 @@ describe('Kolejka — ostrzeżenie o niezatwierdzonych zmianach', () => {
     zmienOsobe('BIEDRONKA 123');
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
     expect(ostrzega()).toBe(true);
+    expect(saNiezapisane()).toBe(true);
     fireEvent.click(screen.getByText('Zatwierdź 2'));
     await waitFor(() => expect(screen.queryByDisplayValue('BIEDRONKA 123')).not.toBeInTheDocument());
     expect(screen.getByDisplayValue(/XYZ/)).toBeInTheDocument();
     // Efekt zgłaszający zmianę przychodzi chwilę po zniknięciu wiersza.
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
     expect(ostrzega()).toBe(false);
+    expect(saNiezapisane()).toBe(false);
   });
 
   it('inny zmieniony wiersz został — ostrzeżenie dalej działa', async () => {

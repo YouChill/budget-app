@@ -1,12 +1,24 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useNiezapisane } from '../../hooks/useNiezapisane';
 import { BankIcon, ListIcon, TableIcon } from './icons';
 
 // Krok 1: wybór pliku (kliknięcie lub przeciągnięcie) i obsługiwane formaty.
 export default function UploadStep({ onFile, selectedFileName }) {
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef(null);
+  // Okno wyboru pliku może na chwilę ukryć aplikację. Powrót z niego nie może
+  // przeładować strony, zanim plik dotrze (#196).
+  const [wybiera, setWybiera] = useState(false);
+  useNiezapisane(wybiera);
+  useEffect(() => { // React nie obsługuje `onCancel` na polu pliku
+    const pole = fileInputRef.current;
+    const anulowano = () => setWybiera(false);
+    pole.addEventListener('cancel', anulowano);
+    return () => pole.removeEventListener('cancel', anulowano);
+  }, []);
 
   const handleFileUpload = (e) => {
+    setWybiera(false);
     const file = e.target.files[0];
     if (file) onFile(file);
     // Reset input so the same file can be re-selected
@@ -52,6 +64,7 @@ export default function UploadStep({ onFile, selectedFileName }) {
             ref={fileInputRef}
             type="file"
             accept=".csv"
+            onClick={() => setWybiera(true)}
             onChange={handleFileUpload}
             className="hidden"
           />

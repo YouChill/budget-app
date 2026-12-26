@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import Button from '../Button';
+import { useNiezapisane } from '../../hooks/useNiezapisane';
 import { SparkleIcon } from '../csvImport/icons';
 
 const PUSTA_REGULA = { keyword: '', kategoria: '', podkategoria: '', typ: 'Wydatek' };
@@ -11,6 +12,8 @@ export default function RulesPanel({ rules, unmappedCount, aiEnabled, kategorie,
   const [showRulesList, setShowRulesList] = useState(false);
   const [ruleForm, setRuleForm] = useState(PUSTA_REGULA);
   const [zapisywana, setZapisywana] = useState(false);
+
+  useNiezapisane(ruleForm.keyword.trim() || ruleForm.kategoria);
 
   const ruleCategories = Object.keys(kategorie?.[ruleForm.typ] || {});
   const ruleSubcategories = kategorie?.[ruleForm.typ]?.[ruleForm.kategoria] || [];

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import Papa from 'papaparse';
 import * as api from '../services/api';
+import { useNiezapisane } from '../hooks/useNiezapisane';
 import { biezacyUzytkownik } from '../lib/wlasciciel';
 import { czyLimitCzasu } from '../lib/limitCzasu';
 import { logger } from '../utils/logger';
@@ -29,6 +30,9 @@ export default function CSVImport({ osoby = [], onSaved, onOpenKolejka }) {
   const [raport, setRaport] = useState(null);
   const [selectedFileName, setSelectedFileName] = useState(null);
   const [selectedOsoba, setSelectedOsoba] = useState('');
+
+  // Wczytany plik i zapis do kolejki; wybieranie pliku zgłasza UploadStep.
+  useNiezapisane(step === 2 || isLoading);
 
   useEffect(() => {
     if (!error) return;

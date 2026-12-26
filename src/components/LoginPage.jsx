@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useNiezapisane } from '../hooks/useNiezapisane';
 import { useAuth } from '../contexts/AuthContext';
 
 function OfflineBanner() {
@@ -53,6 +54,8 @@ export default function LoginPage({ niezapisaneZmiany = false }) {
   const [passwordConfirm, setPasswordConfirm] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // Ustawianie nowego hasła zaczyna link z e-maila, po przeładowaniu trzeba by nowego.
+  useNiezapisane(isRecoveringPassword || email || password || displayName || submitting);
 
   useEffect(() => {
     if (isRecoveringPassword) {

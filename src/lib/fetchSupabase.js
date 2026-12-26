@@ -1,5 +1,11 @@
 import { czyLimitCzasu, fetchZLimitem, limitZadania } from './limitCzasu';
+import { naCzasZapisu } from './niezapisane';
 import { biezacyToken } from './wlasciciel';
+
+// Funkcje bazy, które tylko czytają, choć są wołane metodą POST.
+const ODCZYTY = /\/rpc\/(match_category_rules|istniejace_odciski|model_zwrotu)/;
+const czyZapis = (adres, { method = 'GET' } = {}) =>
+  method !== 'GET' && method !== 'HEAD' && !ODCZYTY.test(String(adres));
 
 const tokenZadania = (opcje) =>
   new Headers(opcje?.headers).get('authorization')?.replace(/^Bearer /i, '');
@@ -25,8 +31,14 @@ const trescBledu = async (odpowiedz) => {
  * rzucony błąd postgrest-js pozbawiłby kodu, a odczyt ponawiał jeszcze 3 razy.
  * Dla logowania musi zostać błędem sieci, bo po odpowiedzi 4xx na odświeżenie
  * tokenu auth-js wylogowuje.
+ *
+ * Zapis w toku wstrzymuje przejście na nową wersję aplikacji (#196). Dotyczy to
+ * też odświeżania tokenu: przerwane mogłoby zakończyć sesję.
  */
-export async function fetchSupabase(adres, opcje) {
+export const fetchSupabase = (adres, opcje) =>
+  (czyZapis(adres, opcje) ? naCzasZapisu(() => wykonaj(adres, opcje)) : wykonaj(adres, opcje));
+
+async function wykonaj(adres, opcje) {
   // Zawiadomienie serwera o wylogowaniu idzie w tle, po wyczyszczeniu urządzenia
   // (#200). `keepalive` pozwala mu wyjść także wtedy, gdy ktoś zaraz zamknie kartę.
   if (String(adres).includes('/auth/v1/logout')) return fetch(adres, { ...opcje, keepalive: true });

@@ -363,8 +363,25 @@ Widoki modułu Prąd (#170) są w `src/components/prad`, a ich dane w `src/servi
   na końcu i omija `/api/*`, `/assets/*` oraz pliki z rozszerzeniem — tak samo
   jak `navigateFallbackDenylist` service workera (`pwa.config.js`). Pilnuje
   tego `src/__tests__/konfiguracja-adresow.test.js`;
-- **cache**: `/assets/*` (pliki z hashem) na rok, `sw.js`/`index.html` bez
-  cache — nowa wersja PWA dociera od razu.
+- **cache**: `/assets/*` przeglądarka za każdym razem potwierdza u serwera.
+  Vercel daje ten sam nagłówek także odpowiedzi 404, więc `immutable`
+  utrwalałby brak pliku na rok (#196). Szybki start i tak zapewnia service
+  worker, który trzyma te pliki u siebie; `sw.js`/`index.html` bez cache.
+
+### Nowa wersja po wdrożeniu
+
+Nowy service worker przejmuje karty od razu, a `src/lib/nowaWersja.js` decyduje,
+kiedy przeładować stronę (#196):
+
+- sama, do 20 s po otwarciu lub powrocie do aplikacji, gdy nikt jej jeszcze nie
+  dotknął, jest sieć i nic nie jest niezapisane; inaczej pasek „Jest nowa wersja”;
+- niezapisane zgłasza się przez `useNiezapisane(warunek)` albo `naCzasZapisu(fn)`.
+  Okna (`ModalShell`) i zapisy do Supabase robią to same, **nowe pola formularza
+  poza oknem trzeba zgłosić**;
+- sprawdza po powrocie do aplikacji (najwyżej co minutę) i co 30 minut, tylko
+  w widocznej karcie;
+- leniwe widoki wczytuje `leniwy()` (`src/nawigacja/leniwy.jsx`): brak pliku to
+  jedno przeładowanie, a potem ekran z wyjaśnieniem.
 
 ### Środowiska preview
 

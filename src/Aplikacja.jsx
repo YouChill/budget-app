@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, lazy, Suspense } from 'react';
+import { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense } from 'react';
 import { Navigate, Route, Routes, useBlocker, useLocation, useMatch, useNavigate, useNavigationType } from 'react-router';
 import ConfirmDialog from './components/ConfirmDialog';
 import OfflineBanner from './components/OfflineBanner';
@@ -44,18 +44,19 @@ import {
 import PasekBoczny from './nawigacja/PasekBoczny';
 import PasekDolny from './nawigacja/PasekDolny';
 import TylkoOnline from './nawigacja/TylkoOnline';
+import { leniwy } from './nawigacja/leniwy';
 import { useZwinietyPasek } from './nawigacja/useZwinietyPasek';
 
 // Ciężkie widoki (recharts, papaparse, parsery bankowe) w osobnych chunkach —
 // ekran logowania i lista transakcji ładują się bez nich. Service worker
 // precache'uje wszystkie chunki, więc działają też offline.
-const CategoryCharts = lazy(() => import('./components/CategoryCharts'));
-const Budgets = lazy(() => import('./components/Budgets'));
-const CSVImport = lazy(() => import('./components/CSVImport'));
-const YearlySummary = lazy(() => import('./components/YearlySummary'));
-const Kolejka = lazy(() => import('./components/kolejka/Kolejka'));
-const SettingsPanel = lazy(() => import('./components/settings/SettingsPanel'));
-const Prad = lazy(() => import('./components/prad/Prad'));
+const CategoryCharts = leniwy('CategoryCharts', () => import('./components/CategoryCharts'));
+const Budgets = leniwy('Budgets', () => import('./components/Budgets'));
+const CSVImport = leniwy('CSVImport', () => import('./components/CSVImport'));
+const YearlySummary = leniwy('YearlySummary', () => import('./components/YearlySummary'));
+const Kolejka = leniwy('Kolejka', () => import('./components/kolejka/Kolejka'));
+const SettingsPanel = leniwy('SettingsPanel', () => import('./components/settings/SettingsPanel'));
+const Prad = leniwy('Prad', () => import('./components/prad/Prad'));
 
 const POZYCJA = Object.fromEntries(POZYCJE.map(p => [p.id, p]));
 const MIESIAC = POZYCJA.miesiac.sciezka;
@@ -470,7 +471,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
           />
         </div>
 
-        <main className="max-w-4xl mx-auto px-4 pt-6 pb-[calc(8rem+env(safe-area-inset-bottom))] lg:pb-6 space-y-6">
+        <main className="max-w-4xl mx-auto px-4 pt-6 pb-[calc(8rem+env(safe-area-inset-bottom))] lg:pb-20 space-y-6">
           {/* Komunikat błędu; widok Miesiąc sam mówi, że miesiąca nie pobrano */}
           {error && !(widok?.id === 'miesiac' && miesiacNiepobrany) && (
             <div role="alert" className="rounded-2xl bg-rose-50 border border-rose-200 p-4 text-rose-700 text-sm">

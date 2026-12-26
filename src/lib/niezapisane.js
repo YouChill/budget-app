@@ -1,0 +1,31 @@
+// Co przepadłoby przy przeładowaniu strony (#196): otwarte okna, wpisane pola,
+// trwające zapisy. Każde miejsce zgłasza się samo i odwołuje, gdy po wszystkim.
+// Kolejka offline leży w localStorage i przeżywa przeładowanie, więc jej tu nie ma.
+const zgloszenia = new Set();
+const sluchacze = new Set();
+const powiadom = () => sluchacze.forEach(fn => fn());
+
+/** Zgłasza coś niezapisanego; zwraca funkcję, która to odwołuje. */
+export function zglosNiezapisane() {
+  const zgloszenie = {};
+  zgloszenia.add(zgloszenie);
+  powiadom();
+  return () => { if (zgloszenia.delete(zgloszenie)) powiadom(); };
+}
+
+export const saNiezapisane = () => zgloszenia.size > 0;
+
+/** Zgłoszenie na czas trwania `zapis` (funkcja zwracająca obietnicę). */
+export async function naCzasZapisu(zapis) {
+  const odwolaj = zglosNiezapisane();
+  try {
+    return await zapis();
+  } finally {
+    odwolaj();
+  }
+}
+
+export function poZmianieNiezapisanych(fn) {
+  sluchacze.add(fn);
+  return () => sluchacze.delete(fn);
+}

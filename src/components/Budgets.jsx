@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import * as api from '../services/api';
 import ConfirmDialog from './ConfirmDialog';
+import { useNiezapisane } from '../hooks/useNiezapisane';
 import { useBudzetyRoku } from '../hooks/useBudzetyRoku';
 import { useToast } from '../contexts/ToastContext';
 import { logger } from '../utils/logger';
@@ -43,6 +44,7 @@ export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = 
     refresh: fetchAllBudgets,
   } = useBudzetyRoku(form.rok);
   const [isSaving, setIsSaving] = useState(false);
+  useNiezapisane(isSaving || form.limit !== '' || form.notatki);
   const [confirmOverride, setConfirmOverride] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(null);
 

@@ -45,4 +45,16 @@ describe('adresy widoków a API i pliki', () => {
     expect(existsSync('public/site.webmanifest')).toBe(true);
     expect(czytaj('public/site.webmanifest').start_url).toBe('/');
   });
+
+  // Vercel dokłada nagłówki także do odpowiedzi 404 (#196).
+  it('odpowiedź z /assets/ nie jest zapamiętywana na stałe', () => {
+    const cache = vercel.headers
+      .filter(r => new RegExp(`^${r.source}$`).test('/assets/stary-chunk.js'))
+      .flatMap(r => r.headers).filter(h => h.key === 'Cache-Control');
+    expect(cache.map(h => h.value)).toEqual(['public, max-age=0, must-revalidate']);
+  });
+
+  it('nowy service worker nie czeka na zamknięcie kart', () => {
+    expect(workbox).toMatchObject({ skipWaiting: true, clientsClaim: true });
+  });
 });
