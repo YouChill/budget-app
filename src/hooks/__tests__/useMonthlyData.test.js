@@ -14,6 +14,7 @@ import * as api from '../../services/api';
 import { logger } from '../../utils/logger';
 import { ustawBiezacego } from '../../lib/wlasciciel';
 import { wczytajSlowniki, zapiszSlowniki } from '../../lib/pamiecSlownikow';
+import { ustawBezTokenu } from '../../lib/odswiezanieTokenu';
 import { useMonthlyData } from '../useMonthlyData';
 
 const setOnline = (online) => {
@@ -53,6 +54,16 @@ describe('useMonthlyData', () => {
     expect(result.current.osoby).toEqual(['Jan']);
     expect(result.current.error).toBeNull();
     expect(api.getAllData).toHaveBeenCalledWith(2, 2026);
+  });
+
+  it('przy sieci, ale bez tokenu (#258) nie pyta i nie mówi o braku internetu', async () => {
+    ustawBezTokenu(true);
+    const { result } = renderHook(() => useMonthlyData({ month: 1, year: 2026 }));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    ustawBezTokenu(false);
+    expect(result.current.error).toBe('Serwer logowania nie odpowiada.');
+    expect(result.current.niepobrany).toBe(true);
+    expect(api.getAllData).not.toHaveBeenCalled();
   });
 
   it('ustawia error i puste dane gdy offline', async () => {

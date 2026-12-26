@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useNiezapisane } from '../hooks/useNiezapisane';
 import { useAuth } from '../contexts/AuthContext';
+import { getQueuedOperations } from '../services/offlineQueue';
+import { odmiana } from '../utils/format';
 
 function OfflineBanner() {
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
@@ -67,6 +69,9 @@ export default function LoginPage({ niezapisaneZmiany = false }) {
       setMode(m => (m === MODES.NEW_PASSWORD ? MODES.SIGNIN : m));
     }
   }, [isRecoveringPassword]);
+
+  // Zostają po wygaśnięciu sesji, każda pod swoim kontem (#258); „Wyloguj” je usuwa.
+  const niewyslane = mode === MODES.SIGNIN ? getQueuedOperations().length : 0;
 
   const switchMode = (newMode) => {
     setMode(newMode);
@@ -172,6 +177,16 @@ export default function LoginPage({ niezapisaneZmiany = false }) {
                 <polyline points="12 6 12 12 16 14"></polyline>
               </svg>
               <span>Twoja sesja wygasła. Zaloguj się ponownie, aby kontynuować.</span>
+            </div>
+          )}
+
+          {niewyslane > 0 && (
+            <div role="status" className="rounded-xl bg-indigo-50 border border-indigo-200 px-4 py-3 text-sm text-indigo-800">
+              Na tym urządzeniu {odmiana(niewyslane, 'czeka', 'czekają', 'czeka')} {niewyslane}{' '}
+              {odmiana(niewyslane, 'niewysłana zmiana', 'niewysłane zmiany', 'niewysłanych zmian')} transakcji.{' '}
+              {niewyslane === 1
+                ? 'Aplikacja wyśle ją po zalogowaniu na konto, na którym powstała.'
+                : 'Aplikacja wyśle je po zalogowaniu na konto, na którym powstały.'}
             </div>
           )}
 

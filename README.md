@@ -22,7 +22,7 @@ Aplikacja do śledzenia domowych wydatków i przychodów. Stworzona z myślą o 
 - **Import CSV z AI** — wyciąg trafia do kolejki „Do rozliczenia”, a kategorie (reguły, słownik, AI na pgvector, parowanie z fakturami) przypisujesz później, z dowolnego urządzenia
 - **Budżety** — ustawianie miesięcznych limitów wydatków wg kategorii (z powtarzalnością roczną/miesięczną)
 - **Podsumowanie roczne** — KPI roczne, wykresy miesięczne przychody vs wydatki, oszczędności skumulowane, porównanie rok do roku, podział wydatków na osoby
-- **Offline mode** — kolejka operacji offline z automatyczną synchronizacją po powrocie do sieci; pasek i lista niewysłanych zmian z powodem, ponowieniem i usuwaniem (aplikacja sama nie usuwa żadnej); po starcie bez sieci formularz używa kategorii i osób zapamiętanych na urządzeniu (przy ważnym tokenie)
+- **Offline mode** — kolejka operacji offline z automatyczną synchronizacją po powrocie do sieci; pasek i lista niewysłanych zmian z powodem, ponowieniem i usuwaniem (aplikacja sama nie usuwa żadnej); po starcie bez sieci formularz używa kategorii i osób zapamiętanych na urządzeniu. Bez sieci aplikacja otwiera się jako ostatnio zalogowana osoba także po wygaśnięciu tokenu, bez limitu dni, dopóki ta osoba się nie wyloguje; niczego wtedy nie wysyła, a po powrocie sieci najpierw odświeża token (`src/lib/odswiezanieTokenu.js`)
 - **REST API** — pełny CRUD (`/api/v1`) dla transakcji, kategorii, osób i budżetów z autoryzacją JWT i izolacją gospodarstw ([dokumentacja](./docs/API.md))
 
 ## Stack technologiczny
@@ -226,6 +226,7 @@ budget-app/
 │   │   └── useOffline.js        # Hook offline mode
 │   ├── lib/
 │   │   ├── csvImport/           # Parsowanie wyciągów, kategoryzacja, rekordy importu
+│   │   ├── odswiezanieTokenu.js # Nowy token: start bez sieci, odmowa serwera a brak sieci
 │   │   └── supabase.js          # Klient Supabase
 │   ├── services/
 │   │   ├── api.js               # API do Supabase

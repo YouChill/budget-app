@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ustawBezTokenu } from '../odswiezanieTokenu';
 import { wczytaj, wersjaDanych, zapisz } from '../pamiecRoku';
 
 const MIN = 60_000;
@@ -22,6 +23,15 @@ it('bez sieci pokazuje też starszy (#238)', () => {
   const siec = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
   expect(wczytaj('u1', 2026)).toEqual([{ id: 't' }]);
   siec.mockRestore();
+});
+
+it('tak samo przy sieci, ale bez tokenu (#258)', () => {
+  zapisz('u1', 2026, [{ id: 't' }], wersjaDanych());
+  vi.advanceTimersByTime(31 * MIN);
+  ustawBezTokenu(true);
+  expect(wczytaj('u1', 2026)).toEqual([{ id: 't' }]);
+  ustawBezTokenu(false);
+  expect(wczytaj('u1', 2026)).toBeNull();
 });
 
 it('wpis bez daty zapisu się nie liczy', () => {
