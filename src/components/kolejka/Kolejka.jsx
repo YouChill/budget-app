@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import * as api from '../../services/api';
 import * as categoryAI from '../../services/categoryAI';
 import { useToast } from '../../contexts/ToastContext';
+import { czyLimitCzasu } from '../../lib/limitCzasu';
 import { odmiana } from '../../utils/format';
 import { biezacyUzytkownik } from '../../lib/wlasciciel';
 import { logger } from '../../utils/logger';
@@ -40,9 +41,11 @@ const zawsze = () => true;
 
 // Tekst serwera („internal error", „Failed to fetch") nic nie mówi — szczegóły
 // są w logu.
+const zerwane = (err) => /failed to fetch|networkerror|load failed/i.test(err.message ?? '');
 const opisBledu = (err) => {
   if (err.brakMigracji) return 'Baza nie ma migracji kolejki importu.';
-  if (/failed to fetch|networkerror|load failed/i.test(err.message ?? '')) return 'Nie udało się połączyć z serwerem. Spróbuj ponownie.';
+  if (czyLimitCzasu(err)) return 'Serwer nie odpowiedział na czas. Sprawdzamy, co się zapisało…';
+  if (zerwane(err)) return 'Nie udało się połączyć z serwerem. Spróbuj ponownie.';
   if (err.code === '23503') return 'Wpis, do którego dołączasz dowód, już nie istnieje. Wybierz „Dodaj jako nową”.';
   return 'Nie udało się zatwierdzić operacji. Spróbuj ponownie.';
 };
@@ -336,6 +339,11 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
           ? 'Odpowiedź serwera nie dotarła, ale wszystkie wysłane operacje są już rozliczone.'
           : `Zapis przerwał błąd, ale część operacji jest już rozliczona (${zapisane} z ${ids.length}) i zniknęła z listy.`);
         if (czySesjaTrwa()) onZmiana?.();
+      } else if (!wBazie && (czyLimitCzasu(err) || zerwane(err))) {
+        // Baza pomija operacje już rozliczone, więc ponowienie jest bezpieczne.
+        setError('Serwer nie odpowiada i nie wiadomo, czy operacje się zapisały. Zatwierdź je ponownie za chwilę, nic nie zapisze się dwa razy.');
+      } else if (czyLimitCzasu(err)) {
+        setError('Serwer nie odpowiedział na czas, a operacje nadal czekają. Zatwierdź je ponownie, nic nie zapisze się dwa razy.');
       }
       return;
     } finally {

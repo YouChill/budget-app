@@ -27,6 +27,7 @@ function opiszZmiany(operacje) {
       op,
       wczesniejsza: poprzednie[0] ?? null,
       pozniejsza: operacje.findLast(o => kluczTransakcji(o) === klucz && o !== op && !poprzednie.includes(o)) ?? null,
+      czekaDodanie: poprzednie[0]?.action === 'addTransakcja',
       zalezne: op.action === 'addTransakcja' ? operacje.filter(o => o !== op && kluczTransakcji(o) === klucz).length : 0,
       transakcja: znane.find(t => t?.data) ?? null,
     };
@@ -47,13 +48,19 @@ const CZEKA_DALEJ = {
   deleteTransakcja: 'Usunięcie tej transakcji nadal czeka na wysłanie.',
 };
 
-function pytanieOUsuniecie({ op, zalezne, pozniejsza }) {
+// Transakcji, której dodanie jeszcze czeka, nie ma w budżecie.
+const SKUTKI_PRZED_DODANIEM = {
+  updateTransakcja: 'Dodanie tej transakcji nadal czeka na wysłanie, już bez tej edycji.',
+  deleteTransakcja: 'Dodanie tej transakcji nadal czeka na wysłanie.',
+};
+
+function pytanieOUsuniecie({ op, zalezne, pozniejsza, czekaDodanie }) {
   const czekaDalej = op.action === 'updateTransakcja' && pozniejsza ? CZEKA_DALEJ[pozniejsza.action] : null;
   return [
     // Po zerwanym połączeniu albo awarii mogła zginąć sama odpowiedź.
     op.attempts > 0 && !czyOdrzucona(op)
       ? 'Aplikacja przestanie wysyłać tę zmianę. Mogła już dotrzeć mimo błędu — sprawdź to na liście miesiąca.'
-      : !czekaDalej && SKUTKI[op.action],
+      : !czekaDalej && (czekaDodanie ? SKUTKI_PRZED_DODANIEM : SKUTKI)[op.action],
     czekaDalej,
     zalezne > 0 && `Razem z nią ${odmiana(zalezne, 'zniknie', 'znikną', 'zniknie')} ${zalezne} ${odmiana(zalezne, 'późniejsza niewysłana zmiana', 'późniejsze niewysłane zmiany', 'późniejszych niewysłanych zmian')} tej transakcji.`,
     'Tego nie można cofnąć.',
@@ -62,8 +69,10 @@ function pytanieOUsuniecie({ op, zalezne, pozniejsza }) {
 
 // Lista niewysłanych zmian zalogowanego użytkownika (#236, #240). Tylko tutaj
 // (i przy wylogowaniu) można usunąć zmianę, która nie dotarła na serwer.
-export default function NiewyslaneZmiany({ operacje, isOffline, isSyncing, onWyslij, onUsun, onClose }) {
+export default function NiewyslaneZmiany({ operacje, usuwanaId, isOffline, isSyncing, onWyslij, onUsun, onClose }) {
   const [usuwaneId, setUsuwaneId] = useState(null);
+  // Listę otworzyła próba zmiany transakcji, która czeka na usunięcie (#249).
+  const czekaUsuniecie = Boolean(usuwanaId) && operacje.some(op => op.action === 'deleteTransakcja' && op.payload.id === usuwanaId);
   const zmiany = opiszZmiany(operacje);
   // Zmiana mogła się wysłać przy otwartym pytaniu — wtedy pytanie znika.
   const usuwana = zmiany.find(z => z.op.id === usuwaneId);
@@ -94,6 +103,12 @@ export default function NiewyslaneZmiany({ operacje, isOffline, isSyncing, onWys
             <Icons.X />
           </button>
         </div>
+
+        {czekaUsuniecie && (
+          <p role="alert" className="mx-5 mb-3 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900">
+            Ta transakcja czeka na usunięcie. Żeby ją zachować albo zmienić, usuń z tej listy jej „Usunięcie”.
+          </p>
+        )}
 
         {zmiany.length === 0 ? (
           <p className="px-5 py-8 text-center text-sm text-gray-600">Nic nie czeka na wysłanie.</p>

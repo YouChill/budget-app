@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 
 vi.mock('../../services/api', () => ({
@@ -6,10 +6,12 @@ vi.mock('../../services/api', () => ({
   updateTransakcja: vi.fn(),
   deleteTransakcja: vi.fn(),
 }));
-vi.mock('../../services/offlineQueue', () => ({ addToQueue: vi.fn(), czekaZmiana: vi.fn(() => false) }));
+vi.mock('../../services/offlineQueue', () => ({
+  addToQueue: vi.fn(), czekajacaWersja: vi.fn(() => null), zapiszEdycje: vi.fn(async () => 'brak'),
+}));
 
 import * as api from '../../services/api';
-import { addToQueue, czekaZmiana } from '../../services/offlineQueue';
+import { addToQueue, czekajacaWersja, zapiszEdycje } from '../../services/offlineQueue';
 import { cofnijUsuniete, useTransactionActions } from '../useTransactionActions';
 
 const base = [{ id: 'a', kwota: 10, kategoria: 'X' }];
@@ -23,6 +25,7 @@ function setup(isOffline) {
     refresh: vi.fn().mockResolvedValue(),
     refreshPendingCount: vi.fn(),
     wyslijKolejke: vi.fn(),
+    onUsuwana: vi.fn(),
     addToast: vi.fn(),
   };
   const { result } = renderHook(() => useTransactionActions(deps));
@@ -38,7 +41,7 @@ describe('useTransactionActions — online', () => {
     let ok;
     await act(async () => { ok = await result.current.addTransaction({ kwota: 5 }); });
     expect(ok).toBe(true);
-    expect(api.addTransakcja).toHaveBeenCalledWith({ kwota: 5 });
+    expect(api.addTransakcja).toHaveBeenCalledWith({ kwota: 5, id: expect.stringMatching(/^[0-9a-f-]{36}$/) });
     expect(deps.refresh).toHaveBeenCalled();
     expect(deps.addToast).toHaveBeenCalledWith('Transakcja została dodana');
     expect(result.current.isSaving).toBe(false);
@@ -53,6 +56,87 @@ describe('useTransactionActions — online', () => {
     expect(deps.addToast).toHaveBeenCalledWith('Błąd podczas aktualizacji', 'error');
     expect(deps.refresh).not.toHaveBeenCalled();
   });
+});
+
+describe('dodanie ponowione z tego samego formularza (#248)', () => {
+  const limit = () => Object.assign(new Error('x'), { code: 'LIMIT_CZASU' });
+  const juzJest = { success: true, id: 'n', duplicate: true };
+  const dodaj = async (result, transakcja) => {
+    let ok;
+    await act(async () => { ok = await result.current.addTransaction(transakcja); });
+    return ok;
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.updateTransakcja.mockReset().mockResolvedValue({ success: true });
+  });
+
+  it.each([
+    ['limit czasu', limit(), 'Serwer nie odpowiedział na czas i nie wiadomo, czy zmiana dotarła'],
+    ['zerwane połączenie', Object.assign(new Error('x'), { httpStatus: 0 }), 'nie wiadomo, czy zmiana dotarła'],
+    ['odmowa serwera', Object.assign(new Error('x'), { httpStatus: 400 }), 'Błąd podczas zapisywania'],
+  ])('%s: mówi prawdę o wyniku', async (_, blad, tekst) => {
+    api.addTransakcja.mockRejectedValueOnce(blad);
+    const { result, deps } = setup(false);
+    expect(await dodaj(result, { id: 'n', kwota: 5 })).toBe(false);
+    expect(deps.addToast).toHaveBeenLastCalledWith(expect.stringContaining(tekst), 'error');
+  });
+
+  it('bez zmian: zapisane za pierwszym razem, nic więcej nie wysyła', async () => {
+    api.addTransakcja.mockRejectedValueOnce(limit()).mockResolvedValueOnce(juzJest);
+    const { result } = setup(false);
+    await dodaj(result, { id: 'n', kwota: 5 });
+    expect(await dodaj(result, { id: 'n', kwota: 5 })).toBe(true);
+    expect(api.addTransakcja.mock.calls).toEqual([[{ id: 'n', kwota: 5 }], [{ id: 'n', kwota: 5 }]]);
+    expect(api.updateTransakcja).not.toHaveBeenCalled();
+  });
+
+  it('z poprawioną kwotą: dosyła edycję z bieżącą treścią, także gdy sama edycja się urwała', async () => {
+    api.addTransakcja.mockRejectedValueOnce(limit()).mockResolvedValue(juzJest);
+    api.updateTransakcja.mockRejectedValueOnce(limit());
+    const { result } = setup(false);
+    await dodaj(result, { id: 'n', kwota: 5 });
+    expect(await dodaj(result, { id: 'n', kwota: 7 })).toBe(false);
+    expect(await dodaj(result, { id: 'n', kwota: 7 })).toBe(true);
+    expect(api.updateTransakcja.mock.calls).toEqual([['n', { kwota: 7 }], ['n', { kwota: 7 }]]);
+  });
+
+  it('pierwsze nie dotarło: poprawione dodanie wystarcza', async () => {
+    api.addTransakcja.mockRejectedValueOnce(limit()).mockResolvedValueOnce({ success: true, id: 'n' });
+    const { result } = setup(false);
+    await dodaj(result, { id: 'n', kwota: 5 });
+    expect(await dodaj(result, { id: 'n', kwota: 7 })).toBe(true);
+    expect(api.updateTransakcja).not.toHaveBeenCalled();
+  });
+
+  it('sieć znikła przed ponowieniem: do kolejki idzie dodanie z tym samym id i edycja', async () => {
+    api.addTransakcja.mockRejectedValueOnce(limit());
+    const deps = { ...setup(false).deps };
+    const { result, rerender } = renderHook((p) => useTransactionActions({ ...deps, ...p }), { initialProps: { isOffline: false } });
+    await dodaj(result, { id: 'n', kwota: 5 });
+    rerender({ isOffline: true });
+    expect(await dodaj(result, { id: 'n', kwota: 7 })).toBe(true);
+    expect(addToQueue.mock.calls.map(([op]) => [op.action, op.payload.id ?? op.payload.transakcja.id, op.payload.transakcja.kwota]))
+      .toEqual([['addTransakcja', 'n', 7], ['updateTransakcja', 'n', 7]]);
+  });
+
+  it('zapisana mimo limitu jest już na liście: offline nie pojawia się drugi raz', async () => {
+    const { deps } = setup(true);
+    const lista = [...base, { id: 'n', kwota: 5 }];
+    const { result } = renderHook(() => useTransactionActions({ ...deps, transakcje: lista }));
+    await dodaj(result, { id: 'n', kwota: 7 });
+    expect(deps.setTransakcje).toHaveBeenCalledWith([base[0], { id: 'n', kwota: 7, _offline: true }]);
+  });
+});
+
+it('edycja usuniętej na innym urządzeniu: mówi o tym, odświeża listę, formularz zostaje (#247)', async () => {
+  api.updateTransakcja.mockRejectedValueOnce(Object.assign(new Error('x'), { brakTransakcji: true }));
+  const { result, deps } = setup(false);
+  let ok;
+  await act(async () => { ok = await result.current.editTransaction('a', { kwota: 1 }); });
+  expect(ok).toBe(false);
+  expect(deps.addToast).toHaveBeenLastCalledWith(expect.stringContaining('nie ma już w budżecie'), 'error');
+  expect(deps.refresh).toHaveBeenCalledWith(false);
 });
 
 describe('useTransactionActions — offline', () => {
@@ -89,22 +173,62 @@ describe('useTransactionActions — offline', () => {
   });
 });
 
-describe('useTransactionActions — online, gdy czeka wcześniejsza zmiana tej transakcji', () => {
-  beforeEach(() => vi.clearAllMocks());
+describe('useTransactionActions — gdy czeka wcześniejsza zmiana tej transakcji (#249)', () => {
+  const czekajaca = { kategoria: 'Dom', kwota: 10 };
+  const edytuj = async (result, podstawa = czekajaca) => {
+    let ok;
+    await act(async () => { ok = await result.current.editTransaction('a', { kwota: 11 }, podstawa); });
+    return ok;
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    czekajacaWersja.mockReturnValue({ wersja: czekajaca });
+    zapiszEdycje.mockResolvedValue('zapisana');
+    api.updateTransakcja.mockReset().mockResolvedValue({ success: true });
+  });
+  afterEach(() => { czekajacaWersja.mockReset().mockReturnValue(null); });
 
-  it('edycja i usunięcie idą za nią do kolejki, a nie wprost do bazy', async () => {
-    czekaZmiana.mockReturnValue(true);
+  it('edycja online idzie przez kolejkę z wersją, z którą otwarto formularz', async () => {
     const { result, deps } = setup(false);
-    await act(async () => { await result.current.editTransaction('a', { kwota: 11 }); });
-    await act(async () => { await result.current.deleteTransaction('a'); });
-    czekaZmiana.mockReturnValue(false);
-    expect(czekaZmiana).toHaveBeenCalledWith('u1', 'a');
+    expect(await edytuj(result)).toBe(true);
+    expect(zapiszEdycje).toHaveBeenCalledWith({ userId: 'u1', id: 'a', transakcja: { kwota: 11 }, podstawa: czekajaca, przed: base[0] });
     expect(api.updateTransakcja).not.toHaveBeenCalled();
+    expect(deps.wyslijKolejke).toHaveBeenCalledTimes(1);
+    expect(result.current.isSaving).toBe(false);
+  });
+
+  it('wysłała się przy otwartym formularzu: online wprost do bazy, offline do kolejki', async () => {
+    zapiszEdycje.mockResolvedValue('brak');
+    expect(await edytuj(setup(false).result)).toBe(true);
+    expect(api.updateTransakcja).toHaveBeenCalledWith('a', { kwota: 11 });
+    expect(await edytuj(setup(true).result)).toBe(true);
+    expect(addToQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['inna', 'w innej karcie'], ['usuwana', null]])('%s: nic nie zapisuje, formularz zostaje', async (wynik, tekst) => {
+    zapiszEdycje.mockResolvedValue(wynik);
+    const { result, deps } = setup(false);
+    expect(await edytuj(result)).toBe(false);
+    expect(api.updateTransakcja).not.toHaveBeenCalled();
+    expect(deps.setTransakcje).not.toHaveBeenCalled();
+    if (tekst) expect(deps.addToast).toHaveBeenCalledWith(expect.stringContaining(tekst), 'error');
+    else expect(deps.onUsuwana).toHaveBeenCalledWith('a');
+  });
+
+  it('usunięcie staje za czekającą zmianą i pamięta jej treść', async () => {
+    const { result, deps } = setup(false);
+    await act(async () => { await result.current.deleteTransaction('a'); });
     expect(api.deleteTransakcja).not.toHaveBeenCalled();
-    expect(addToQueue.mock.calls.map(([op]) => [op.action, op.userId, op.przed])).toEqual([
-      ['updateTransakcja', 'u1', base[0]], ['deleteTransakcja', 'u1', base[0]],
-    ]);
-    expect(deps.wyslijKolejke).toHaveBeenCalledTimes(2);
+    expect(addToQueue).toHaveBeenCalledWith(expect.objectContaining({ action: 'deleteTransakcja', przed: { id: 'a', kwota: 10, kategoria: 'Dom' } }));
+    expect(deps.wyslijKolejke).toHaveBeenCalledTimes(1);
+  });
+
+  it('drugie usunięcie tej samej transakcji nie trafia do kolejki', async () => {
+    czekajacaWersja.mockReturnValue({ usuwana: true });
+    const { result, deps } = setup(true);
+    await act(async () => { await result.current.deleteTransaction('a'); });
+    expect(addToQueue).not.toHaveBeenCalled();
+    expect(deps.onUsuwana).toHaveBeenCalledWith('a');
   });
 });
 

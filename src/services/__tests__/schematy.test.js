@@ -30,6 +30,7 @@ beforeAll(async () => {
     });
     if (metoda === 'HEAD') return new Response(null, { status: 200, headers: { 'Content-Range': '*/0' } });
     if (nazwa === 'profiles') return odpowiedz({ id: 'u1', household_id: 'h1' });
+    if (metoda === 'PATCH') return odpowiedz([{ id: 't1' }]);
     return odpowiedz(rpc && /importuj|kolejka/.test(nazwa) ? {} : []);
   }));
   modul = await import('../../lib/supabase');

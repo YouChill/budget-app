@@ -537,6 +537,16 @@ describe('formularz wpisu', () => {
     expect(okno.getByLabelText(/^Numer/)).toHaveValue('N1');
   });
 
+  it('po limicie czasu wynik jest nieznany: lista się odświeża i pokazuje, co się zapisało', async () => {
+    blad('LIMIT_CZASU');
+    const okno = await otworz('prad-taryfy', 'Dodaj fakturę');
+    await userEvent.type(okno.getByLabelText(/^Numer/), 'N1');
+    baza.wiersze.faktury = [{ id: 'n', typ: 'nota', numer: 'N1', data_wystawienia: '2026-11-30', okres_od: '2026-11-01', okres_do: '2026-11-30', kwota_brutto: 7 }];
+    await zapisz(okno);
+    expect(await okno.findByRole('alert')).toHaveTextContent('nie wiadomo, czy zmiana dotarła');
+    expect(await screen.findByText(/01.11.2026/)).toBeInTheDocument();
+  });
+
   it('po usunięciu fokus trafia na „Dodaj"', async () => {
     const okno = await otworz('prad-dziennik', EDYTUJ);
     await userEvent.click(okno.getByRole('button', { name: 'Usuń' }));

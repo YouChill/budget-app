@@ -3,7 +3,7 @@ import ModalShell from './ModalShell';
 import { Icons } from './Icons';
 
 // Komponent formularza transakcji
-export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, isLoading, editData }) {
+export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, isLoading, editData, niewyslana, przeszkoda }) {
   const isEditMode = !!editData;
   
   const [formData, setFormData] = useState(() => {
@@ -37,6 +37,9 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
     };
   });
   
+  // Id nowej transakcji jest stałe, dopóki formularz jest otwarty: zapis, który
+  // przerwał limit czasu, mógł dotrzeć, a ponowiony nie doda jej drugi raz (#248).
+  const [noweId] = useState(() => (isEditMode ? null : crypto.randomUUID()));
   const [brakOsoby, setBrakOsoby] = useState(false);
 
   // Osoba usunięta z Ustawień zostaje w swoich transakcjach. Pokazujemy ją jako
@@ -84,7 +87,8 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
     }
     onSubmit({
       ...formData,
-      kwota: parseFloat(formData.kwota)
+      kwota: parseFloat(formData.kwota),
+      ...(noweId ? { id: noweId } : {}),
     });
   };
   
@@ -104,6 +108,13 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
       </div>
 
       <form onSubmit={handleSubmit} className="p-6 space-y-5 overflow-y-auto flex-1">
+          {przeszkoda && (
+            <p role="alert" className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700">{przeszkoda}</p>
+          )}
+          {niewyslana && (
+            <p className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900">{niewyslana}</p>
+          )}
+
           {/* Typ transakcji */}
           <div className="flex gap-2">
             {['Wydatek', 'Przychód'].map(typ => (

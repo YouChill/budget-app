@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import Papa from 'papaparse';
 import * as api from '../services/api';
 import { biezacyUzytkownik } from '../lib/wlasciciel';
+import { czyLimitCzasu } from '../lib/limitCzasu';
 import { logger } from '../utils/logger';
 import { wczytajWiersze } from '../lib/csvImport/banki';
 import { przygotujTransakcje } from '../lib/csvImport/przygotowanie';
@@ -67,6 +68,7 @@ export default function CSVImport({ osoby = [], onSaved, onOpenKolejka }) {
   // ── Krok 2 → 3: zapis do kolejki ──────────────────────────────────────────────
 
   const zapiszDoKolejki = async () => {
+    setError(null);
     if (!columnMapping.data || (!columnMapping.kwota && !columnMapping.uznania)) {
       setError('Musisz zmapować co najmniej kolumnę daty i kwoty');
       return;
@@ -100,7 +102,9 @@ export default function CSVImport({ osoby = [], onSaved, onOpenKolejka }) {
       logger.error('CSVImport', 'zapis do kolejki nie powiódł się:', err);
       setError(err.brakMigracji
         ? 'Baza nie ma migracji kolejki importu — wdróż migracje i spróbuj ponownie'
-        : err.message || 'Nie udało się zapisać wyciągu');
+        : czyLimitCzasu(err)
+          ? 'Serwer nie odpowiedział na czas i nie wiadomo, czy wyciąg się zapisał. Spróbuj ponownie, już zapisane operacje zostaną pominięte.'
+          : err.message || 'Nie udało się zapisać wyciągu');
     } finally {
       setIsLoading(false);
     }

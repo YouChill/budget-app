@@ -5,7 +5,7 @@ vi.mock('../api', () => ({
   processOfflineOperation: vi.fn(),
 }));
 
-import { ZAJETA, addToQueue, getQueuedOperations, processQueue, saDoWyslania, usunOperacjeUzytkownika, usunZmiane } from '../offlineQueue';
+import { ZAJETA, addToQueue, czekajacaWersja, zapiszEdycje, getQueuedOperations, processQueue, saDoWyslania, usunOperacjeUzytkownika, usunZmiane } from '../offlineQueue';
 import { processOfflineOperation } from '../api';
 
 describe('offlineQueue', () => {
@@ -271,6 +271,80 @@ describe('offlineQueue', () => {
       expect(request).toHaveBeenCalledWith(expect.any(String), { ifAvailable: true }, expect.any(Function));
       expect(processOfflineOperation).not.toHaveBeenCalled();
       expect(stan()).toHaveLength(1);
+    });
+  });
+
+  describe('zapiszEdycje — edycja transakcji z czekającą zmianą (#249)', () => {
+    const v = (kwota) => ({ kategoria: 'Dom', kwota });
+    const edycja = (kwota, inne) => addToQueue({ action: 'updateTransakcja', userId: 'A', payload: { id: '1', transakcja: v(kwota) }, ...inne });
+    const zapisz = (kwota, podstawa) => zapiszEdycje({ userId: 'A', id: '1', transakcja: v(kwota), podstawa, przed: { id: '1', data: '2026-01-01', kwota: 0 } });
+    const kwoty = () => getQueuedOperations('A').map(op => `${op.action.slice(0, 3)} ${op.payload.transakcja?.kwota}`);
+
+    it('zastępuje ostatnią edycję i zdejmuje jej odmowę, więc wychodzi sama', async () => {
+      edycja(1, { przed: { id: '1', kwota: 0 } });
+      zawodzi({ 1: blad(400) });
+      await processQueue('A');
+      expect(saDoWyslania('A')).toBe(false);
+      const { id } = getQueuedOperations('A')[0];
+      expect(await zapisz(2, v(1))).toBe('zapisana');
+      expect(getQueuedOperations('A')).toEqual([expect.objectContaining({ id, przed: { id: '1', kwota: 0 }, payload: expect.objectContaining({ transakcja: v(2) }) })]);
+      expect(stan()).toEqual([['1', undefined, undefined]]);
+      expect(saDoWyslania('A')).toBe(true);
+    });
+
+    it('kilka czekających edycji: zastępuje tylko ostatnią', async () => {
+      edycja(1); edycja(2);
+      expect(czekajacaWersja('A', '1')).toEqual({ wersja: v(2) });
+      await zapisz(3, v(2));
+      expect(kwoty()).toEqual(['upd 1', 'upd 3']);
+    });
+
+    it('czekającego dodania nie podmienia', async () => {
+      addToQueue({ action: 'addTransakcja', userId: 'A', payload: { transakcja: { id: '1', ...v(1) } } });
+      await zapisz(2, { id: '1', ...v(1) });
+      expect(kwoty()).toEqual(['add 1', 'upd 2']);
+      expect(getQueuedOperations('A')[1].przed).toEqual({ id: '1', data: '2026-01-01', kategoria: 'Dom', kwota: 1 });
+      // Następna edycja zastępuje już tę edycję.
+      await zapisz(3, v(2));
+      expect(kwoty()).toEqual(['add 1', 'upd 3']);
+    });
+
+    it.each([['w tej karcie', false], ['w innej karcie', true]])('w trakcie wysyłki (%s) staje za wysyłaną', async (_, innaKarta) => {
+      edycja(1);
+      let zwolnij;
+      let pierwsza;
+      if (innaKarta) {
+        vi.stubGlobal('navigator', { locks: { request: async (_n, _o, fn) => fn(null) } });
+      } else {
+        processOfflineOperation.mockReturnValueOnce(new Promise(ok => { zwolnij = ok; }));
+        pierwsza = processQueue('A');
+        await vi.waitFor(() => expect(zwolnij).toBeTypeOf('function'));
+      }
+      expect(await zapisz(2, v(1))).toBe('zapisana');
+      vi.unstubAllGlobals();
+      expect(kwoty()).toEqual(['upd 1', 'upd 2']);
+      if (pierwsza) {
+        zwolnij();
+        await pierwsza;
+        expect(kwoty()).toEqual(['upd 2']);
+      }
+    });
+
+    it.each([
+      ['wysłana, zanim zapisano', () => {}, 'brak'],
+      ['czeka już usunięcie', () => { edycja(1); skasuj('1'); }, 'usuwana'],
+      ['zmieniona w innej karcie', () => edycja(9), 'inna'],
+      ['zmiana innej osoby', () => edycja(1, { userId: 'B' }), 'brak'],
+    ])('%s: nic nie zapisuje', async (_, przygotuj, wynik) => {
+      przygotuj();
+      const przed = localStorage.getItem('budget_offline_queue');
+      expect(await zapisz(2, v(1))).toBe(wynik);
+      expect(localStorage.getItem('budget_offline_queue')).toBe(przed);
+    });
+
+    it('formularz otwarty bez czekającej zmiany nie nadpisuje tej z innej karty', async () => {
+      edycja(1);
+      expect(await zapisz(2, null)).toBe('inna');
     });
   });
 

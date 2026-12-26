@@ -1,3 +1,4 @@
+import { czyLimitCzasu, fetchZLimitem, limitZadania } from './limitCzasu';
 import { biezacyToken } from './wlasciciel';
 
 const tokenZadania = (opcje) =>
@@ -19,14 +20,29 @@ const trescBledu = async (odpowiedz) => {
  *
  * Każde 401 z danych dostaje `brakSesji` (#222): serwer niczego nie wykonał, więc
  * kolejka offline nie zużywa próby. O wylogowaniu decyduje kod błędu w api.js.
+ *
+ * Przekroczony limit czasu to dla danych odpowiedź 408 z kodem LIMIT_CZASU:
+ * rzucony błąd postgrest-js pozbawiłby kodu, a odczyt ponawiał jeszcze 3 razy.
+ * Dla logowania musi zostać błędem sieci, bo po odpowiedzi 4xx na odświeżenie
+ * tokenu auth-js wylogowuje.
  */
 export async function fetchSupabase(adres, opcje) {
   // Zawiadomienie serwera o wylogowaniu idzie w tle, po wyczyszczeniu urządzenia
   // (#200). `keepalive` pozwala mu wyjść także wtedy, gdy ktoś zaraz zamknie kartę.
   if (String(adres).includes('/auth/v1/logout')) return fetch(adres, { ...opcje, keepalive: true });
 
-  const odpowiedz = await fetch(adres, opcje);
-  if (odpowiedz.status !== 401 || String(adres).includes('/auth/v1/')) return odpowiedz;
+  const logowanie = String(adres).includes('/auth/v1/');
+  let odpowiedz;
+  try {
+    odpowiedz = await fetchZLimitem(adres, opcje, limitZadania(adres, opcje));
+  } catch (err) {
+    if (logowanie || !czyLimitCzasu(err)) throw err;
+    return new Response(JSON.stringify({ code: err.code, message: err.message }), {
+      status: 408,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+  if (odpowiedz.status !== 401 || logowanie) return odpowiedz;
 
   // Odpowiedź na poprzedni token nic nie mówi o obecnej sesji: z oryginalnym
   // kodem spóźnione 401 wylogowywało tuż po ponownym zalogowaniu.

@@ -1,7 +1,9 @@
+import { czyLimitCzasu } from './limitCzasu';
+
 // Dlaczego zmiana z kolejki offline nie przeszła (#240). Kolejka zapisuje samą
 // przyczynę; zdanie dla użytkownika powstaje dopiero przy wyświetlaniu.
 
-const PRZEJSCIOWE = new Set(['siec', 'serwer', 'limit', 'sesja']);
+const PRZEJSCIOWE = new Set(['siec', 'czas', 'serwer', 'limit', 'sesja']);
 
 /**
  * Przyczyna błędu wysyłki. `httpStatus` nadaje api.js (0 = brak odpowiedzi).
@@ -9,6 +11,8 @@ const PRZEJSCIOWE = new Set(['siec', 'serwer', 'limit', 'sesja']);
  */
 export function przyczynaBledu(err) {
   if (err?.brakSesji || err?.httpStatus === 401) return 'sesja';
+  if (err?.brakTransakcji) return 'usunieta';
+  if (czyLimitCzasu(err)) return 'czas';
   const status = err?.httpStatus;
   if (status === 0) return 'siec';
   if (status === 429) return 'limit';
@@ -23,15 +27,17 @@ export function przyczynaBledu(err) {
 /** Serwer odmówił: aplikacja nie ponawia sama, decyduje użytkownik. */
 export const czyOdrzucona = (op) => Boolean(op.blad) && !PRZEJSCIOWE.has(op.blad);
 
-const POWODY = {
+export const POWODY = {
   siec: 'Nie udało się połączyć z serwerem. Aplikacja spróbuje ponownie.',
   serwer: 'Serwer chwilowo nie działa. Aplikacja spróbuje ponownie.',
+  czas: 'Serwer nie odpowiedział na czas i nie wiadomo, czy zmiana dotarła. Aplikacja spróbuje ponownie, bez zapisywania jej drugi raz.',
   limit: 'Serwer dostał za dużo żądań naraz. Aplikacja spróbuje ponownie za jakiś czas.',
   sesja: 'Serwer nie rozpoznał logowania. Aplikacja spróbuje ponownie. Jeśli to się powtarza, odśwież stronę.',
   uprawnienia: 'Serwer odmówił: to konto nie ma uprawnień do tej zmiany.',
   brak: 'Serwer nie znalazł miejsca, w którym ma zapisać tę zmianę.',
   konflikt: 'Serwer odmówił: zmiana nie zgadza się z tym, co jest już zapisane.',
   dane: 'Serwer odmówił: dane tej transakcji są nieprawidłowe.',
+  usunieta: 'Tej transakcji nie ma już w budżecie. Prawdopodobnie usunięto ją na innym urządzeniu.',
   nieznany: 'Zmiany nie udało się wysłać z nieznanego powodu.',
 };
 

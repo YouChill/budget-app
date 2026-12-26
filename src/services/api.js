@@ -3,6 +3,7 @@ import { DEFAULT_KATEGORIE } from '../data/defaultKategorie';
 import { pozycjaZRekordu, brakMigracji014, brakMigracji } from '../lib/importPozycje';
 import { fetchAll } from '../lib/fetchAll';
 import { biezacyUzytkownik, sprawdzAutora } from '../lib/wlasciciel';
+import { LIMIT_HMAC_MS, fetchZLimitem } from '../lib/limitCzasu';
 import { kanonicznyRachunek } from '../lib/odciski';
 import * as pamiecRoku from '../lib/pamiecRoku';
 
@@ -187,9 +188,13 @@ export async function addTransakcja(transakcja, autor) {
   return { success: true, id: data.id };
 }
 
+/**
+ * Zmienia transakcję. Edycja bez zmian też zwraca wiersz, więc brak wiersza
+ * znaczy, że transakcji nie ma już w budżecie (#247): rzuca `brakTransakcji`.
+ */
 export async function updateTransakcja(id, transakcja, autor) {
   const householdId = await getHouseholdId(autor);
-  const { error, status } = await db.budzet
+  const { data, error, status } = await db.budzet
     .from('transakcje')
     .update({
       data: transakcja.data,
@@ -201,12 +206,14 @@ export async function updateTransakcja(id, transakcja, autor) {
       komentarz: transakcja.komentarz || null,
     })
     .eq('id', id)
-    .eq('household_id', householdId);
+    .eq('household_id', householdId)
+    .select('id');
 
   pamiecRoku.uniewaznij(); // także po błędzie: mogła zginąć sama odpowiedź
   if (error) {
     handleAuthError(error, status);
   }
+  if (data.length === 0) throw Object.assign(new Error('Transakcji nie ma już w budżecie'), { brakTransakcji: true });
   return { success: true };
 }
 
@@ -502,11 +509,11 @@ export async function hmacRachunkow(lista) {
     if (!token) return wynik;
     for (let i = 0; i < lista.length; i += HMAC_CHUNK) {
       const partia = lista.slice(i, i + HMAC_CHUNK).map(r => String(r ?? '').slice(0, 40));
-      const res = await fetch('/api/v1/rachunki/hmac', {
+      const res = await fetchZLimitem('/api/v1/rachunki/hmac', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ rachunki: partia }),
-      });
+      }, LIMIT_HMAC_MS);
       if (!res.ok) return new Array(lista.length).fill(null);
       const { hmac } = await res.json();
       if (!Array.isArray(hmac) || hmac.length !== partia.length) return new Array(lista.length).fill(null);
@@ -629,7 +636,7 @@ export async function getKategorie() {
 // Zasiewa domyślny zestaw kategorii dla nowego/pustego gospodarstwa.
 // Idempotentne: wstawia rekordy tylko gdy household nie ma jeszcze żadnej
 // kategorii, więc bezpiecznie wywoływać przy każdym ładowaniu danych.
-export async function seedDefaultKategorie(autor) {
+export async function seedDefaultKategorie(autor = biezacyUzytkownik()) {
   const householdId = await getHouseholdId(autor);
 
   const { count, error: countError } = await db.budzet
@@ -652,7 +659,9 @@ export async function seedDefaultKategorie(autor) {
     podkategoria: k.podkategoria || null,
   }));
 
-  const { error } = await db.budzet.from('kategorie').insert(rows);
+  // Konto mogło się zmienić w trakcie zapytania o liczbę kategorii (#244).
+  const token = await potwierdzAutora(autor);
+  const { error } = await zTokenem(db.budzet.from('kategorie').insert(rows), token);
 
   if (error) {
     handleAuthError(error);
