@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { otworzWpisModala } from '../lib/historiaModali';
+import { useNiezapisane } from '../hooks/useNiezapisane';
 
 // Współdzielona powłoka modali: overlay + panel z semantyką dialogu
 // (role="dialog", aria-modal), pułapką focusa, zamykaniem Escape i kliknięciem
@@ -20,6 +21,7 @@ export default function ModalShell({
   sheet = true,
   historia = true,
 }) {
+  useNiezapisane(true);
   const panelRef = useRef(null);
   const onCloseRef = useRef(onClose);
   useLayoutEffect(() => {

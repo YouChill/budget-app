@@ -20,6 +20,7 @@ import {
 import { MIN_KEYWORD } from '../../lib/lokalneReguly';
 import { useRecognitionRules } from './useRecognitionRules';
 import { useAiCategorization } from './useAiCategorization';
+import { useNiezapisane } from '../../hooks/useNiezapisane';
 import { useZmianaDanych } from '../../hooks/useZmianaDanych';
 import { trescTransakcji } from '../../hooks/useZmianaObok';
 import { TRESC_NIEZNANA, polaczKarty } from './wyslaneObok';
@@ -240,6 +241,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
 
   // ── Niezapisane edycje ──────────────────────────────────────────────────────
 
+  useNiezapisane(saZmiany || isSaving || filtry.miesiac);
   useEffect(() => { onDirtyChange?.(saZmiany); }, [saZmiany, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   useEffect(() => {

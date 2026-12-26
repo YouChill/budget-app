@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { useNiezapisane } from './useNiezapisane';
 import { sortTransactionsByDate } from '../utils/calculations';
 
 // Grupowanie posortowanej listy po dniu, z saldem dnia (przychody − wydatki).
@@ -21,6 +22,7 @@ export function groupByDay(transakcje) {
 // Wyszukiwanie, filtr kategorii i grupowanie listy transakcji po dniu.
 export function useTransactionFilters(transakcje) {
   const [searchQuery, setSearchQuery] = useState('');
+  useNiezapisane(searchQuery.trim());
   const [selectedCategory, setSelectedCategory] = useState(null);
 
   const sortedTransakcje = useMemo(() => sortTransactionsByDate(transakcje), [transakcje]);
