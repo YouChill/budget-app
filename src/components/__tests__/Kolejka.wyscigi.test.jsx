@@ -466,6 +466,38 @@ describe('powrót po zalogowaniu (#214)', () => {
   });
 });
 
+describe('serwer nie odpowiada na czas (#226)', () => {
+  const limit = () => Object.assign(new Error('Serwer nie odpowiedział na czas'), { code: 'LIMIT_CZASU' });
+  const zatwierdz = async (kolejka) => {
+    api.zatwierdzKolejke.mockRejectedValue(limit());
+    await otworz();
+    const odswiezenie = odroczona();
+    api.getKolejka.mockReturnValue(odswiezenie.obietnica);
+    fireEvent.click(screen.getByText('Zatwierdź 2'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sprawdzamy, co się zapisało');
+    zablokowany('BIEDRONKA');
+    await kolejka(odswiezenie);
+    return screen.getByRole('alert');
+  };
+
+  it('odświeżenie też milczy: wiersze wracają, komunikat mówi, że ponowienie jest bezpieczne', async () => {
+    const komunikat = await zatwierdz(o => o.odrzuc(limit()));
+    expect(komunikat).toHaveTextContent('nie wiadomo, czy operacje się zapisały. Zatwierdź je ponownie za chwilę, nic nie zapisze się dwa razy');
+    odblokowany('BIEDRONKA');
+    expect(screen.getByText('Zatwierdź 2')).toBeEnabled();
+  });
+
+  it('nic się nie zapisało: mówi, że operacje nadal czekają', async () => {
+    expect(await zatwierdz(o => o.zwolnij(nowe))).toHaveTextContent('operacje nadal czekają');
+    odblokowany('BIEDRONKA');
+  });
+
+  it('zapisało się mimo limitu: wiersze znikają', async () => {
+    expect(await zatwierdz(o => o.zwolnij([nowe[2]]))).toHaveTextContent('wszystkie wysłane operacje są już rozliczone');
+    niema('BIEDRONKA');
+  });
+});
+
 describe('odpowiedź po końcu sesji (#214)', () => {
   it.each([[true, 1], [false, 0]])('sesja trwa: %s → zapisów reguł AI: %i', async (trwa, ile) => {
     ai.isAIEnabled.mockReturnValue(true);

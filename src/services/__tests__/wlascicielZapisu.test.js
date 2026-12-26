@@ -127,6 +127,52 @@ describe('zmiana konta w trakcie zapisu', () => {
   });
 });
 
+describe('zasiew kategorii (#244)', () => {
+  it.each([
+    ['autor podany', () => api.seedDefaultKategorie('A')],
+    ['autor z chwili wywołania', () => api.seedDefaultKategorie()],
+  ])('konto zmienia się w trakcie liczenia kategorii: nic nie wychodzi (%s)', async (_, zasiej) => {
+    zaloguj('A');
+    const zwykly = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url, o) => {
+      if (o?.method !== 'HEAD') return zwykly(url, o);
+      wyloguj();
+      zaloguj('B');
+      return new Response(null, { status: 200, headers: { 'content-range': '*/0' } });
+    }));
+    await expect(zasiej()).rejects.toMatchObject({ name: 'ZmianaKonta' });
+    expect(zapisy).toEqual([]);
+  });
+
+  it('konto zmienia się, zanim znane jest gospodarstwo', async () => {
+    const { e } = await zmianaKontaWTrakcie(() => api.seedDefaultKategorie());
+    expect(e).toMatchObject({ name: 'ZmianaKonta' });
+    expect(zapisy).toEqual([]);
+  });
+
+  it('idzie z tokenem sprawdzonej sesji', async () => {
+    zaloguj('A');
+    const zwykly = globalThis.fetch;
+    let policzone = false;
+    vi.stubGlobal('fetch', vi.fn(async (url, o) => {
+      if (o?.method !== 'HEAD') return zwykly(url, o);
+      policzone = true;
+      return new Response(null, { status: 200, headers: { 'content-range': '*/0' } });
+    }));
+    const { supabase } = await import('../../lib/supabase');
+    const getSession = supabase.auth.getSession.bind(supabase.auth);
+    vi.spyOn(supabase.auth, 'getSession').mockImplementation(async () => {
+      const wynik = await getSession();
+      // Konto zmienia się tuż po ostatnim sprawdzeniu, przed samym zapisem.
+      if (policzone) localStorage.setItem(KLUCZ, JSON.stringify(sesja('B')));
+      return wynik;
+    });
+    await api.seedDefaultKategorie();
+    expect(zapisy.map(z => z.kto)).toEqual(['A']);
+    vi.restoreAllMocks();
+  });
+});
+
 describe('reguły AI: konto zmienia się, gdy liczą się embeddingi', () => {
   it.each([
     ['pojedyncza', () => saveCategoryRule('orlen', 'Transport', '')],
@@ -155,7 +201,7 @@ it('keepalive tylko dla wylogowania', () => {
   vi.stubGlobal('fetch', siec);
   fetchSupabase('https://x.test/auth/v1/logout?scope=global', { method: 'POST' });
   fetchSupabase('https://x.test/rest/v1/transakcje', { method: 'POST' });
-  expect(siec.mock.calls.map(([, o]) => o)).toEqual([{ method: 'POST', keepalive: true }, { method: 'POST' }]);
+  expect(siec.mock.calls.map(([, o]) => o.keepalive)).toEqual([true, undefined]);
 });
 
 describe('kolejka offline: zmiana konta i brak sesji między operacjami', () => {
@@ -314,6 +360,35 @@ describe('kolejka offline: przyczyna błędu z odpowiedzi serwera', () => {
     odpowiadaj(zapis, odp);
     await processQueue('A');
     expect(getQueuedOperations('A')).toEqual([expect.objectContaining({ blad: przyczyna, attempts: 1 })]);
+  });
+
+  // #247: PostgREST oddaje zmienione wiersze, a edycja bez zmian też jest zmianą.
+  it.each([
+    ['edycja usuniętej na innym urządzeniu', 'updateTransakcja', [], 'usunieta'],
+    ['edycja, która niczego nie zmienia', 'updateTransakcja', [{ id: 'a1' }], null],
+    ['usunięcie już usuniętej', 'deleteTransakcja', [], null],
+  ])('zero wierszy: %s', async (_, akcja, wiersze, przyczyna) => {
+    addToQueue({ action: akcja, userId: 'A', payload: zmiany[akcja] });
+    zaloguj('A');
+    const adresy = [];
+    odpowiadaj((url, o) => zapis(url, o) && adresy.push(new URL(url).searchParams.get('select')), async () => json(wiersze));
+    expect(await processQueue('A')).toMatchObject({ succeeded: przyczyna ? 0 : 1, ponowic: false });
+    expect(getQueuedOperations('A').map(op => op.blad)).toEqual(przyczyna ? [przyczyna] : []);
+    if (akcja === 'updateTransakcja') expect(adresy).toEqual(['id']);
+  });
+
+  it('zawieszone żądanie: limit czasu, zmiana zostaje, a pozostałe wychodzą (#248)', async () => {
+    zaloguj('A');
+    await api.getHouseholdId('A');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => vi.useRealTimers());
+    addToQueue({ action: 'addTransakcja', userId: 'A', payload: zmiany.addTransakcja });
+    addToQueue({ action: 'deleteTransakcja', userId: 'A', payload: { id: 'a2' } });
+    odpowiadaj((_url, o) => o?.method === 'POST', () => new Promise(() => {}));
+    const wysylka = processQueue('A');
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await wysylka).toMatchObject({ succeeded: 1, failed: 1, ponowic: true });
+    expect(getQueuedOperations('A')).toEqual([expect.objectContaining({ action: 'addTransakcja', blad: 'czas' })]);
   });
 
   it('błąd serwera już na profilu też jest przejściowy', async () => {

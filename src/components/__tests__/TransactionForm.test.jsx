@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import TransactionForm from '../TransactionForm';
 
@@ -18,6 +18,26 @@ const wypelnij = async (user) => {
   await user.selectOptions(screen.getByLabelText('Kategoria'), 'Jedzenie');
 };
 const wyslij = (user, nazwa = /Dodaj transakcję/) => user.click(screen.getByRole('button', { name: nazwa }));
+
+describe('TransactionForm — id nowej transakcji (#248)', () => {
+  it('stałe przy ponowieniu, także po poprawce; nowy formularz ma nowe', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = otworz();
+    await wypelnij(user);
+    await wyslij(user);
+    await user.type(screen.getByLabelText('Kwota (PLN)'), '0');
+    await wyslij(user);
+    const [pierwsze, drugie] = onSubmit.mock.calls.map(([t]) => t);
+    expect(pierwsze.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(drugie).toMatchObject({ id: pierwsze.id, kwota: 50 });
+    cleanup();
+
+    const nastepny = otworz();
+    await wypelnij(user);
+    await wyslij(user);
+    expect(nastepny.onSubmit.mock.lastCall[0].id).not.toBe(pierwsze.id);
+  });
+});
 
 describe('TransactionForm — słowniki po otwarciu', () => {
   it('domyślna osoba ustawia się, gdy lista dojdzie; kategoria czeka na wybór', async () => {

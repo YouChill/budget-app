@@ -1,6 +1,7 @@
 import { supabase, db } from '../lib/supabase';
 import { getUserProfile, potwierdzAutora } from './api';
 import { biezacyUzytkownik, sprawdzAutora } from '../lib/wlasciciel';
+import { LIMIT_AI_MS, fetchZLimitem } from '../lib/limitCzasu';
 import { logger } from '../utils/logger';
 
 // VITE_AI_ENABLED to tylko flaga (true/false) — klucz OpenAI pozostaje
@@ -22,11 +23,11 @@ async function generateEmbeddingsBatch(texts) {
     headers.Authorization = `Bearer ${session.access_token}`;
   }
 
-  const response = await fetch('/api/embeddings', {
+  const response = await fetchZLimitem('/api/embeddings', {
     method: 'POST',
     headers,
     body: JSON.stringify({ texts }),
-  });
+  }, LIMIT_AI_MS);
 
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));

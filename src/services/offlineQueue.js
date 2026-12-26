@@ -156,7 +156,7 @@ function grupyDoWyslania(userId, wszystkie) {
 export const saDoWyslania = (userId, { wszystkie = false } = {}) =>
   grupyDoWyslania(userId, wszystkie).length > 0;
 
-// Tyle błędów serwera pod rząd kończy wysyłkę — reszta spróbuje następnym razem.
+// Tyle awarii serwera (także milczenia ponad limit czasu) pod rząd kończy wysyłkę — reszta spróbuje następnym razem.
 const LIMIT_BLEDOW_SERWERA = 3;
 
 /**
@@ -206,7 +206,7 @@ export async function processQueue(userId, { przerwij = () => false, wszystkie =
         if (blad !== 'sesja') wynik.failed++;
         if (czyOdrzucona({ blad })) return 'odrzucona';
         wynik.ponowic = true;
-        return blad === 'serwer' ? 'serwer' : 'koniec';
+        return blad === 'serwer' || blad === 'czas' ? 'serwer' : 'koniec';
       }
     }
     return 'ok';

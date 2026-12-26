@@ -24,6 +24,9 @@ describe('pytanie o usunięcie mówi prawdę o skutku', () => {
     ['jedyna edycja', [edycja('e1')], 'Transakcja zostanie w budżecie bez tej edycji.', 'nadal czeka'],
     ['edycja przed następną edycją', [edycja('e1', { blad: 'dane', attempts: 1 }), edycja('e2')], 'Późniejsza edycja tej transakcji nadal czeka na wysłanie. Zapisze wszystkie jej dane', 'bez tej edycji'],
     ['edycja przed usunięciem', [edycja('e1'), usuniecie], 'Usunięcie tej transakcji nadal czeka na wysłanie.', 'zostanie w budżecie'],
+    ['edycja przed edycją i usunięciem', [edycja('e1'), edycja('e2'), usuniecie], 'Usunięcie tej transakcji nadal czeka na wysłanie.', 'Późniejsza edycja'],
+    ['edycja, gdy czeka dodanie', [dodanie(), edycja('e1')], 'Dodanie tej transakcji nadal czeka na wysłanie, już bez tej edycji.', 'zostanie w budżecie', 1],
+    ['usunięcie, gdy czeka dodanie', [dodanie(), usuniecie], 'Dodanie tej transakcji nadal czeka na wysłanie.', 'zostanie w budżecie', 1],
     ['ostatnia edycja', [edycja('e1'), edycja('e2')], 'Transakcja zostanie w budżecie bez tej edycji.', 'nadal czeka', 1],
   ])('%s', async (_, operacje, jest, niema, ktora = 0) => {
     const { user, usun } = otworz(operacje);

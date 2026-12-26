@@ -37,6 +37,9 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
     };
   });
   
+  // Id nowej transakcji jest stałe, dopóki formularz jest otwarty: zapis, który
+  // przerwał limit czasu, mógł dotrzeć, a ponowiony nie doda jej drugi raz (#248).
+  const [noweId] = useState(() => (isEditMode ? null : crypto.randomUUID()));
   const [brakOsoby, setBrakOsoby] = useState(false);
 
   // Osoba usunięta z Ustawień zostaje w swoich transakcjach. Pokazujemy ją jako
@@ -84,7 +87,8 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
     }
     onSubmit({
       ...formData,
-      kwota: parseFloat(formData.kwota)
+      kwota: parseFloat(formData.kwota),
+      ...(noweId ? { id: noweId } : {}),
     });
   };
   

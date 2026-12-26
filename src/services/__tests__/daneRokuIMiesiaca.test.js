@@ -17,7 +17,7 @@ vi.mock('../../lib/supabase', async () =>
         ? new Promise(ok => { stan.czytanie = () => ok({ data: [{ id: 't' }], count: 1, error: null }); })
         : Promise.resolve({ data: [{ id: 't' }], count: 1, error: null }));
       q.then = (ok, zle) => Promise.resolve(
-        zapis ? { data: [], error: stan.bladZapisu }
+        zapis ? { data: [{ id: 't' }], error: stan.bladZapisu }
           : stan.bledy.includes(tabela) ? { data: null, error: new Error('500') } : { data: [], error: null }
       ).then(ok, zle);
       return q;

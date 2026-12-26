@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as api from '../../services/energia';
 import { useToast } from '../../contexts/ToastContext';
+import { LIMIT_CZASU } from '../../lib/limitCzasu';
 import { biezacyUzytkownik } from '../../lib/wlasciciel';
 import { logger } from '../../utils/logger';
 import Button from '../Button';
@@ -33,9 +34,12 @@ function Pole({ pole, wartosc, onZmiana }) {
 
 // Kody PostgreSQL: 22xxx – wartość spoza zakresu lub formatu, 23514 – warunek tabeli.
 const odrzucone = (err) => err instanceof RangeError || /^(22...|23514)$/.test(err?.code ?? '');
-const nieaktualnaLista = (err) => err?.code === '23505' || err?.code === 'BRAK_WPISU';
+const nieaktualnaLista = (err) => ['23505', 'BRAK_WPISU', LIMIT_CZASU].includes(err?.code);
 
-const KOMUNIKATY = { BRAK_WPISU: 'Tego wpisu już nie ma. Mógł zostać usunięty na innym urządzeniu.' };
+const KOMUNIKATY = {
+  BRAK_WPISU: 'Tego wpisu już nie ma. Mógł zostać usunięty na innym urządzeniu.',
+  [LIMIT_CZASU]: 'Serwer nie odpowiedział na czas i nie wiadomo, czy zmiana dotarła. Zanim spróbujesz ponownie, sprawdź listę.',
+};
 
 /**
  * Dodawanie, edycja i usuwanie wpisu. `pola`: [{ nazwa, etykieta, typ, opcje,

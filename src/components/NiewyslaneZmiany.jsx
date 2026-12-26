@@ -27,6 +27,7 @@ function opiszZmiany(operacje) {
       op,
       wczesniejsza: poprzednie[0] ?? null,
       pozniejsza: operacje.findLast(o => kluczTransakcji(o) === klucz && o !== op && !poprzednie.includes(o)) ?? null,
+      czekaDodanie: poprzednie[0]?.action === 'addTransakcja',
       zalezne: op.action === 'addTransakcja' ? operacje.filter(o => o !== op && kluczTransakcji(o) === klucz).length : 0,
       transakcja: znane.find(t => t?.data) ?? null,
     };
@@ -47,13 +48,19 @@ const CZEKA_DALEJ = {
   deleteTransakcja: 'Usunięcie tej transakcji nadal czeka na wysłanie.',
 };
 
-function pytanieOUsuniecie({ op, zalezne, pozniejsza }) {
+// Transakcji, której dodanie jeszcze czeka, nie ma w budżecie.
+const SKUTKI_PRZED_DODANIEM = {
+  updateTransakcja: 'Dodanie tej transakcji nadal czeka na wysłanie, już bez tej edycji.',
+  deleteTransakcja: 'Dodanie tej transakcji nadal czeka na wysłanie.',
+};
+
+function pytanieOUsuniecie({ op, zalezne, pozniejsza, czekaDodanie }) {
   const czekaDalej = op.action === 'updateTransakcja' && pozniejsza ? CZEKA_DALEJ[pozniejsza.action] : null;
   return [
     // Po zerwanym połączeniu albo awarii mogła zginąć sama odpowiedź.
     op.attempts > 0 && !czyOdrzucona(op)
       ? 'Aplikacja przestanie wysyłać tę zmianę. Mogła już dotrzeć mimo błędu — sprawdź to na liście miesiąca.'
-      : !czekaDalej && SKUTKI[op.action],
+      : !czekaDalej && (czekaDodanie ? SKUTKI_PRZED_DODANIEM : SKUTKI)[op.action],
     czekaDalej,
     zalezne > 0 && `Razem z nią ${odmiana(zalezne, 'zniknie', 'znikną', 'zniknie')} ${zalezne} ${odmiana(zalezne, 'późniejsza niewysłana zmiana', 'późniejsze niewysłane zmiany', 'późniejszych niewysłanych zmian')} tej transakcji.`,
     'Tego nie można cofnąć.',

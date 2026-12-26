@@ -156,6 +156,7 @@ describe('TransactionForm', () => {
     await user.click(screen.getByRole('button', { name: /Dodaj transakcję/ }));
 
     expect(onSubmit).toHaveBeenCalledWith({
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
       data: '2026-03-05',
       typ: 'Wydatek',
       kwota: 42.5,
