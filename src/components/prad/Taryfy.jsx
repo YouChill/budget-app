@@ -27,6 +27,7 @@ const FAKTURA = {
     if (!w.okres_od !== !w.okres_do) return 'Podaj początek i koniec okresu albo zostaw oba pola puste.';
     return w.okres_od > w.okres_do ? 'Koniec okresu nie może być przed początkiem.' : null;
   },
+  para: ['okres_od', 'okres_do'], // baza przyjmuje okres z samym początkiem albo końcem
   bledy: { 23505: (w) => (w.numer
       ? 'Dokument z tym numerem już jest na liście.'
       : 'Jest już dokument bez numeru z tą datą i okresem. Wpisz numer albo popraw istniejący.'), 22003: 'Kwota lub zużycie są za duże.' },

@@ -5,28 +5,40 @@ import { MemoryRouter } from 'react-router';
 import { DZIS, modelZwrotu, odpowiedziBazy } from '../../../test/atrapaEnergii';
 
 // Prawdziwy serwis i widoki, atrapa dopiero w miejscu klienta Supabase.
-const baza = vi.hoisted(() => ({ wiersze: {}, blad: null, bladZapisu: null, zapisy: [], wstrzymaj: null }));
+const baza = vi.hoisted(() => ({ wiersze: {}, blad: null, bladZapisu: null, zgubOdpowiedz: false, zapisy: [], wstrzymaj: null }));
 vi.mock('../../../lib/supabase', async () => {
   const { mockSupabase } = await import('../../../test/mocks/supabase');
-  const odpowiedz = async (nazwa) => (baza.blad
+  const odpowiedz = async (nazwa, id) => (baza.blad
     ? { data: null, error: { message: baza.blad } }
-    : { data: baza.wiersze[nazwa] ?? [], error: null, count: baza.wiersze[nazwa]?.length ?? 0 });
-  const zapiszDoBazy = async (nazwa, zapis) => {
+    : { data: (baza.wiersze[nazwa] ?? []).filter(w => typeof id !== 'string' || w.id === id), error: null, count: baza.wiersze[nazwa]?.length ?? 0 });
+  const zapiszDoBazy = async (nazwa, zapis, warunki) => {
     if (baza.wstrzymaj) await baza.wstrzymaj;
     if (baza.bladZapisu) return { data: null, error: baza.bladZapisu };
+    const [rodzaj, rekord] = zapis;
+    const wiersze = baza.wiersze[nazwa];
+    const pasuje = (w) => Object.entries(warunki).every(([pole, wartosc]) => pole === 'household_id' || (w[pole] ?? null) === wartosc);
+    let dotkniete = wiersze.filter(pasuje);
+    if (rodzaj === 'insert') {
+      if (wiersze.some(w => w.id === rekord.id || (rekord.numer && w.numer === rekord.numer))) return { data: null, error: { code: '23505', message: 'x' } };
+      baza.wiersze[nazwa] = [rekord, ...wiersze];
+      dotkniete = [rekord];
+    }
+    if (rodzaj === 'update') baza.wiersze[nazwa] = wiersze.map(w => (pasuje(w) ? { ...w, ...rekord } : w));
     baza.zapisy.push([nazwa, ...zapis]);
-    if (zapis[0] === 'insert') baza.wiersze[nazwa] = [{ id: 'nowy', ...zapis[1] }, ...baza.wiersze[nazwa]];
-    return { data: [{ id: 'nowy' }], error: null };
+    if (baza.zgubOdpowiedz) return { data: null, error: { code: '', message: 'TypeError: Failed to fetch' } };
+    return { data: dotkniete.map(({ id }) => ({ id })), error: null };
   };
   const zapytanie = (nazwa) => {
     let zapis = null;
+    const warunki = {};
     const q = {
-      then: (ok, zle) => (zapis ? zapiszDoBazy(nazwa, zapis) : odpowiedz(nazwa)).then(ok, zle),
+      then: (ok, zle) => (zapis ? zapiszDoBazy(nazwa, zapis, warunki) : odpowiedz(nazwa, warunki.id)).then(ok, zle),
       insert: (rekord) => { zapis = ['insert', rekord]; return q; },
       update: (rekord) => { zapis = ['update', rekord]; return q; },
       delete: () => { zapis = ['delete']; return q; },
     };
-    for (const m of ['select', 'eq', 'gte', 'order', 'limit', 'range']) q[m] = () => q;
+    for (const m of ['eq', 'is']) q[m] = (pole, wartosc) => { warunki[pole] = wartosc; return q; };
+    for (const m of ['select', 'gte', 'order', 'limit', 'range']) q[m] = () => q;
     return q;
   };
   return mockSupabase({ from: zapytanie, rpc: odpowiedz });
@@ -50,6 +62,7 @@ beforeEach(() => {
   baza.blad = null;
   baza.bladZapisu = null;
   baza.wstrzymaj = null;
+  baza.zgubOdpowiedz = false;
   baza.zapisy = [];
   vi.useFakeTimers({ now: new Date(`${DZIS}T12:00:00Z`), toFake: ['Date'] });
 });
@@ -333,6 +346,7 @@ describe('Pompa', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     // 0:30 w Warszawie to jeszcze poprzednia doba w UTC.
     expect(baza.zapisy).toEqual([['zmiany_ustawien', 'insert', {
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
       household_id: 'h1', od: '2026-10-04T22:30:00.000Z', do: null, kategoria: 'krzywa', opis: 'Nowa zmiana', wynik: null,
     }]]);
     unmount();
@@ -418,6 +432,7 @@ describe('Taryfy i faktury', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     baza.bladZapisu = { code: '23P01', message: 'conflicting key value' };
     const okno = await otworz(/^Edytuj: PRZYKŁAD od 01.01.2025/);
+    fireEvent.change(okno.getByLabelText(/^Obowiązuje do/), { target: { value: '2027-12-31' } });
     await userEvent.click(okno.getByRole('button', { name: 'Zapisz' }));
     expect(await okno.findByRole('alert')).toHaveTextContent('nakłada się na inną taryfę');
     expect(okno.getByLabelText(/^Cena brutto/)).toHaveValue('0,95');
@@ -441,6 +456,9 @@ describe('formularz wpisu', () => {
     return within(screen.getByRole('dialog'));
   };
   const zapisz = (okno) => userEvent.click(okno.getByRole('button', { name: 'Zapisz' }));
+  const wpisz = (okno, pole, value) => fireEvent.change(okno.getByLabelText(pole), { target: { value } });
+  const ocen = (okno, tresc = 'Lepiej') => wpisz(okno, /^Ocena/, tresc);
+  const zgub = (tak) => { baza.zgubOdpowiedz = tak; vi.spyOn(console, 'warn').mockImplementation(() => {}); };
   const blad = (kod) => { baza.bladZapisu = { code: kod, message: 'x' }; vi.spyOn(console, 'warn').mockImplementation(() => {}); };
   const wstrzymaj = () => { let pusc; baza.wstrzymaj = new Promise((ok) => { pusc = ok; }); return () => act(async () => pusc()); };
 
@@ -469,12 +487,13 @@ describe('formularz wpisu', () => {
     fireEvent.change(okno.getByLabelText(/^Do kiedy/), { target: { value: '' } });
     await zapisz(okno);
     await screen.findByText('Zmiany zapisane');
-    expect(baza.zapisy).toEqual([['zmiany_ustawien', 'update', { do: null, kategoria: 'cwu', opis: 'CWU raz na dobę, w południe', wynik: null }]]);
+    expect(baza.zapisy).toEqual([['zmiany_ustawien', 'update', { do: null }]]);
   });
 
   it('w trakcie zapisu przyciski są zablokowane, Escape i tło nie zamykają', async () => {
     const pusc = wstrzymaj();
     const okno = await otworz('prad-dziennik', EDYTUJ);
+    await ocen(okno);
     await zapisz(okno);
     for (const nazwa of ['Usuń', 'Anuluj', 'Zapisywanie…']) expect(okno.getByRole('button', { name: nazwa })).toBeDisabled();
     await userEvent.keyboard('{Escape}');
@@ -488,6 +507,7 @@ describe('formularz wpisu', () => {
   it('„wstecz" w trakcie zapisu: zakończony zapis nie zamyka okna otwartego później', async () => {
     const pusc = wstrzymaj();
     const okno = await otworz('prad-dziennik', EDYTUJ);
+    await ocen(okno);
     await zapisz(okno);
     act(() => { window.history.back(); });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -516,6 +536,7 @@ describe('formularz wpisu', () => {
       const pusc = wstrzymaj();
       baza.bladZapisu = wynik;
       const okno = await otworz('prad-dziennik', EDYTUJ);
+      await ocen(okno);
       await zapisz(okno);
       ustawBiezacego('B');
       await pusc();
@@ -545,6 +566,132 @@ describe('formularz wpisu', () => {
     await zapisz(okno);
     expect(await okno.findByRole('alert')).toHaveTextContent('nie wiadomo, czy zmiana dotarła');
     expect(await screen.findByText(/01.11.2026/)).toBeInTheDocument();
+  });
+
+  it('edycja wysyła tylko zmienione pole, liczba zapisana inaczej to nie zmiana', async () => {
+    const okno = await otworz('prad-taryfy', /^Edytuj: PRZYKŁAD od 01.01.2025/);
+    wpisz(okno, /^Cena brutto/, '0,950');
+    wpisz(okno, /^Uwagi/, 'Nowa uwaga');
+    await zapisz(okno);
+    await screen.findByText('Zmiany zapisane');
+    expect(baza.zapisy).toEqual([['taryfy', 'update', { uwagi: 'Nowa uwaga' }]]);
+  });
+
+  it('edycja bez zmian niczego nie wysyła', async () => {
+    const okno = await otworz('prad-dziennik', EDYTUJ);
+    ocen(okno);
+    ocen(okno, '  ');
+    await zapisz(okno);
+    expect(await screen.findByText('Nic nie zmieniono')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(baza.zapisy).toEqual([]);
+  });
+
+  it('zgubiona odpowiedź przy edycji: pole przywrócone do początkowego też się wysyła', async () => {
+    const okno = await otworz('prad-dziennik', EDYTUJ);
+    zgub(true);
+    ocen(okno);
+    await zapisz(okno);
+    expect(await okno.findByRole('alert')).toHaveTextContent('nie wiadomo, czy zmiana dotarła');
+    zgub(false);
+    ocen(okno, '');
+    await zapisz(okno);
+    await screen.findByText('Zmiany zapisane');
+    expect(baza.zapisy[1]).toEqual(['zmiany_ustawien', 'update', { wynik: null }]);
+  });
+
+  const FAKTURA = { id: 'f', typ: 'rozliczeniowa', numer: 'N1', data_wystawienia: '2026-11-30', okres_od: '2026-11-01', okres_do: '2026-11-30', kwota_brutto: 7 };
+  it.each([
+    ['bez zmian obok zapisuje samą zmianę', '2026-11-01', 'Zmiany zapisane'],
+    ['gdy obok usunięto okres, nie zostawia połowy', null, 'zmieniono albo usunięto na innym urządzeniu'],
+  ])('jedna data okresu: %s', async (_, okresOd, komunikat) => {
+    baza.wiersze.faktury = [FAKTURA];
+    const okno = await otworz('prad-taryfy', 'Edytuj: Faktura N1');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    baza.wiersze.faktury = [{ ...FAKTURA, okres_od: okresOd, okres_do: okresOd && FAKTURA.okres_do }];
+    wpisz(okno, /^Okres do/, '2026-11-29');
+    await zapisz(okno);
+    expect(await screen.findByText(new RegExp(komunikat))).toBeInTheDocument();
+    expect(baza.wiersze.faktury[0].okres_do).toBe(okresOd && '2026-11-29');
+  });
+
+  const nowaFaktura = async () => {
+    baza.wiersze.faktury = [];
+    const okno = await otworz('prad-taryfy', 'Dodaj fakturę');
+    wpisz(okno, /^Numer/, 'N1');
+    wpisz(okno, /^Kwota/, '100');
+    zgub(true);
+    await zapisz(okno);
+    await okno.findByRole('alert');
+    zgub(false);
+    return okno;
+  };
+
+  it('zgubiona odpowiedź przy dodaniu: ponowienie to sukces i jeden wpis', async () => {
+    await zapisz(await nowaFaktura());
+    expect(await screen.findByText('Wpis dodany')).toBeInTheDocument();
+    expect(baza.wiersze.faktury).toHaveLength(1);
+    expect(baza.zapisy).toHaveLength(1);
+  });
+
+  it('zgubiona odpowiedź i poprawka przed ponowieniem: zostaje ostatnia wersja', async () => {
+    const okno = await nowaFaktura();
+    wpisz(okno, /^Kwota/, '120');
+    await zapisz(okno);
+    await screen.findByText('Wpis dodany');
+    expect(baza.wiersze.faktury).toEqual([expect.objectContaining({ numer: 'N1', kwota_brutto: 120 })]);
+    expect(baza.zapisy[1]).toEqual(['faktury', 'update', { kwota_brutto: 120 }]);
+  });
+
+  it('dwie zgubione odpowiedzi: komunikat nie zgaduje, a trzecia próba kończy się sukcesem', async () => {
+    const okno = await nowaFaktura();
+    wpisz(okno, /^Kwota/, '120');
+    zgub(true);
+    await zapisz(okno);
+    await waitFor(() => expect(baza.zapisy).toHaveLength(2));
+    expect((await okno.findByRole('alert')).textContent).toBe('Połączenie zostało przerwane i nie wiadomo, czy zmiana dotarła. Sprawdź połączenie i spróbuj ponownie.');
+    zgub(false);
+    await zapisz(okno);
+    await screen.findByText('Wpis dodany');
+    expect(baza.wiersze.faktury).toEqual([expect.objectContaining({ kwota_brutto: 120 })]);
+  });
+
+  it('usunięcie ze zgubioną odpowiedzią: wynik nieznany', async () => {
+    const okno = await otworz('prad-dziennik', EDYTUJ);
+    zgub(true);
+    await userEvent.click(okno.getByRole('button', { name: 'Usuń' }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Usunąć ten wpis?' })).getByRole('button', { name: 'Usuń' }));
+    expect(await okno.findByRole('alert')).toHaveTextContent('nie wiadomo, czy zmiana dotarła. Sprawdź połączenie');
+  });
+
+  it('zmiana samej kwoty nie zależy od okresu zmienionego obok', async () => {
+    baza.wiersze.faktury = [FAKTURA];
+    const okno = await otworz('prad-taryfy', 'Edytuj: Faktura N1');
+    baza.wiersze.faktury = [{ ...FAKTURA, okres_od: null, okres_do: null }];
+    wpisz(okno, /^Kwota/, '9');
+    await zapisz(okno);
+    await screen.findByText('Zmiany zapisane');
+    expect(baza.wiersze.faktury).toEqual([{ ...FAKTURA, okres_od: null, okres_do: null, kwota_brutto: 9 }]);
+  });
+
+  it('odrzucona poprawka po zgubionej odpowiedzi: komunikat mówi, co jest zapisane', async () => {
+    const okno = await nowaFaktura();
+    wpisz(okno, /^Kwota/, '120');
+    baza.bladZapisu = { code: '22003', message: 'x' };
+    await zapisz(okno);
+    expect(await okno.findByText(/Kwota lub zużycie są za duże. Zapisana jest wcześniejsza wersja/)).toBeInTheDocument();
+  });
+
+  it('okno zamknięte „wstecz" i zerwane połączenie: rada, żeby sprawdzić listę', async () => {
+    const pusc = wstrzymaj();
+    const okno = await otworz('prad-dziennik', EDYTUJ);
+    zgub(true);
+    ocen(okno);
+    await zapisz(okno);
+    act(() => { window.history.back(); });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await pusc();
+    expect(await screen.findByText(/nie wiadomo, czy zmiana dotarła. Sprawdź listę/)).toBeInTheDocument();
   });
 
   it('po usunięciu fokus trafia na „Dodaj"', async () => {

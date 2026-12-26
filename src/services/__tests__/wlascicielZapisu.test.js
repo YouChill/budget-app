@@ -14,7 +14,7 @@ vi.mock('../../lib/supabase', async () => {
 });
 
 import * as api from '../api';
-import { usunWpis, zapiszWpis } from '../energia';
+import { dodajWpis, usunWpis, zmienWpis } from '../energia';
 import { saveCategoryRule, saveCategoryRulesBatch } from '../categoryAI';
 import { addToQueue, getQueuedOperations, processQueue } from '../offlineQueue';
 import { fetchSupabase } from '../../lib/fetchSupabase';
@@ -86,8 +86,8 @@ const zmianaKontaWTrakcie = async (zacznij) => {
 
 describe('zmiana konta w trakcie zapisu', () => {
   it.each([
-    ['dodanie', () => zapiszWpis('taryfy', { taryfa: 'X' }, null, 'A')],
-    ['zmiana', () => zapiszWpis('faktury', { numer: '1' }, 'f1', 'A')],
+    ['dodanie', () => dodajWpis('taryfy', 'n1', { taryfa: 'X' }, { autor: 'A' })],
+    ['zmiana', () => zmienWpis('faktury', 'f1', { numer: '1' }, { autor: 'A' })],
     ['usunięcie', () => usunWpis('zmiany', 'z1', 'A')],
   ])('moduł Prąd, %s: nic A nie idzie do B', async (_, operacja) => {
     const { e } = await zmianaKontaWTrakcie(operacja);
