@@ -341,4 +341,17 @@ describe('sieć jest, brakuje tylko nowego tokenu (#258)', () => {
     await klik('Spróbuj ponownie');
     expect(sprawdzOdswiezanie).toHaveBeenCalledTimes(1);
   });
+
+  it.each([['/wydatki/miesiac/2026-11', 'Transakcje (1)'], ['/wydatki/rok/2026', 'wydatki roku: 26']])('%s z danymi: tak samo', async (adres, dane) => {
+    ustawBezTokenu(false);
+    otworz(adres);
+    await screen.findByText(dane);
+    act(() => ustawBezTokenu(true));
+    expect(screen.getByText('Nie udało się odświeżyć danych — mogą być nieaktualne. Serwer logowania nie odpowiada.')).toBeInTheDocument();
+    expect(screen.queryByText(/Brak połączenia/)).not.toBeInTheDocument();
+    sprawdzOdswiezanie.mockClear();
+    await klik('Spróbuj ponownie');
+    expect(sprawdzOdswiezanie).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(dane)).toBeInTheDocument();
+  });
 });

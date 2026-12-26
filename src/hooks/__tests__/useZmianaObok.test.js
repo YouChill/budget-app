@@ -144,6 +144,28 @@ describe('własny zapis bez odpowiedzi (#257)', () => {
     expect(stan()).toEqual({ zmienionaObok: true, wlasna: false });
   });
 
+  it('lista odświeżona w tle przy otwartym formularzu: nadal własna, a po zamknięciu zapomniana', async () => {
+    const { przerysuj, stan, result } = await poLimicie(B);
+    const formularz = ponownie();
+    await przerysuj(formularz);
+    await zdarzenie(B);
+    for (let i = 0; i < 2; i++) {
+      await przerysuj({ ...formularz, transakcje: [{ ...B }] });
+      await zdarzenie(B);
+      expect(stan()).toEqual({ zmienionaObok: true, wlasna: true });
+    }
+    await przerysuj({ transakcje: [B] });
+    expect(result.current.niepewna('t1')).toBe(false);
+  });
+
+  it('zgłoszona cudza zmiana zostaje, gdy nadpisze ją własny spóźniony zapis', async () => {
+    const { przerysuj, stan } = await poLimicie(B);
+    await przerysuj(ponownie());
+    await zdarzenie(C);
+    await zdarzenie(B);
+    expect(stan()).toEqual({ zmienionaObok: true, wlasna: false });
+  });
+
   it('nie dotarł: bez alarmu', async () => {
     const { przerysuj, stan } = await poLimicie(B);
     await przerysuj(ponownie());

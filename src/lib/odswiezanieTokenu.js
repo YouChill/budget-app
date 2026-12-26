@@ -85,7 +85,10 @@ export function poZmianieTokenu(fn) {
   return () => { sluchacze.delete(fn); };
 }
 
-export const bladBezTokenu = () => Object.assign(new Error('Sesja czeka na nowy token'), { brakSesji: true });
+const BEZ_TOKENU = 'BezTokenu';
+export const bladBezTokenu = () => Object.assign(new Error('Sesja czeka na nowy token'), { brakSesji: true, name: BEZ_TOKENU });
+/** Żądanie na pewno nie wyszło. postgrest-js z rzuconego błędu zostawia tekst „nazwa: treść”. */
+export const czyNieWyszlo = (err) => err?.name === BEZ_TOKENU || Boolean(err?.message?.startsWith(`${BEZ_TOKENU}: `));
 
 /** Wynik `obietnicy` albo błąd, gdy zacznie się stan „bez tokenu”. */
 function dopokiJestToken(obietnica) {
@@ -96,6 +99,9 @@ function dopokiJestToken(obietnica) {
     sprawdz();
   });
 }
+
+/** Sieć jest, brakuje tylko nowego tokenu: nie odpowiada serwer logowania. */
+export const brakTylkoTokenu = () => navigator.onLine && bezTokenu;
 
 /** Czy wolno pytać serwer o dane. */
 export const jestPolaczenie = () => navigator.onLine && !bezTokenu;

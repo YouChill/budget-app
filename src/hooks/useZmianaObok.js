@@ -37,7 +37,7 @@ function znaneWersje({ id, podstawa, zListy }, userId, wlasne) {
  * formularz przed wysłaniem zgłasza swoją treść przez `zapisywana`.
  *
  * Zgłoszone treści pamiętamy także po zamknięciu formularza, dopóki nie pokaże
- * ich lista miesiąca (`transakcje`): zapis przerwany limitem czasu mógł dotrzeć
+ * ich lista miesiąca (`transakcje`), a przy otwartym do jego zamknięcia: zapis przerwany limitem czasu mógł dotrzeć
  * (#257). Formularz ma wtedy starszą treść, więc też nie wolno zapisać, ale to
  * zmiana użytkownika (`wlasna`), nie cudza. `niepewna(id)`: czy jest taka treść.
  */
@@ -78,7 +78,8 @@ export function useZmianaObok({ edytowana, userId, isOffline, transakcje }) {
       const wlasne = wlasneRef.current.get(edytowana.id) ?? [];
       const wlasna = wlasne.lastIndexOf(tresc);
       if (wlasna > 0) wlasneRef.current.set(edytowana.id, wlasne.slice(wlasna));
-      if (ktora < 0) setZmieniona({ edytowana, wlasna: wlasna >= 0 });
+      // Zgłoszona cudza zmiana zostaje, także gdy nadpisze ją spóźniony własny zapis.
+      if (ktora < 0) setZmieniona(z => (z?.edytowana === edytowana && !z.wlasna ? z : { edytowana, wlasna: wlasna >= 0 }));
       // Starsze już nie wrócą same: powrót do nich to czyjaś zmiana.
       else wersjeRef.current = wersjeRef.current.slice(ktora);
     };
@@ -94,16 +95,18 @@ export function useZmianaObok({ edytowana, userId, isOffline, transakcje }) {
   }, [edytowana, isOffline]);
   useZmianaDanych(edytowana && !isOffline ? ['transakcje'] : null, () => sprawdzRef.current?.());
 
+  const otwartaId = edytowana?.id;
   useEffect(() => {
     const wlasne = wlasneRef.current;
     if (wlasne.size === 0) return;
     for (const t of transakcje) {
-      if (t._offline || !wlasne.has(t.id)) continue; // z kolejki, nie z bazy
+      // Wersja z kolejki, nie z bazy, albo formularz otwarty jeszcze ze starszą.
+      if (t._offline || t.id === otwartaId || !wlasne.has(t.id)) continue;
       const nowsze = wlasne.get(t.id).slice(wlasne.get(t.id).lastIndexOf(trescTransakcji(t)) + 1);
       if (nowsze.length > 0) wlasne.set(t.id, nowsze);
       else wlasne.delete(t.id);
     }
-  }, [transakcje]);
+  }, [transakcje, otwartaId]);
 
   const zapisywana = useCallback((id, transakcja) => {
     const tresc = trescTransakcji(transakcja);

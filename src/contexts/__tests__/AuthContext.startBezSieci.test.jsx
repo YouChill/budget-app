@@ -373,12 +373,69 @@ describe('otwarta aplikacja', () => {
     const zlapany = wynik.then(w => w.error, e => e);
     sieci(false);
     await minie(1000);
-    expect(await zlapany).toBeTruthy();
+    expect(modul.czyNieWyszlo(await zlapany)).toBe(true); // dodanie z formularza pójdzie do kolejki
     nowyToken();
     sieci(true);
     await minie(120_000);
     widac('A online');
     expect(zapisy()).toBe(0);
+  });
+
+  // Token bliski wygaśnięcia, sieć jest, a serwer logowania milczy.
+  const czekaNaMilczacy = async () => {
+    await otworz();
+    serwer.mockImplementation(siecPada);
+    await minie(266_000);
+    serwer.mockImplementation(wisi);
+    const wynik = modul.supabase.auth.getSession().then(() => 'sesja', e => e.name);
+    await minie(1000);
+    expect(modul.czyBezTokenu()).toBe(false);
+    return { wynik };
+  };
+
+  it('sieć znika w trakcie próby: od razu „bez tokenu”, także dla czekających', async () => {
+    const { wynik } = await czekaNaMilczacy();
+    act(() => sieci(false));
+    expect(modul.czyBezTokenu()).toBe(true);
+    expect(await wynik).toBe('BezTokenu');
+  });
+
+  it('próby przerwane powrotem do aplikacji nie liczą się jako nieudane', async () => {
+    await czekaNaMilczacy();
+    for (let i = 0; i < 4; i++) {
+      await minie(2500);
+      window.dispatchEvent(new Event('focus'));
+    }
+    await minie(10);
+    expect(modul.czyBezTokenu()).toBe(false);
+  });
+
+  it('getSession() w stanie „bez tokenu” kończy się od razu, a po odpowiedzi nie zostawia słuchacza', async () => {
+    await otworz();
+    const dodane = vi.spyOn(Set.prototype, 'add');
+    const usuniete = vi.spyOn(Set.prototype, 'delete');
+    await modul.supabase.auth.getSession();
+    await minie(1);
+    const funkcje = (szpieg) => szpieg.mock.calls.map(([f]) => f).filter(f => typeof f === 'function');
+    expect(funkcje(dodane)).toHaveLength(1);
+    expect(funkcje(usuniete)).toEqual(funkcje(dodane));
+
+    act(() => modul.ustawBezTokenu(true));
+    const zegarStoi = Promise.race([modul.supabase.auth.getSession().catch(e => e), Promise.resolve().then(() => new Promise(ok => { setTimeout(ok, 1, 'czeka'); }))]);
+    await minie(1);
+    expect(modul.czyNieWyszlo(await zegarStoi)).toBe(true);
+  });
+
+  it('sesja innej osoby w pamięci nie kończy stanu „bez tokenu”', async () => {
+    await otworz();
+    await minie(179_000);
+    sieci(false);
+    await minie(200_000);
+    zapisz(sesja('B')); // zanim dotrze zdarzenie z drugiej karty
+    sieci(true);
+    await minie(10);
+    expect(modul.czyBezTokenu()).toBe(true);
+    expect(przeladowania.ile).toBe(0);
   });
 
   it('po wygaśnięciu stan „bez tokenu” kończy dopiero zapisana nowa sesja', async () => {
