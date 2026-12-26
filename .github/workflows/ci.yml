@@ -88,6 +88,7 @@ jobs:
     needs: [app, sql, python]
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 10 # zawieszony przebieg nie może trzymać kolejki wdrożeń
     concurrency:
       # Po kolei, a czekający nie wypada z kolejki. Domyślnie czeka tylko jeden,
       # więc nowszy (choćby dry-run z PR-a) usuwałby oczekujące wdrożenie.
