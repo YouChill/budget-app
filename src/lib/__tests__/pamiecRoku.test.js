@@ -1,0 +1,23 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { wczytaj, wersjaDanych, zapisz } from '../pamiecRoku';
+
+const MIN = 60_000;
+beforeEach(() => {
+  sessionStorage.clear();
+  vi.useFakeTimers();
+});
+afterEach(() => vi.useRealTimers());
+
+it('rok jest pamiętany przez 30 min (#245)', () => {
+  zapisz('u1', 2026, [{ id: 't' }], wersjaDanych());
+  vi.advanceTimersByTime(30 * MIN - 1);
+  expect(wczytaj('u1', 2026)).toEqual([{ id: 't' }]);
+  vi.advanceTimersByTime(1);
+  expect(wczytaj('u1', 2026)).toBeNull();
+});
+
+it('wpis bez daty zapisu się nie liczy', () => {
+  zapisz('u1', 2026, [], wersjaDanych());
+  sessionStorage.removeItem('yearly_transakcje_u1_2026_ts');
+  expect(wczytaj('u1', 2026)).toBeNull();
+});

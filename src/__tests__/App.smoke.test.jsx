@@ -17,11 +17,12 @@ vi.mock('../contexts/AuthContext', () => ({
 
 vi.mock('../lib/supabase', () => {
   const channel = { on: () => channel, subscribe: () => channel };
-  return { supabase: { channel: () => channel, removeChannel: vi.fn() } };
+  return { supabase: { channel: () => channel, removeChannel: vi.fn(), realtime: { setAuth: async () => {} } } };
 });
 
 vi.mock('../services/api', () => ({
   getAllData: vi.fn(),
+  getTransakcja: vi.fn(),
   getBudgets: vi.fn().mockResolvedValue([]),
   getAvailableYears: vi.fn().mockResolvedValue([2026]),
   getUserProfile: vi.fn().mockResolvedValue({ household_id: 'h1' }),
@@ -104,6 +105,7 @@ describe('App — złożenie po podziale', () => {
     vi.clearAllMocks();
     localStorage.clear();
     api.getAllData.mockResolvedValue(dane());
+    api.getTransakcja.mockImplementation(async id => dane().transakcje.find(t => t.id === id) ?? null);
   });
 
   it('pokazuje podsumowanie i listę pogrupowaną po dniach', async () => {
@@ -170,6 +172,7 @@ describe('App — adresy i historia', () => {
     vi.clearAllMocks();
     localStorage.clear();
     api.getAllData.mockResolvedValue(dane());
+    api.getTransakcja.mockImplementation(async id => dane().transakcje.find(t => t.id === id) ?? null);
     api.getLicznikKolejki.mockResolvedValue(0);
   });
 
@@ -328,6 +331,7 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
     vi.clearAllMocks();
     localStorage.clear();
     api.getAllData.mockResolvedValue(dane());
+    api.getTransakcja.mockImplementation(async id => dane().transakcje.find(t => t.id === id) ?? null);
     api.getLicznikKolejki.mockResolvedValue(0);
   });
 
@@ -457,7 +461,7 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
       const { user, dialog, zapisz } = await otworzEdycje();
       zInnejKarty(dopisz, { wyslana });
       const zostalo = getQueuedOperations('u1');
-      expect(dialog.getByRole('alert')).toHaveTextContent('Tę transakcję zmieniono w innej karcie. Otwórz edycję jeszcze raz.');
+      expect(dialog.getByRole('alert')).toHaveTextContent('Tę transakcję zmieniono lub usunięto w innej karcie albo na innym urządzeniu. Otwórz edycję jeszcze raz.');
       expect(dialog.queryByText(/Formularz już ją zawiera/)).not.toBeInTheDocument();
       await zapisz();
       expect(api.updateTransakcja).not.toHaveBeenCalled();
@@ -575,6 +579,7 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
     vi.clearAllMocks();
     localStorage.clear();
     api.getAllData.mockResolvedValue(dane());
+    api.getTransakcja.mockImplementation(async id => dane().transakcje.find(t => t.id === id) ?? null);
     api.getLicznikKolejki.mockResolvedValue(0);
   });
 

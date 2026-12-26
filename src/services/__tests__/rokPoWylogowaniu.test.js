@@ -2,7 +2,7 @@ import { it, expect, vi } from 'vitest';
 
 // Rok pobierany w chwili wylogowania (#200): odpowiedź nie może trafić do
 // sessionStorage, z którego przeczytałby ją następny użytkownik tej karty.
-const stan = vi.hoisted(() => ({ zwolnij: null, uzytkownik: 'u1', odRazu: false, zapytan: 0 }));
+const stan = vi.hoisted(() => ({ zwolnij: null, uzytkownik: 'u1', odRazu: false }));
 vi.mock('../../lib/supabase', async () =>
   (await import('../../test/mocks/supabase')).mockSupabase({
     getSession: async () => ({ data: { session: { user: { id: stan.uzytkownik } } }, error: null }),
@@ -11,7 +11,6 @@ vi.mock('../../lib/supabase', async () =>
       for (const m of ['select', 'eq', 'gte', 'lt', 'order']) q[m] = () => q;
       q.single = async () => ({ data: { id: stan.uzytkownik, household_id: 'h1' }, error: null });
       q.range = () => new Promise(ok => {
-        stan.zapytan++;
         stan.zwolnij = () => ok({ data: [{ id: tabela }], count: 1, error: null });
         if (stan.odRazu) stan.zwolnij();
       });
@@ -19,6 +18,7 @@ vi.mock('../../lib/supabase', async () =>
     },
   }));
 
+import { wczytaj } from '../../lib/pamiecRoku';
 import { ustawBiezacego } from '../../lib/wlasciciel';
 import { clearProfileCache, getTransakcjeForYear } from '../api';
 
@@ -39,15 +39,10 @@ it('zapamiętany rok widzi tylko osoba, która go pobrała', async () => {
   sessionStorage.clear();
   clearProfileCache();
   stan.odRazu = true;
-  const zapytanDla = async (id) => {
-    ustawBiezacego(id);
-    stan.uzytkownik = id;
-    stan.zapytan = 0;
-    await getTransakcjeForYear(2026);
-    return stan.zapytan;
-  };
-  expect(await zapytanDla('u1')).toBe(1);
-  expect(await zapytanDla('u1')).toBe(0); // z pamięci
-  expect(await zapytanDla('u2')).toBe(1);
+  ustawBiezacego('u1');
+  stan.uzytkownik = 'u1';
+  await getTransakcjeForYear(2026);
+  expect(wczytaj('u1', 2026)).toEqual([{ id: 'transakcje' }]);
+  expect(wczytaj('u2', 2026)).toBeNull();
   ustawBiezacego(undefined);
 });

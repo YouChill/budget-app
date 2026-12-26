@@ -154,6 +154,20 @@ export async function getTransakcje(miesiac, rok) {
   return data;
 }
 
+/** Obecna treść transakcji w bazie; null, gdy już jej nie ma. */
+export async function getTransakcja(id) {
+  const householdId = await getHouseholdId();
+  const { data, error } = await db.budzet
+    .from('transakcje')
+    .select('id, data, typ, kwota, kategoria, podkategoria, osoba, komentarz')
+    .eq('id', id)
+    .eq('household_id', householdId)
+    .maybeSingle();
+
+  if (error) handleAuthError(error);
+  return data;
+}
+
 /**
  * Dodaje transakcję. `transakcja.id` (UUID nadany przez klienta) czyni zapis
  * idempotentnym: kolejka offline ponawia operację, gdy odpowiedź zginęła po
@@ -915,12 +929,10 @@ export async function deleteBudget(budget) {
 // YEARLY SUMMARY FUNCTIONS
 // ═══════════════════════════════════════════
 
+/** Zawsze z serwera. Dane z pamięci do pokazania od razu daje `pamiecRoku.wczytaj`. */
 export async function getTransakcjeForYear(rok) {
   // Osoba z chwili wysłania: w trakcie zapytania karta może zmienić konto.
   const osoba = biezacyUzytkownik();
-  const zapamietane = pamiecRoku.wczytaj(osoba, rok);
-  if (zapamietane) return zapamietane;
-
   const wersja = pamiecRoku.wersjaDanych();
   const householdId = await getHouseholdId();
   const { userId } = profileCache;
@@ -970,13 +982,15 @@ export async function getAvailableYears() {
 
 /**
  * Transakcje miesiąca i słowniki. Błąd samych słowników nie przekreśla
- * transakcji: `kategorie` albo `osoby` mają wtedy wartość null.
+ * transakcji: `kategorie` albo `osoby` mają wtedy wartość null. Z `czesci`
+ * pobiera tylko wymienione, a reszta jest undefined.
  */
-export async function getAllData(miesiac, rok) {
+export async function getAllData(miesiac, rok, czesci = ['transakcje', 'kategorie', 'osoby']) {
+  const pobierz = (czesc, fn) => (czesci.includes(czesc) ? fn() : undefined);
   const [txResult, katResult, osobyResult] = await Promise.allSettled([
-    getTransakcje(miesiac, rok),
-    getKategorie(),
-    getOsoby(),
+    pobierz('transakcje', () => getTransakcje(miesiac, rok)),
+    pobierz('kategorie', getKategorie),
+    pobierz('osoby', getOsoby),
   ]);
 
   if (txResult.status === 'rejected') throw txResult.reason;

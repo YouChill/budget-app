@@ -10,6 +10,7 @@ export function useBudzetyRoku(rok) {
     klucz: rok,
     pobierz: () => api.getAllBudgetsForYear(rok),
     onError: (err) => logger.warn('Budgets', 'Nie udało się pobrać budżetów rocznych', err),
+    tabele: ['budzety'],
   });
 
   return { budzety: Array.isArray(dane) ? dane : BRAK, isLoading, blad, refresh };

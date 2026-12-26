@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useZmianaDanych } from './useZmianaDanych';
 
 /**
  * Pobieranie danych zależnych od wybranego okresu, odporne na kolejność
@@ -9,22 +10,25 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  *  - `refresh` ma stałą tożsamość i zawsze pobiera okres wybrany teraz, także
  *    wywołany z akcji rozpoczętej przed zmianą okresu.
  * `ostatnie` to ostatnia odpowiedź bez względu na okres.
+ *
+ * `tabele`: po ich zmianie (inne urządzenie, powrót do aplikacji) pobiera od nowa
+ * po cichu, bez `isLoading`. `zPamieci()`: dane do pokazania, zanim odpowie serwer.
  */
-export function useDaneOkresu({ klucz, pobierz, onError, enabled = true }) {
+export function useDaneOkresu({ klucz, pobierz, onError, enabled = true, tabele, zPamieci }) {
   const [wynik, setWynik] = useState(null); // { klucz, dane }
   const [ostatnie, setOstatnie] = useState();
   const [bladDla, setBladDla] = useState(null);
   const [trwa, setTrwa] = useState(false);
-  const biezaceRef = useRef({ klucz, pobierz, onError });
+  const biezaceRef = useRef({ klucz, pobierz, onError, zPamieci });
   const nrRef = useRef(0);
   const pokazanyRef = useRef(0);
 
-  useEffect(() => { biezaceRef.current = { klucz, pobierz, onError }; });
+  useEffect(() => { biezaceRef.current = { klucz, pobierz, onError, zPamieci }; });
 
-  const refresh = useCallback(async () => {
+  const pobierzTeraz = useCallback(async (cicho) => {
     const zadanie = biezaceRef.current;
     const nr = ++nrRef.current;
-    setTrwa(true);
+    if (!cicho) setTrwa(true);
     try {
       const dane = await zadanie.pobierz();
       if (nr < pokazanyRef.current) return;
@@ -42,9 +46,13 @@ export function useDaneOkresu({ klucz, pobierz, onError, enabled = true }) {
       if (nr === nrRef.current) setTrwa(false);
     }
   }, []);
+  const refresh = useCallback(() => pobierzTeraz(false), [pobierzTeraz]);
+  useZmianaDanych(enabled ? tabele : null, () => pobierzTeraz(true));
 
   useEffect(() => {
     if (!enabled) return;
+    const zapamietane = biezaceRef.current.zPamieci?.();
+    if (zapamietane) setWynik({ klucz, dane: zapamietane });
     refresh();
   }, [enabled, klucz, refresh]);
 
