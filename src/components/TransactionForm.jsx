@@ -44,10 +44,13 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
 
   // Osoba usunięta z Ustawień zostaje w swoich transakcjach. Pokazujemy ją jako
   // dodatkową pozycję (#201), także po wybraniu innej — żeby dało się wrócić.
+  // Tak samo wybrana osoba, kategoria i podkategoria, którą w trakcie pisania
+  // usunięto na innym urządzeniu (#188).
   const [osobaTransakcji] = useState(formData.osoba);
-  const dawnaOsoba = isEditMode && osobaTransakcji && !osoby.includes(osobaTransakcji) ? osobaTransakcji : null;
+  const osobySpozaListy = [...new Set([isEditMode && osobaTransakcji, formData.osoba])]
+    .filter(o => o && !osoby.includes(o));
   // Pusty słownik = osoby się nie wczytały; nie wiemy, czy ją usunięto.
-  const usunieta = dawnaOsoba !== null && osoby.length > 0;
+  const usunieta = (osoba) => osoby.length > 0 && osobySpozaListy.includes(osoba);
 
   // Formularz otwarty bez sieci nie zna jeszcze osób. Domyślną ustawiamy, gdy
   // słownik dojdzie — tylko w nowej transakcji i jeśli żadna nie jest wybrana.
@@ -58,6 +61,7 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
 
   const dostepneKategorie = kategorie[formData.typ] || {};
   const dostepnePodkategorie = dostepneKategorie[formData.kategoria] || [];
+  const zWybrana = (lista, wybrana) => (wybrana && !lista.includes(wybrana) ? [...lista, wybrana] : lista);
   
   // Handler zmiany typu - resetuje kategorię i podkategorię
   const handleTypChange = (typ) => {
@@ -176,7 +180,7 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
                 required
               >
                 <option value="">Wybierz...</option>
-                {Object.keys(dostepneKategorie).map(kat => (
+                {zWybrana(Object.keys(dostepneKategorie), formData.kategoria).map(kat => (
                   <option key={kat} value={kat}>{kat}</option>
                 ))}
               </select>
@@ -191,7 +195,7 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
                 disabled={!formData.kategoria}
               >
                 <option value="">Wybierz...</option>
-                {dostepnePodkategorie.map(pod => (
+                {zWybrana(dostepnePodkategorie, formData.podkategoria).map(pod => (
                   <option key={pod} value={pod}>{pod}</option>
                 ))}
               </select>
@@ -202,7 +206,7 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
           <div>
             <label className="block text-sm font-medium text-gray-600 mb-2">Osoba</label>
             <div className="flex flex-wrap gap-2">
-              {[...osoby, ...(dawnaOsoba ? [dawnaOsoba] : [])].map(osoba => (
+              {[...osoby, ...osobySpozaListy].map(osoba => (
                 <button
                   key={osoba}
                   type="button"
@@ -214,13 +218,13 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
                   }`}
                 >
                   {osoba}
-                  {usunieta && osoba === dawnaOsoba && <>{' '}<span className="block text-xs font-normal">spoza listy</span></>}
+                  {usunieta(osoba) && <>{' '}<span className="block text-xs font-normal">spoza listy</span></>}
                 </button>
               ))}
             </div>
-            {usunieta && formData.osoba === dawnaOsoba && (
+            {usunieta(formData.osoba) && (
               <p className="mt-2 text-sm text-amber-700">
-                Osoby „{dawnaOsoba}” nie ma już na liście w Ustawieniach. Jeśli nie wybierzesz innej, zostanie przy tej transakcji.
+                Osoby „{formData.osoba}” nie ma już na liście w Ustawieniach. Jeśli nie wybierzesz innej, zostanie przy tej transakcji.
               </p>
             )}
             {!formData.osoba && (brakOsoby ? (

@@ -17,6 +17,7 @@ const pigulka = (aktywna) =>
 // Lista operacji do rozliczenia (dawniej krok 3 kreatora importu): status AI,
 // reguły, filtry (parowanie, miesiąc, źródło), tabela i zatwierdzanie.
 export default function KolejkaLista({
+  paski,
   widoczne,
   liczbaWszystkich,
   kategorie,
@@ -121,6 +122,8 @@ export default function KolejkaLista({
           </span>
         )}
       </div>
+
+      {paski}
 
       {widoczne.length === 0 ? (
         <p className="text-sm text-gray-500 text-center py-6">

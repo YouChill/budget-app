@@ -22,6 +22,8 @@ const MONTH_NAMES = [
 export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = [] }) {
   const expenseCats = Object.keys(kategorie['Wydatek'] || {});
   const { addToast } = useToast();
+  // Wybrana w formularzu zostaje na liście, choć usunięto ją na innym urządzeniu.
+  const zWybrana = (lista, wybrana) => (wybrana && !lista.includes(wybrana) ? [...lista, wybrana] : lista);
 
   const [form, setForm] = useState({
     kategoria: expenseCats[0] || '',
@@ -213,7 +215,7 @@ export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = 
               onChange={e => setForm(prev => ({ ...prev, kategoria: e.target.value }))}
               className="w-full rounded-xl border border-gray-200 px-4 py-3 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all bg-white"
             >
-              {expenseCats.map(k => (
+              {zWybrana(expenseCats, form.kategoria).map(k => (
                 <option key={k} value={k}>{k}</option>
               ))}
             </select>
@@ -234,7 +236,7 @@ export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = 
               >
                 Wszyscy
               </button>
-              {osoby.map(o => (
+              {zWybrana(osoby, form.osoba).map(o => (
                 <button
                   key={o}
                   type="button"

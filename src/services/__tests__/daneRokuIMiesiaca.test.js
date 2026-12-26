@@ -101,6 +101,11 @@ describe('getTransakcjeForYear (#220)', () => {
 });
 
 describe('getAllData (#221)', () => {
+  it('z listą części pobiera tylko je, a reszta jest undefined', async () => {
+    stan.bledy = ['transakcje'];
+    expect(await getAllData(1, 2026, ['osoby'])).toEqual({ transakcje: undefined, kategorie: undefined, osoby: [] });
+  });
+
   it('błąd transakcji jest rzucany, a nie zamieniany na pustą listę', async () => {
     stan.bledy = ['transakcje'];
     await expect(getAllData(1, 2026)).rejects.toThrow('500');

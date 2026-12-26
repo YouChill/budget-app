@@ -8,13 +8,16 @@ const formatKwota = (n) =>
 const naglowek = 'px-3 py-2.5 text-left whitespace-nowrap text-xs font-semibold text-gray-500 uppercase tracking-wide';
 const pole = 'border border-gray-200 rounded-lg px-2 py-1 w-full text-sm focus:outline-none focus:ring-1 focus:ring-indigo-300 disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-wait';
 const ETYKIETA_ZAPISU = { zatwierdzanie: 'Zatwierdzanie…', wykluczanie: 'Wykluczanie…' };
+const ETYKIETA_ROZLICZONEGO = { obok: 'Rozliczono na innym urządzeniu', wykluczony: 'Wykluczono na innym urządzeniu', niepewne: 'Już rozliczono' };
 
 // Tabela operacji z kolejki. Kwota dowodu jest tylko do odczytu — udział
 // (np. 1/2) liczy kwotę transakcji z brutto. Opis z banku wpisuje obca
 // osoba (tytuł przelewu), więc renderujemy go wyłącznie jako tekst
 // (wartość pola / węzeł tekstowy), bez HTML i bez autolinkowania.
 // Wiersz w trakcie zapisu jest zablokowany i podpisany przy dacie — tę
-// kolumnę widać też na telefonie.
+// kolumnę widać też na telefonie. Tak samo rozliczony gdzie indziej, ale jego
+// podpis zastępuje pola, zamiast się dopisać: wiersz nie może zmienić wysokości,
+// bo przesunąłby następne pod palcem (#188).
 // Na wąskim ekranie tabela przewija się poziomo w swoim kontenerze.
 export default function KolejkaTabela({
   transactions,
@@ -44,9 +47,10 @@ export default function KolejkaTabela({
           {transactions.map((tx) => {
             const id = tx.dowodId;
             const udzial = tx._dedup?.udzial ?? '';
-            const zajety = Boolean(tx._zapis);
+            const rozliczony = tx._rozliczony;
+            const zajety = Boolean(tx._zapis || rozliczony);
             return (
-              <tr key={id} aria-busy={zajety} className={`transition-colors ${zajety ? 'bg-indigo-50' : 'hover:bg-gray-50/70'} ${
+              <tr key={id} aria-busy={Boolean(tx._zapis)} className={`transition-colors ${rozliczony ? 'bg-gray-100 text-gray-500' : zajety ? 'bg-indigo-50' : 'hover:bg-gray-50/70'} ${
                 zajety
                   ? ''
                   : tx._dedup?.wybrana === false
@@ -58,7 +62,7 @@ export default function KolejkaTabela({
                 <td className="px-3 py-2 text-center">
                   <input
                     type="checkbox"
-                    checked={tx._dedup?.wybrana !== false}
+                    checked={tx._dedup?.wybrana !== false && !rozliczony}
                     onChange={e => onDedupChange(id, { wybrana: e.target.checked })}
                     disabled={zajety}
                     aria-label={`Zatwierdź operację z ${tx.data}: ${tx.opis || 'bez opisu'}`}
@@ -66,20 +70,25 @@ export default function KolejkaTabela({
                   />
                 </td>
                 <td className="px-3 py-2">
-                  <input
+                  {rozliczony ? (
+                    <div className="w-[130px] text-xs">
+                      {tx.data}
+                      <div className="text-[11px] leading-[14px] font-medium text-gray-700">{ETYKIETA_ROZLICZONEGO[rozliczony]}</div>
+                    </div>
+                  ) : <input
                     type="date"
                     value={tx.data}
                     onChange={e => onEdit(id, 'data', e.target.value)}
                     disabled={zajety}
                     aria-label="Data transakcji"
                     className={`${pole} min-w-[130px]`}
-                  />
-                  {zajety && (
+                  />}
+                  {tx._zapis && (
                     <div className="mt-1 text-xs font-medium text-indigo-700 whitespace-nowrap">{ETYKIETA_ZAPISU[tx._zapis]}</div>
                   )}
                 </td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
-                  <div className={`font-medium ${tx.typ === 'Wydatek' ? 'text-rose-600' : 'text-emerald-600'}`}>
+                  <div className={`font-medium ${rozliczony ? '' : tx.typ === 'Wydatek' ? 'text-rose-600' : 'text-emerald-600'}`}>
                     {formatKwota(tx.kwota)} zł
                   </div>
                   {tx._dedup?.udzial && (
@@ -108,8 +117,12 @@ export default function KolejkaTabela({
                     className={pole}
                   />
                   <div className="text-[11px] text-gray-400 mt-0.5">
-                    {tx._dowod.zrodlo}
-                    {tx._dowod.kontrahent && <> · {tx._dowod.kontrahent}</>}
+                    {rozliczony && tx._zmieniony ? <span className="whitespace-nowrap">Poprawki nie zostaną zapisane</span> : (
+                      <>
+                        {tx._dowod.zrodlo}
+                        {tx._dowod.kontrahent && <> · {tx._dowod.kontrahent}</>}
+                      </>
+                    )}
                   </div>
                   <DedupInfo dedup={tx._dedup} disabled={zajety} onChange={zmiany => onDedupChange(id, zmiany)} />
                 </td>

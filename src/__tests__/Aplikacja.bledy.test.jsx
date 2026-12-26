@@ -10,8 +10,8 @@ vi.mock('../contexts/AuthContext', () => ({
 }));
 const kanal = vi.hoisted(() => ({ zmiana: null }));
 vi.mock('../lib/supabase', () => {
-  const channel = { on: (_z, _k, fn) => { kanal.zmiana = fn; return channel; }, subscribe: () => channel };
-  return { supabase: { channel: () => channel, removeChannel: vi.fn() } };
+  const channel = { on: (_z, { table }, fn) => { if (table === 'transakcje') kanal.zmiana = fn; return channel; }, subscribe: () => channel };
+  return { supabase: { channel: () => channel, removeChannel: vi.fn(), realtime: { setAuth: async () => {} } } };
 });
 vi.mock('../services/api', () => ({
   getAllData: vi.fn(),
@@ -34,6 +34,8 @@ const tx = (data, kwota) => ({ id: data, data, typ: 'Wydatek', kwota, kategoria:
 const miesiac = { transakcje: [tx('2026-11-02', 40)], kategorie: { Wydatek: { Jedzenie: [] }, Przychód: {} }, osoby: ['Osoba A'] };
 const lata = (...zle) => api.getTransakcjeForYear.mockImplementation(rok =>
   (zle.includes(rok) ? Promise.reject(new Error('500')) : Promise.resolve([tx(`${rok}-01-01`, rok - 2000)])));
+
+const CZEKAJ = { timeout: 5000 }; // zdarzenia z bazy są łączone, więc odświeżenie nie jest natychmiastowe
 
 let router;
 const otworz = (adres) => {
@@ -77,7 +79,7 @@ describe('Miesiąc', () => {
     await waitFor(() => expect(kanal.zmiana).not.toBeNull());
     api.getAllData.mockRejectedValue(new Error('500'));
     await act(async () => kanal.zmiana());
-    expect(await screen.findByText(/Nie udało się odświeżyć danych/)).toBeInTheDocument();
+    expect(await screen.findByText(/Nie udało się odświeżyć danych/, {}, CZEKAJ)).toBeInTheDocument();
     expect(screen.getByText('Transakcje (1)')).toBeInTheDocument();
   });
 
@@ -140,7 +142,7 @@ describe('Rok', () => {
     await waitFor(() => expect(kanal.zmiana).not.toBeNull());
     lata(2026);
     act(() => kanal.zmiana());
-    expect(await screen.findByText(/Nie udało się odświeżyć danych/)).toBeInTheDocument();
+    expect(await screen.findByText(/Nie udało się odświeżyć danych/, {}, CZEKAJ)).toBeInTheDocument();
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     act(() => { window.dispatchEvent(new Event('offline')); });
     expect(screen.getByText('Brak połączenia — dane mogą być nieaktualne.')).toBeInTheDocument();
@@ -153,13 +155,13 @@ describe('Rok', () => {
     await waitFor(() => expect(kanal.zmiana).not.toBeNull());
     api.getTransakcjeForYear.mockResolvedValue([tx('2026-01-01', 77)]);
     act(() => kanal.zmiana());
-    expect(await screen.findByText('wydatki roku: 77')).toBeInTheDocument();
+    expect(await screen.findByText('wydatki roku: 77', {}, CZEKAJ)).toBeInTheDocument();
 
     const siec = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     act(() => { window.dispatchEvent(new Event('offline')); });
     api.getTransakcjeForYear.mockResolvedValue([tx('2026-01-01', 88)]);
     siec.mockReturnValue(true);
     act(() => { window.dispatchEvent(new Event('online')); });
-    expect(await screen.findByText('wydatki roku: 88')).toBeInTheDocument();
+    expect(await screen.findByText('wydatki roku: 88', {}, CZEKAJ)).toBeInTheDocument();
   });
 });

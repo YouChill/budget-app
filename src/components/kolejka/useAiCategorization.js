@@ -1,39 +1,43 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as categoryAI from '../../services/categoryAI';
 import { validateCategoryExists } from '../../lib/csvImport/kategoryzacja';
 import { logger } from '../../utils/logger';
 
 // Przebieg AI po załadowaniu kolejki: wiersze bez dopasowanej kategorii
 // (Inne/Nieprzewidziane) dostają propozycję z embeddingów, zweryfikowaną
-// względem słownika kategorii. Uruchamiany raz na każde załadowanie listy
-// (`uruchom` — licznik załadowań; 0 = jeszcze nie). Propozycje nie trafiają
+// względem słownika kategorii. Uruchamiany raz na każde `doAi` (null = jeszcze
+// nie): po załadowaniu listy dla wszystkich wierszy (`ids: null`), po „Pokaż"
+// tylko dla tych, które doszły — pozostałych nie ruszamy. Następny przebieg nie
+// przerywa trwającego, bo każdy dotyczy innych wierszy. Propozycje nie trafiają
 // do bazy — tylko do stanu widoku.
-export function useAiCategorization({ uruchom, aiEnabled, transactions, setTransactions, kategorie }) {
-  const [aiLoading, setAiLoading] = useState(false);
+export function useAiCategorization({ doAi, aiEnabled, transactions, setTransactions, kategorie }) {
+  const [trwa, setTrwa] = useState(0); // ile przebiegów
   const [aiMatchCount, setAiMatchCount] = useState(0);
 
+  const odmontowanyRef = useRef(false);
   useEffect(() => {
-    if (!uruchom || !aiEnabled) return;
+    odmontowanyRef.current = false;
+    return () => { odmontowanyRef.current = true; };
+  }, []);
 
-    const uncategorizedIndices = transactions
-      .map((tx, i) => ({ tx, i }))
-      .filter(({ tx }) => tx.kategoria === 'Inne' && tx.podkategoria === 'Nieprzewidziane');
+  useEffect(() => {
+    if (!doAi || !aiEnabled) return;
 
-    if (uncategorizedIndices.length === 0) return;
+    const sprawdzane = doAi.ids ? transactions.filter(tx => doAi.ids.has(tx.dowodId)) : transactions;
+    if (!sprawdzane.some(tx => tx.kategoria === 'Inne' && tx.podkategoria === 'Nieprzewidziane')) return;
 
-    setAiLoading(true);
-    setAiMatchCount(0);
+    setTrwa(n => n + 1);
+    if (!doAi.ids) setAiMatchCount(0);
 
-    let cancelled = false;
     const run = async () => {
       try {
-        const descriptions = transactions.map(tx => tx.opis || '');
+        const descriptions = sprawdzane.map(tx => tx.opis || '');
         const aiResults = await categoryAI.categorizeWithAI(descriptions);
-        if (cancelled) return;
+        if (odmontowanyRef.current) return;
         // Po dowodId, nie po indeksie — lista mogła się zmienić w trakcie
         // (wykluczenie wiersza, zatwierdzenie partii).
         const propozycje = new Map();
-        transactions.forEach((tx, i) => {
+        sprawdzane.forEach((tx, i) => {
           if (!aiResults[i] || tx.kategoria !== 'Inne' || tx.podkategoria !== 'Nieprzewidziane') return;
           const validated = validateCategoryExists(aiResults[i].kategoria, aiResults[i].podkategoria, kategorie, tx.typ, tx.opis);
           if (validated.kategoria !== 'Inne') propozycje.set(tx.dowodId, validated);
@@ -50,18 +54,17 @@ export function useAiCategorization({ uruchom, aiEnabled, transactions, setTrans
           })
         );
         const matched = propozycje.size;
-        setAiMatchCount(matched);
+        setAiMatchCount(n => n + matched);
       } catch (err) {
-        if (!cancelled) logger.error('Kolejka', 'AI categorization pass failed:', err);
+        if (!odmontowanyRef.current) logger.error('Kolejka', 'AI categorization pass failed:', err);
       } finally {
-        if (!cancelled) setAiLoading(false);
+        setTrwa(n => n - 1);
       }
     };
 
     run();
-    return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uruchom]);
+  }, [doAi]);
 
-  return { aiLoading, aiMatchCount };
+  return { aiLoading: trwa > 0, aiMatchCount };
 }

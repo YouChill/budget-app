@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 describe('API Service - Transakcje', () => {
   beforeEach(() => {
@@ -218,63 +218,6 @@ describe('addTransakcjeBatch - parseFloat z NaN guard', () => {
     const parsed = typeof rawKwota === 'number' ? rawKwota : parseFloat(rawKwota);
     const safe = isNaN(parsed) ? 0 : parsed;
     expect(safe).toBe(0);
-  });
-});
-
-describe('getTransakcjeForYear - cache z TTL', () => {
-  const YEARLY_CACHE_TTL_MS = 30 * 60 * 1000;
-
-  beforeEach(() => {
-    sessionStorage.clear();
-  });
-
-  afterEach(() => {
-    sessionStorage.clear();
-  });
-
-  it('cache jest ważny gdy timestamp jest świeży', () => {
-    const cacheKey = 'yearly_transakcje_2026';
-    const cacheTimestampKey = `${cacheKey}_ts`;
-    const freshData = [{ id: '1', kwota: 100 }];
-
-    sessionStorage.setItem(cacheKey, JSON.stringify(freshData));
-    sessionStorage.setItem(cacheTimestampKey, String(Date.now()));
-
-    const cached = sessionStorage.getItem(cacheKey);
-    const cachedTs = sessionStorage.getItem(cacheTimestampKey);
-    const isValid = cached && cachedTs && Date.now() - parseInt(cachedTs, 10) < YEARLY_CACHE_TTL_MS;
-
-    expect(isValid).toBeTruthy();
-    expect(JSON.parse(cached)).toEqual(freshData);
-  });
-
-  it('cache jest nieważny gdy timestamp jest za stary', () => {
-    const cacheKey = 'yearly_transakcje_2025';
-    const cacheTimestampKey = `${cacheKey}_ts`;
-
-    sessionStorage.setItem(cacheKey, JSON.stringify([]));
-    // Timestamp starszy niż TTL
-    sessionStorage.setItem(cacheTimestampKey, String(Date.now() - YEARLY_CACHE_TTL_MS - 1));
-
-    const cached = sessionStorage.getItem(cacheKey);
-    const cachedTs = sessionStorage.getItem(cacheTimestampKey);
-    const isValid = cached && cachedTs && Date.now() - parseInt(cachedTs, 10) < YEARLY_CACHE_TTL_MS;
-
-    expect(isValid).toBeFalsy();
-  });
-
-  it('cache jest nieważny gdy brak timestamp', () => {
-    const cacheKey = 'yearly_transakcje_2024';
-    const cacheTimestampKey = `${cacheKey}_ts`;
-
-    sessionStorage.setItem(cacheKey, JSON.stringify([]));
-    // Brak timestamp
-
-    const cached = sessionStorage.getItem(cacheKey);
-    const cachedTs = sessionStorage.getItem(cacheTimestampKey);
-    const isValid = cached && cachedTs && Date.now() - parseInt(cachedTs, 10) < YEARLY_CACHE_TTL_MS;
-
-    expect(isValid).toBeFalsy();
   });
 });
 

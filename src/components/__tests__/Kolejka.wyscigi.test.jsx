@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
   getReguly: vi.fn(),
   addRegula: vi.fn(),
   deleteRegula: vi.fn(),
+  getWykluczoneSposrod: vi.fn(async () => new Set()),
 }));
 vi.mock('../../services/api', () => api);
 
@@ -62,6 +63,7 @@ beforeEach(() => {
   ai.saveCategoryRulesBatch.mockResolvedValue();
   api.getKolejka.mockImplementation(async ({ status = 'nowy' } = {}) => (status === 'nowy' ? nowe : wykluczone));
   api.getKontekstParowania.mockResolvedValue(null);
+  api.getWykluczoneSposrod.mockResolvedValue(new Set());
 });
 
 const widok = (props) => (

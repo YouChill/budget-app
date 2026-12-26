@@ -23,6 +23,7 @@ export function useKolejkaLicznik({ month, year, enabled = true }) {
       return { wszystkie, wMiesiacu };
     },
     onError: (err) => logger.warn('useKolejkaLicznik', 'Nie udało się pobrać licznika kolejki', err),
+    tabele: ['transakcje_dowody'],
     enabled,
   });
 

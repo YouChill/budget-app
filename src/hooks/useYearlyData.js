@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as api from '../services/api';
-import { poUniewaznieniu } from '../lib/pamiecRoku';
+import { poUniewaznieniu, wczytaj } from '../lib/pamiecRoku';
+import { biezacyUzytkownik } from '../lib/wlasciciel';
 import { logger } from '../utils/logger';
 import { useDaneOkresu } from './useDaneOkresu';
 import {
@@ -16,6 +17,7 @@ const BRAK = [];
 const ZWLOKA_ODSWIEZENIA_MS = 300;
 
 const onError = (err) => logger.warn('useYearlyData', 'Nie udało się pobrać danych rocznych', err);
+const zapamietany = (rok) => () => wczytaj(biezacyUzytkownik(), rok);
 const wczytywane = ({ dane, isLoading }) => dane === undefined && isLoading;
 
 // Single hook that owns all data-fetching + derived computations for the
@@ -29,20 +31,28 @@ export function useYearlyData(year) {
   const compareYear = wybor?.dla === year ? wybor.rok : null;
   const setCompareYear = useCallback((rok) => setWybor({ dla: year, rok }), [year]);
 
-  // Każdy rok osobno: błąd jednego nie zabiera pozostałych (#219).
-  const bazowy = useDaneOkresu({ klucz: year, pobierz: () => api.getTransakcjeForYear(year), onError });
-  const poprzedni = useDaneOkresu({ klucz: year - 1, pobierz: () => api.getTransakcjeForYear(year - 1), onError });
+  // Każdy rok osobno: błąd jednego nie zabiera pozostałych (#219). Zapamiętany
+  // pokazuje się od razu, a serwer i tak jest pytany: gdy aplikacja była
+  // zamknięta, nikt nie unieważnił pamięci (#245).
+  const bazowy = useDaneOkresu({
+    klucz: year, pobierz: () => api.getTransakcjeForYear(year), zPamieci: zapamietany(year), onError,
+  });
+  const poprzedni = useDaneOkresu({
+    klucz: year - 1, pobierz: () => api.getTransakcjeForYear(year - 1), zPamieci: zapamietany(year - 1), onError,
+  });
   const porownywany = useDaneOkresu({
     klucz: compareYear,
     pobierz: () => api.getTransakcjeForYear(compareYear),
+    zPamieci: zapamietany(compareYear),
     onError,
     enabled: compareYear !== null,
   });
   const lata = useDaneOkresu({ klucz: 'lata', pobierz: () => api.getAvailableYears(), onError });
 
-  // Na poprzedni rok i listę lat widok czeka tylko przy pierwszym pobraniu.
-  // Ponowienie po ich błędzie nie może zasłonić wczytanego roku.
-  const isLoading = wczytywane(bazowy) || [poprzedni, lata].some(d => wczytywane(d) && !d.blad);
+  // Na poprzedni rok widok czeka tylko przy pierwszym pobraniu: ponowienie po
+  // błędzie nie może zasłonić wczytanego roku. Lista lat dochodzi sama — czekanie
+  // na nią zasłaniałoby rok z pamięci.
+  const isLoading = wczytywane(bazowy) || (wczytywane(poprzedni) && !poprzedni.blad);
   const isLoadingCompare = compareYear !== null && wczytywane(porownywany);
   const yearData = bazowy.dane ?? BRAK;
   const prevYearData = poprzedni.dane ?? BRAK;

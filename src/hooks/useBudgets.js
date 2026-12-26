@@ -9,6 +9,7 @@ export function useBudgets({ month, year, enabled = true }) {
     klucz: `${year}-${month}`,
     pobierz: () => api.getBudgets(month, year),
     onError: (err) => logger.warn('useBudgets', 'Nie udało się pobrać budżetów', err),
+    tabele: ['budzety'],
     enabled,
   });
 

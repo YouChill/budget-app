@@ -221,7 +221,8 @@ budget-app/
 │   │   ├── useDaneOkresu.js     # Pobieranie danych okresu odporne na kolejność odpowiedzi
 │   │   ├── useTransactionActions.js # Dodawanie/edycja/usuwanie + kolejka offline
 │   │   ├── useTransactionFilters.js # Wyszukiwanie, filtr kategorii, grupy dni
-│   │   ├── useRealtimeSync.js   # Subskrypcje realtime Supabase
+│   │   ├── useRealtimeSync.js   # Kanał realtime Supabase (łączenie i ponawianie)
+│   │   ├── useSynchronizacja.js # Kiedy odświeżyć dane: zdarzenia z bazy, powrót do aplikacji i sieci
 │   │   └── useOffline.js        # Hook offline mode
 │   ├── lib/
 │   │   ├── csvImport/           # Parsowanie wyciągów, kategoryzacja, rekordy importu
