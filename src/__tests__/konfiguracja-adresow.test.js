@@ -47,11 +47,17 @@ describe('adresy widoków a API i pliki', () => {
   });
 
   // Vercel dokłada nagłówki także do odpowiedzi 404 (#196).
+  const cache = (adres) => vercel.headers
+    .filter(r => new RegExp(`^${r.source}$`).test(adres))
+    .flatMap(r => r.headers).filter(h => h.key === 'Cache-Control').map(h => h.value);
   it('odpowiedź z /assets/ nie jest zapamiętywana na stałe', () => {
-    const cache = vercel.headers
-      .filter(r => new RegExp(`^${r.source}$`).test('/assets/stary-chunk.js'))
-      .flatMap(r => r.headers).filter(h => h.key === 'Cache-Control');
-    expect(cache.map(h => h.value)).toEqual(['public, max-age=0, must-revalidate']);
+    expect(cache('/assets/stary-chunk.js')).toEqual(['public, max-age=0, must-revalidate']);
+  });
+
+  // Stały adres przy zmiennej treści (#264).
+  it.each(['/sw.js', '/sw-przejecie.js', '/ratunek.js', '/index.html'])('%s zawsze aktualny', (adres) => {
+    expect(existsSync(`public${adres}`) || ['/sw.js', '/index.html'].includes(adres)).toBe(true);
+    expect(cache(adres)).toEqual(['no-cache']);
   });
 
   it('nowy service worker nie czeka na zamknięcie kart', () => {

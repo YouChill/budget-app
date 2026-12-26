@@ -1,6 +1,6 @@
 import { lazy } from 'react';
 import BladWczytania from './BladWczytania';
-import { saNiezapisane } from '../lib/niezapisane';
+import { wolnoPrzeladowac } from '../lib/niezapisane';
 import { pierwszaProba, przeladujStrone, zapomnijProbe } from '../lib/przeladowanie';
 import { jestSiec } from '../lib/siec';
 import { logger } from '../utils/logger';
@@ -21,7 +21,7 @@ export async function wczytajWidok(nazwa, wczytaj) {
   } catch (err) {
     logger.error('App', `nie udało się wczytać widoku ${nazwa}:`, err);
     const siec = await jestSiec();
-    if (siec && !saNiezapisane() && pierwszaProba(klucz(nazwa))) {
+    if (siec && wolnoPrzeladowac() && pierwszaProba(klucz(nazwa))) {
       przeladujStrone();
       return new Promise(() => {}); // do przeładowania zostaje „Ładowanie…"
     }

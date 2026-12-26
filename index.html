@@ -14,9 +14,22 @@
     <meta name="theme-color" content="#6366f1" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Budżet Domowy</title>
+    <!-- Przed plikami aplikacji: łapie błąd ich wczytania -->
+    <script src="/ratunek.js"></script>
+    <!-- Gdy nie wczyta się nawet on: tekst bez JS, żeby strona nie została pusta (#264) -->
+    <style>
+      @keyframes start { to { visibility: visible; } }
+      #start { visibility: hidden; animation: start 0s 8s forwards; box-sizing: border-box; max-width: 28rem; margin: 0 auto; padding: 4rem 1.5rem; text-align: center; font-family: system-ui, sans-serif; line-height: 1.5; color: #4b5563; }
+      #start a { display: inline-block; margin-top: 1rem; padding: .625rem 1.5rem; border-radius: .75rem; background: #4f46e5; color: #fff; font-weight: 600; text-decoration: none; }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="start">
+        Aplikacja jeszcze się nie wczytała. Jeśli to się nie zmienia, odśwież stronę. Zapisane dane są bezpieczne.<br />
+        <a href="">Odśwież</a>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

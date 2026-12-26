@@ -366,7 +366,8 @@ Widoki modułu Prąd (#170) są w `src/components/prad`, a ich dane w `src/servi
 - **cache**: `/assets/*` przeglądarka za każdym razem potwierdza u serwera.
   Vercel daje ten sam nagłówek także odpowiedzi 404, więc `immutable`
   utrwalałby brak pliku na rok (#196). Szybki start i tak zapewnia service
-  worker, który trzyma te pliki u siebie; `sw.js`/`index.html` bez cache.
+  worker, który trzyma te pliki u siebie; `sw.js`, `sw-przejecie.js`, `ratunek.js`
+  i `index.html` bez cache.
 
 ### Nowa wersja po wdrożeniu
 
@@ -378,11 +379,18 @@ kiedy przeładować stronę (#196):
   inaczej pasek „Jest nowa wersja”;
 - niezapisane zgłasza się przez `useNiezapisane(warunek)` albo `naCzasZapisu(fn)`.
   Okna (`ModalShell`) i zapisy do Supabase robią to same, **nowe pola formularza
-  poza oknem trzeba zgłosić**;
+  poza oknem trzeba zgłosić**. Filtry zgłasza się z `{ filtr: true }`: wstrzymują
+  tylko samo przejście, „Odśwież” o nie nie pyta;
 - sprawdza po powrocie do aplikacji (najwyżej co minutę) i co 30 minut, tylko
   w widocznej karcie;
 - leniwe widoki wczytuje `leniwy()` (`src/nawigacja/leniwy.jsx`): brak pliku to
-  jedno przeładowanie, a potem ekran z wyjaśnieniem.
+  jedno przeładowanie, a potem ekran z wyjaśnieniem;
+- pliki poprzedniej wersji service worker odkłada przed aktywacją nowej
+  (`public/sw-przejecie.js`), więc karta ze starym `index.html` ma z czego ruszyć;
+- gdy mimo to główny plik JS albo arkusz stylów się nie wczyta, `public/ratunek.js`
+  raz przeładowuje stronę, a potem pokazuje „Odśwież” (#264). Limit 5 minut dzieli
+  z samym przejściem. Gdy nie
+  wczyta się nawet on, po 8 s widać tekst z `index.html`. Adres `/ratunek.js` musi zostać: wskazują go stare `index.html`.
 
 ### Środowiska preview
 

@@ -1,4 +1,4 @@
-import { saNiezapisane, poZmianieNiezapisanych } from './niezapisane';
+import { wolnoPrzeladowac, poZmianieNiezapisanych } from './niezapisane';
 import { przeladujStrone } from './przeladowanie';
 import { jestSiec } from './siec';
 import { logger } from '../utils/logger';
@@ -23,6 +23,7 @@ const KLUCZ_PRZEJSCIA = 'nowaWersja';
 
 // Ostatnie samoczynne przejście w tej karcie. Serwer może przez chwilę podawać na
 // zmianę starą i nową wersję, więc sama zmiana wersji nie chroni przed pętlą.
+// W tym samym wpisie zapisuje się public/ratunek.js.
 function wolnoSamo(nowa) {
   try {
     const { czas, wersja } = JSON.parse(sessionStorage.getItem(KLUCZ_PRZEJSCIA)) ?? {};
@@ -107,7 +108,7 @@ export function pilnujWersji() {
   };
 
   const wolnoTeraz = () => nowa && navigator.onLine && !document.hidden
-    && !uzywana && Date.now() - odKiedy < SWIEZO_MS && !saNiezapisane();
+    && !uzywana && Date.now() - odKiedy < SWIEZO_MS && wolnoPrzeladowac();
 
   async function ocen() {
     if (przechodzi || sprawdzaSiec || document.hidden) return; // po powrocie ocenimy jeszcze raz

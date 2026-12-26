@@ -31,6 +31,13 @@ export default function RulesPanel({ rules, unmappedCount, aiEnabled, kategorie,
     }
   };
 
+  const przelaczFormularz = () => {
+    // W trakcie zapisu zostaje: po błędzie można poprawić to, co wpisano.
+    if (showRuleForm && !zapisywana) setRuleForm(PUSTA_REGULA);
+    setShowRuleForm(!showRuleForm);
+    setShowRulesList(false);
+  };
+
   return (
     <div className="border border-indigo-200 rounded-xl bg-indigo-50/50 overflow-hidden">
       <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
@@ -65,7 +72,7 @@ export default function RulesPanel({ rules, unmappedCount, aiEnabled, kategorie,
             </button>
           )}
           <button
-            onClick={() => { setShowRuleForm(!showRuleForm); setShowRulesList(false); }}
+            onClick={przelaczFormularz}
             className="text-xs px-3 py-1.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 transition-colors font-medium"
           >
             {showRuleForm ? 'Anuluj' : '+ Dodaj regułę'}
