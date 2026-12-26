@@ -13,6 +13,7 @@ const opisBledu = (err, zwykly, dalej) => {
   return zwykly;
 };
 export const ZMIENIONO_OBOK = 'Tę transakcję zmieniono lub usunięto w innej karcie albo na innym urządzeniu. Otwórz edycję jeszcze raz.';
+export const ZAPISANO_WCZESNIEJSZA = 'Twoja poprzednia zmiana tej transakcji jest już zapisana, ale ten formularz jej nie zawiera. Otwórz edycję jeszcze raz.';
 const PONOW = 'Spróbuj ponownie, nic nie zapisze się dwa razy.';
 
 // Dodawanie, edycja i usuwanie transakcji — online przez API, offline
