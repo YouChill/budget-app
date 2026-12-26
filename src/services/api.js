@@ -79,7 +79,7 @@ export async function getUserProfile() {
  * się przed pierwszym `await`), a w kolejce offline — właściciel wpisu. Jeśli
  * w trakcie zmieniło się konto, rzuca zamiast oddać cudze gospodarstwo.
  */
-async function getHouseholdId(autor = biezacyUzytkownik()) {
+export async function getHouseholdId(autor = biezacyUzytkownik()) {
   const profile = await getUserProfile();
   sprawdzAutora(autor, profile.id);
   return profile.household_id;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ciagMiesiecy, irr, miesiaceBezFaktury, oddaniePv, okresyFaktur, pelnyMiesiac, poczatekPv, produkcjaPv, stanZwrotu, sumaZnanych } from '../obliczenia';
+import { dniPompy, zmianyNaWykresie, chwilaZWarszawy, ciagMiesiecy, czasWarszawski, ekstrapolacja, liczbaZPola, uzupelnijDni, irr, miesiaceBezFaktury, oddaniePv, okresyFaktur, pelnyMiesiac, poczatekPv, produkcjaPv, stanZwrotu, sumaZnanych } from '../obliczenia';
 
 const f = (okres_od, okres_do, kwota_brutto) => ({ okres_od, okres_do, kwota_brutto });
 
@@ -175,5 +175,54 @@ describe('fotowoltaika na 1 kWp', () => {
     expect(b.wskaznik).toBeCloseTo(0.6, 6);
     expect(b.zmianaProc).toBeCloseTo(20, 6);
     expect(b.dniPorownania).toBe(31);
+  });
+});
+
+describe('pompa i formularze', () => {
+  it('oś dni bez dziur', () => {
+    expect(uzupelnijDni([{ data: '2024-02-28', x: 1 }], '2024-02-28', '2024-03-01'))
+      .toEqual([{ data: '2024-02-28', x: 1 }, { data: '2024-02-29' }, { data: '2024-03-01' }]);
+  });
+  it('ekstrapolacja: poniżej najniższej temperatury sezonu', () => {
+    expect([-3, -5, -8, null].map(t => ekstrapolacja({ regresja_temp_min_c: t }, -5))).toEqual([true, false, false, false]);
+  });
+  it.each([
+    ['2026-01-10T22:00', '2026-01-10T21:00:00.000Z'],
+    ['2026-07-10T00:00', '2026-07-09T22:00:00.000Z'],
+    ['2026-03-29T01:59', '2026-03-29T00:59:00.000Z'],
+    ['2026-03-29T03:00', '2026-03-29T01:00:00.000Z'],
+    ['2026-10-25T03:00', '2026-10-25T02:00:00.000Z'],
+  ])('czas warszawski %s ↔ %s', (lokalny, utc) => {
+    expect(chwilaZWarszawy(lokalny)).toBe(utc);
+    expect(czasWarszawski(utc)).toBe(lokalny);
+  });
+  const doba = (data, ogrzewanie_kwh = 1) => ({ data, sezon_od: '2025-07-01', ogrzewanie_kwh });
+  it('oś sezonu: od września, bez dziur, do ostatniej doby z pompą', () => {
+    const os = dniPompy([doba('2025-08-30'), doba('2025-09-02'), doba('2025-09-04'), doba('2025-09-05', null), { ...doba('2026-09-06'), sezon_od: '2026-07-01' }], '2025-07-01');
+    expect([os.od, os.koniec]).toEqual(['2025-09-01', '2025-09-04']);
+    expect(os.dni.map(d => d.ogrzewanie_kwh)).toEqual([undefined, 1, undefined, 1]);
+  });
+  it('oś sezonu: samo lato, start po wrześniu, brak danych', () => {
+    expect(dniPompy([doba('2025-07-10'), doba('2025-08-31')], '2025-07-01')).toMatchObject({ od: '2025-07-10', koniec: '2025-08-31' });
+    expect(dniPompy([doba('2025-11-10')], '2025-07-01').od).toBe('2025-11-10');
+    expect(dniPompy([doba('2025-11-10', null)], '2025-07-01')).toBeNull();
+  });
+  it('zmiany: jeden znacznik na dzień warszawski, późniejsze osobno', () => {
+    const z = (id, od) => ({ id, od });
+    const { lista, znaczniki, pozniejsze } = zmianyNaWykresie([
+      z('po', '2026-01-10T23:00:00Z'), z('c', '2026-01-10T12:00:00Z'), z('b', '2026-01-09T23:30:00Z'), z('a', '2026-01-08T12:00:00Z'), z('przed', '2025-12-01T12:00:00Z'),
+    ], '2026-01-01', '2026-01-10');
+    expect(lista.map(x => [x.id, x.numer])).toEqual([['a', 1], ['b', 2], ['c', 3]]);
+    expect(znaczniki).toEqual([{ dzien: '2026-01-08', etykieta: '1' }, { dzien: '2026-01-10', etykieta: '2, 3' }]);
+    expect(pozniejsze.map(x => x.id)).toEqual(['po']);
+  });
+  it('kropka z trzema cyframi: niejednoznaczna w kwocie, poprawna w cenie', () => {
+    expect(liczbaZPola('1.234')).toBeNaN();
+    expect(liczbaZPola('0.912', { cena: true })).toBe(0.912);
+    expect(['1.23', '1.2345', '1,234'].map(t => liczbaZPola(t))).toEqual([1.23, 1.2345, 1.234]);
+  });
+  it('liczba z pola: przecinek, spacje i minus', () => {
+    expect(['1 234,56', '-12.5', '−3', '', '0'].map(t => liczbaZPola(t))).toEqual([1234.56, -12.5, -3, null, 0]);
+    for (const zle of ['12,', 'abc', '1,2,3', '--1']) expect(liczbaZPola(zle)).toBeNaN();
   });
 });

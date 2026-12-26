@@ -60,7 +60,7 @@ function zbudujDni() {
       godziny_bil: brak ? 0 : 24,
       godziny_szacowane: data >= '2026-02-08' && data <= '2026-02-13' ? 24 : 0,
       ogrzewanie_kwh: ogrzewanie, cwu_kwh: cwu, produkcja_kwh: produkcja,
-      temp_sr_c: temp, stopniodni: Math.max(0, 18 - temp), naslonecznienie_kwh_m2: slonce,
+      temp_sr_c: temp, temp_pompy_c: temp, stopniodni: Math.max(0, 18 - temp), naslonecznienie_kwh_m2: slonce,
     });
   }
   return dni;
@@ -116,11 +116,16 @@ for (let i = 0; i < 33; i += 1) {
 miesieczne.unshift(...dawne);
 
 const sezony = grupuj(d => d.sezon_od).map(([od, w]) => {
+  const { pompa } = SEZONY[od];
+  const chlodne = w.filter(d => d.temp_sr_c < 12).map(d => d.temp_sr_c);
   const pelny = w.length >= 365;
   return {
-    sezon_od: od, sezon: nazwaSezonu(od), wskaznik_pelny_sezon: pelny,
+    sezon_od: od, sezon: nazwaSezonu(od), wskaznik_pelny_sezon: pelny, pompa_pelny_sezon: pelny,
     ogrzewanie_kwh: suma(w, 'ogrzewanie_kwh'), cwu_kwh: suma(w, 'cwu_kwh'), cwu_kwh_dobe: suma(w, 'cwu_kwh') / w.length,
     kwh_na_stopniodzien: suma(w, 'ogrzewanie_kwh') / suma(w, 'stopniodni'),
+    regresja_dni: chlodne.length, regresja_temp_min_c: Math.min(...chlodne), regresja_temp_max_c: Math.max(...chlodne),
+    kwadratowa_a: KRZYWA.a * pompa, kwadratowa_b: KRZYWA.b * pompa, kwadratowa_c: KRZYWA.c * pompa,
+    kwadratowa_kwh_przy_0c: ogrzewaniePrzy(0, pompa), kwadratowa_kwh_przy_minus_5c: ogrzewaniePrzy(-5, pompa),
   };
 });
 
@@ -141,6 +146,16 @@ const wydajnosc = sezony.map((s, i) => {
     cwu_kwh_dobe: cwu(w), cwu_kwh_dobe_poprz: jest ? cwu(poprz) : null, cwu_zmiana_proc: jest ? zmiana(cwu(w), cwu(poprz)) : null,
   };
 });
+
+const profil = sezony.flatMap((s, i) => Array.from({ length: 24 }, (_, godzina) => {
+  const noc = godzina < 5 || godzina > 21;
+  const szczyt = Math.exp(-((godzina - 7) ** 2) / 5) * 0.5 + Math.exp(-((godzina - 18) ** 2) / 8) * 0.6;
+  const poludnie = Math.exp(-((godzina - 12) ** 2) / 9) * 0.45;
+  return {
+    sezon_od: s.sezon_od, sezon: s.sezon, godzina,
+    pobor_bil_sr_grzewcze_kwh: 1.15 - i * 0.06 + szczyt - poludnie - (noc ? 0.1 + i * 0.07 : 0),
+  };
+}));
 
 /** Model i podsumowanie jak z RPC (#169) dla podanego kosztu. */
 export function modelZwrotu({ koszt = 64000, ostatniRok = 2025, oszczednosci = [2100, 3900, 6800, 7300, 7100, 7280] } = {}) {
@@ -183,6 +198,30 @@ const faktury = [
   faktura(11, 'rozliczeniowa', '2026-10-01', '2026-10-31', 95),
 ];
 
+// Od najnowszej, jak w zapytaniu.
+const taryfy = [
+  { id: 1, od: '2024-01-01', do: '2024-12-31', taryfa: 'PRZYKŁAD', cena_kwh_brutto: 0.7, cena_ponad_limit_brutto: 1.1, limit_kwh: 2500 },
+  { id: 2, od: '2025-01-01', do: '2025-12-31', taryfa: 'PRZYKŁAD', cena_kwh_brutto: 0.95, cena_ponad_limit_brutto: null, limit_kwh: null },
+  { id: 3, od: '2026-01-01', do: null, taryfa: 'PRZYKŁAD', cena_kwh_brutto: 1, cena_ponad_limit_brutto: null, limit_kwh: null },
+].reverse();
+
+const wpis = (id, od, doDnia, kategoria, opis, { og = [], cwu = [], dniPo = 14, inne = 0, wynik = null, parametry = null } = {}) => ({
+  wpis: { id, od, do: doDnia, kategoria, opis, wynik, parametry },
+  efekt: {
+    zmiana_id: id, okno_dni: 14, model: og.length ? 'kwadratowa' : null, temp_odniesienia_c: 3,
+    ogrzewanie_dni_przed: 14, ogrzewanie_dni_po: dniPo, cwu_dni_przed: 14, cwu_dni_po: dniPo,
+    ogrzewanie_przed_kwh_dobe: og[0] ?? null, ogrzewanie_po_kwh_dobe: og[1] ?? null, ogrzewanie_zmiana_proc: og[2] ?? null,
+    cwu_przed_kwh_dobe: cwu[0] ?? null, cwu_po_kwh_dobe: cwu[1] ?? null, cwu_zmiana_proc: cwu[2] ?? null, inne_zmiany_w_oknie: inne,
+  },
+});
+// Od najnowszej, jak w zapytaniu. Pierwsza zaczyna się o północy w Warszawie.
+const zmiany = [
+  wpis('z5', '2026-12-14T23:00:00+00:00', null, 'obnizenie', 'Obniżenie nocne o 1°C, 22:00–5:00', { dniPo: 3, parametry: { obnizenie_k: 1, godziny: '22-5' } }),
+  wpis('z4', '2026-11-10T17:30:00+00:00', null, 'krzywa', 'Krzywa grzewcza niżej o 2°C', { og: [11.4, 10.3, -9.6], cwu: [3.2, 3.2, 0.5], wynik: 'W domu bez różnicy.' }),
+  wpis('z3', '2026-01-20T11:00:00+00:00', '2026-03-31T10:00:00+00:00', 'cwu', 'CWU raz na dobę, w południe', { og: [12.1, 12, -0.8], cwu: [3.9, 3.3, -15.4], inne: 1 }),
+  wpis('z2', '2026-01-12T11:00:00+00:00', null, 'krzywa', 'Krzywa grzewcza bardziej płaska', { og: [12.9, 12.1, -6.2], cwu: [3.8, 3.9, 1.1], inne: 1 }),
+];
+
 /**
  * Wiersze bazy: tabela, widok albo RPC → odpowiedź (najnowsze dane pierwsze tam,
  * gdzie aplikacja czyta tylko ostatni wiersz).
@@ -202,6 +241,11 @@ export function odpowiedziBazy(scenariusz = 'dane') {
     inwestycja: [{ data_uruchomienia: URUCHOMIENIE }],
     instalacja: MOCE.map(m => ({ ...m, typ: 'pv' })),
     faktury,
+    v_sezony: sezony,
+    v_profil_godzinowy: profil,
+    taryfy,
+    zmiany_ustawien: zmiany.map(z => z.wpis),
+    v_zmiany_efekt: zmiany.map(z => z.efekt),
     licznik_godzinowy: [{ od: `${OSTATNI_ODCZYT}T22:00:00+00:00` }],
     pompa_dzienna: [{ data: '2026-12-17' }],
     pogoda_dzienna: [{ data: '2026-12-01' }],

@@ -263,6 +263,7 @@ Widoki modułu Prąd (#170) są w `src/components/prad`, a ich dane w `src/servi
 | `/wydatki/rok/2026` | Rok |
 | `/wydatki/do-rozliczenia`, `/wydatki/budzety`, `/wydatki/import` | Do rozliczenia, Budżety, Import CSV |
 | `/ustawienia` | kategorie i osoby |
+| `/prad/pulpit`, `/prad/wydajnosc`, `/prad/zuzycie`, `/prad/pompa`, `/prad/dziennik`, `/prad/taryfy` | moduł Prąd |
 
 - Zmiana miesiąca lub roku strzałkami podmienia adres, więc „wstecz” wraca do
   poprzedniego widoku. Otwarty modal „wstecz” zamyka (`src/lib/historiaModali.js`).

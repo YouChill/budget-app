@@ -194,3 +194,81 @@ export function oddaniePv(dzienne, moce, poczatek) {
     };
   });
 }
+
+// ── Pompa ────────────────────────────────────────────────────────────────────
+
+/** Ciągła oś dat: v_dzienne nie ma wierszy dla dób bez danych. */
+export function uzupelnijDni(wiersze, od, doDnia) {
+  const mapa = new Map(wiersze.map(w => [w.data, w]));
+  return Array.from({ length: ileDni(od, doDnia) + 1 }, (_, i) => {
+    const data = dodajDni(od, i);
+    return mapa.get(data) ?? { data };
+  });
+}
+
+/** `temp` leży poniżej zakresu temperatur, z których powstała krzywa sezonu. */
+export const ekstrapolacja = (sezon, temp) => sezon.regresja_temp_min_c != null && sezon.regresja_temp_min_c > temp;
+
+const jestPompa = (d) => d.ogrzewanie_kwh != null || d.cwu_kwh != null;
+
+/**
+ * Doby pompy jednego sezonu z ciągłą osią do ostatniej doby z danymi. Lato bez
+ * ogrzewania tylko ściska wykres, więc oś zaczyna się we wrześniu, chyba że
+ * dane kończą się wcześniej. null = brak danych pompy w sezonie.
+ */
+export function dniPompy(dzienne, sezonOd) {
+  const wSezonie = dzienne.filter(d => d.sezon_od === sezonOd && jestPompa(d));
+  if (!wSezonie.length) return null;
+  const pierwszy = wSezonie[0].data;
+  const koniec = wSezonie.at(-1).data;
+  const wrzesien = `${sezonOd.slice(0, 4)}-09-01`;
+  const od = pierwszy < wrzesien && koniec >= wrzesien ? wrzesien : pierwszy;
+  return { od, koniec, dni: uzupelnijDni(wSezonie, od, koniec) };
+}
+
+/**
+ * Zmiany ustawień na wykresie dziennym: `lista` z numerami od najstarszej,
+ * `znaczniki` po jednym na dzień („2, 3") i `pozniejsze`, które czekają na dane pompy.
+ */
+export function zmianyNaWykresie(zmiany, od, koniec) {
+  const zDniem = zmiany
+    .map(z => ({ ...z, dzien: czasWarszawski(z.od).slice(0, 10) }))
+    .sort((a, b) => a.od.localeCompare(b.od));
+  const lista = zDniem.filter(z => z.dzien >= od && z.dzien <= koniec).map((z, i) => ({ ...z, numer: i + 1 }));
+  const wgDnia = new Map();
+  for (const { dzien, numer } of lista) wgDnia.set(dzien, [...(wgDnia.get(dzien) ?? []), numer]);
+  return {
+    lista,
+    znaczniki: [...wgDnia].map(([dzien, numery]) => ({ dzien, etykieta: numery.join(', ') })),
+    pozniejsze: zDniem.filter(z => z.dzien > koniec),
+  };
+}
+
+// ── Czas w strefie Europe/Warsaw (dziennik ustawień) ─────────────────────────
+
+/** Chwila → 'RRRR-MM-DDTGG:MM' czasu warszawskiego (wartość pola datetime-local). */
+export const czasWarszawski = (chwila) =>
+  new Date(chwila).toLocaleString('sv-SE', { timeZone: 'Europe/Warsaw' }).slice(0, 16).replace(' ', 'T');
+
+/** Odwrotność `czasWarszawski`, niezależna od strefy urządzenia. */
+export function chwilaZWarszawy(lokalny) {
+  const cel = Date.parse(`${lokalny}:00Z`);
+  const przesuniecie = (czas) => Date.parse(`${czasWarszawski(czas)}:00Z`) - czas;
+  // Drugi krok poprawia godziny tuż przy zmianie czasu.
+  const przyblizenie = cel - przesuniecie(cel);
+  return new Date(cel - przesuniecie(przyblizenie)).toISOString();
+}
+
+// ── Formularze ───────────────────────────────────────────────────────────────
+
+/**
+ * '1 234,56' → 1234.56; puste → null; nieczytelne → NaN. Kropka z trzema cyframi
+ * po niej („1.234") może być separatorem tysięcy, więc też NaN, chyba że
+ * `cena` — tam 0.912 to zwykły zapis.
+ */
+export function liczbaZPola(tekst, { cena = false } = {}) {
+  if (!cena && /\.\d{3}$/.test(String(tekst ?? '').trim())) return NaN;
+  const czysty = String(tekst ?? '').replace(/\s/g, '').replace(',', '.').replace('−', '-');
+  if (czysty === '') return null;
+  return /^-?\d+(\.\d+)?$/.test(czysty) ? Number(czysty) : NaN;
+}
