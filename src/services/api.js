@@ -6,6 +6,7 @@ import { biezacyUzytkownik, sprawdzAutora } from '../lib/wlasciciel';
 import { bladBezTokenu, czyBezTokenu } from '../lib/odswiezanieTokenu';
 import { LIMIT_HMAC_MS, fetchZLimitem } from '../lib/limitCzasu';
 import { kanonicznyRachunek } from '../lib/odciski';
+import { polaZapisu } from '../lib/zmianyTransakcji';
 import * as pamiecRoku from '../lib/pamiecRoku';
 
 // ═══════════════════════════════════════════
@@ -211,22 +212,25 @@ export async function addTransakcja(transakcja, autor) {
 }
 
 /**
- * Zmienia transakcję. Edycja bez zmian też zwraca wiersz, więc brak wiersza
- * znaczy, że transakcji nie ma już w budżecie (#247): rzuca `brakTransakcji`.
+ * Zmienia transakcję: tylko pola z `transakcja.zmienione`, a bez tej listy
+ * wszystkie (#255, zmianyTransakcji.js). Edycja bez zmian też zwraca wiersz, więc
+ * brak wiersza znaczy, że transakcji nie ma już w budżecie (#247): rzuca
+ * `brakTransakcji`.
  */
 export async function updateTransakcja(id, transakcja, autor) {
   const householdId = await getHouseholdId(autor);
+  const rekord = {
+    data: transakcja.data,
+    typ: transakcja.typ,
+    kwota: Math.abs(transakcja.kwota),
+    kategoria: transakcja.kategoria,
+    podkategoria: transakcja.podkategoria || null,
+    osoba: transakcja.osoba,
+    komentarz: transakcja.komentarz || null,
+  };
   const { data, error, status } = await db.budzet
     .from('transakcje')
-    .update({
-      data: transakcja.data,
-      typ: transakcja.typ,
-      kwota: Math.abs(transakcja.kwota),
-      kategoria: transakcja.kategoria,
-      podkategoria: transakcja.podkategoria || null,
-      osoba: transakcja.osoba,
-      komentarz: transakcja.komentarz || null,
-    })
+    .update(Object.fromEntries(polaZapisu(transakcja).map(pole => [pole, rekord[pole]])))
     .eq('id', id)
     .eq('household_id', householdId)
     .select('id');

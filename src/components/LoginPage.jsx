@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { useNiezapisane } from '../hooks/useNiezapisane';
 import { useAuth } from '../contexts/AuthContext';
-import { getQueuedOperations } from '../services/offlineQueue';
+import { getQueuedOperations, poZmianieKolejki } from '../services/offlineQueue';
 import { odmiana } from '../utils/format';
 
 function OfflineBanner() {
@@ -71,7 +71,9 @@ export default function LoginPage({ niezapisaneZmiany = false }) {
   }, [isRecoveringPassword]);
 
   // Zostają po wygaśnięciu sesji, każda pod swoim kontem (#258); „Wyloguj” je usuwa.
-  const niewyslane = mode === MODES.SIGNIN ? getQueuedOperations().length : 0;
+  // Zapis przerwany końcem sesji dochodzi, gdy ten ekran już widać (#278).
+  const wKolejce = useSyncExternalStore(poZmianieKolejki, () => getQueuedOperations().length);
+  const niewyslane = mode === MODES.SIGNIN ? wKolejce : 0;
 
   const switchMode = (newMode) => {
     setMode(newMode);

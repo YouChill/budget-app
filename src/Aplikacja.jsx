@@ -14,7 +14,7 @@ import { useToast } from './contexts/ToastContext';
 import { brakPolaczenia, niePobrano } from './lib/bladPobrania';
 import { sprawdzOdswiezanie } from './lib/odswiezanieTokenu';
 import { ileLokalnychRegul } from './lib/lokalneReguly';
-import { czekajacaWersja, getQueuedOperations, kluczTransakcji } from './services/offlineQueue';
+import { czekajacaWersja, getQueuedOperations, kluczTransakcji, zCzekajacymi } from './services/offlineQueue';
 import { uniewaznij as uniewaznijLata } from './lib/pamiecRoku';
 import { useOffline } from './hooks/useOffline';
 import { useBudgets } from './hooks/useBudgets';
@@ -227,6 +227,9 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   useSynchronizacja({ userId: user?.id, isOffline, wstrzymane: isSyncing });
   useZmianaDanych(['transakcje'], uniewaznijLata);
 
+  const { zmienionaObok, wlasna, zapisywana, niepewna } = useZmianaObok({
+    edytowana: editingTransaction, userId: user?.id, isOffline, transakcje,
+  });
   const { isSaving, addTransaction, editTransaction, deleteTransaction } = useTransactionActions({
     isOffline,
     userId: user?.id,
@@ -236,14 +239,15 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     refreshPendingCount,
     wyslijKolejke: wyslij,
     onUsuwana: pokazUsuwana,
+    onZapis: zapisywana,
     addToast,
   });
 
   const filters = useTransactionFilters(transakcje, { widoczne: widok?.id === 'miesiac' });
   const { selectedCategory, toggleCategory, clearFilters } = filters;
 
-  // Otwórz formularz edycji — z ostatnią czekającą wersją, jeśli jest. Zapis
-  // niesie wszystkie pola, więc start z wersji serwera cofnąłby ją (#249).
+  // Otwórz formularz edycji — razem z czekającymi zmianami, jeśli są (#249). Zapis
+  // obejmie to, co zmieniło się względem tego stanu (#255).
   const handleOpenEdit = (transaction) => {
     const czeka = czekajacaWersja(user?.id, transaction.id);
     if (czeka?.usuwana) {
@@ -251,13 +255,10 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
       return;
     }
     setEditingTransaction({
-      ...transaction, ...czeka?.wersja, id: transaction.id, podstawa: czeka?.wersja ?? null, zListy: transaction,
+      ...zCzekajacymi(user?.id, transaction), podstawa: czeka?.wersja ?? null, zListy: transaction,
     });
     setShowForm(true);
   };
-  const { zmienionaObok, wlasna, zapisywana, niepewna } = useZmianaObok({
-    edytowana: editingTransaction, userId: user?.id, isOffline, transakcje,
-  });
   const przeszkoda = !zmienionaObok ? null : wlasna ? ZAPISANO_WCZESNIEJSZA : ZMIENIONO_OBOK;
   // Na bieżąco: zmiana może się wysłać przy otwartym formularzu.
   const czekajaceEdytowanej = editingTransaction
@@ -288,9 +289,8 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
       addToast(przeszkoda, 'error');
       return;
     }
-    if (editingTransaction) zapisywana(editingTransaction.id, transakcja);
     const ok = editingTransaction
-      ? await editTransaction(editingTransaction.id, transakcja, editingTransaction.podstawa)
+      ? await editTransaction(editingTransaction, transakcja)
       : await addTransaction(transakcja);
     if (ok) zamknijFormularz();
   };

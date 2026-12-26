@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react';
-import { addToQueue, czekajacaWersja, zapiszEdycje } from '../services/offlineQueue';
+import { addToQueue, czekajacaWersja, zCzekajacymi, zapiszEdycje } from '../services/offlineQueue';
 import * as api from '../services/api';
-import { POWODY } from '../lib/bledyWysylki';
-import { czyNieWyszlo } from '../lib/odswiezanieTokenu';
+import { POWODY, czyWynikNieznany } from '../lib/bledyWysylki';
+import { czyNieWyszlo, jestPolaczenie } from '../lib/odswiezanieTokenu';
 import { czyLimitCzasu } from '../lib/limitCzasu';
+import { biezacyUzytkownik, ileWylogowan } from '../lib/wlasciciel';
+import { poZapisie, tresc, zmienionePola } from '../lib/zmianyTransakcji';
 import { logger } from '../utils/logger';
 
 // Bez odpowiedzi serwera nie wolno mówić „nie udało się”: zapis mógł dotrzeć.
@@ -16,6 +18,17 @@ const opisBledu = (err, zwykly, dalej) => {
 export const ZMIENIONO_OBOK = 'Tę transakcję zmieniono lub usunięto w innej karcie albo na innym urządzeniu. Otwórz edycję jeszcze raz.';
 export const ZAPISANO_WCZESNIEJSZA = 'Twoja poprzednia zmiana tej transakcji jest już zapisana, ale ten formularz jej nie zawiera. Otwórz edycję jeszcze raz.';
 const PONOW = 'Spróbuj ponownie, nic nie zapisze się dwa razy.';
+const OFFLINE = {
+  dodanie: 'Transakcja zapisana offline — zsynchronizuje się po połączeniu',
+  edycja: 'Zmiana zapisana offline — zsynchronizuje się po połączeniu',
+  usuniecie: 'Usunięcie zapisane offline — zsynchronizuje się po połączeniu',
+};
+
+/**
+ * Zapis czekał na nowy token i go nie dostał (awaria albo odmowa sesji), więc
+ * serwer na pewno niczego nie wykonał: żądanie nie wyszło albo wróciło z 401.
+ */
+const bezTokenu = (err) => czyNieWyszlo(err) || Boolean(err?.brakSesji);
 
 // Dodawanie, edycja i usuwanie transakcji — online przez API, offline
 // optymistycznie w stanie + kolejka do synchronizacji (usePendingOperations).
@@ -25,7 +38,12 @@ const PONOW = 'Spróbuj ponownie, nic nie zapisze się dwa razy.';
 // kolejki, także online. Wysłana wprost wyprzedziłaby tamtą: edycja niedodanej
 // transakcji „udałaby się” na zerze wierszy, a stara edycja nadpisałaby nową (#236).
 // Gdy czeka usunięcie, nie ma czego zmieniać: `onUsuwana(id)` to wyjaśnia (#249).
-export function useTransactionActions({ isOffline, userId, transakcje, setTransakcje, refresh, refreshPendingCount, wyslijKolejke, onUsuwana, addToast }) {
+//
+// Do kolejki trafia też zapis, który nie doczekał się tokenu (#278). Autorem jest
+// zawsze `userId`, osoba z chwili kliknięcia: w trakcie czekania sesja mogła się
+// skończyć, a komponent zniknąć. `onZapis(id, transakcja)`: treść, która za chwilę
+// może się znaleźć w bazie.
+export function useTransactionActions({ isOffline, userId, transakcje, setTransakcje, refresh, refreshPendingCount, wyslijKolejke, onUsuwana, onZapis, addToast }) {
   const [isSaving, setIsSaving] = useState(false);
 
   const brakMiejsca = (err) => {
@@ -35,7 +53,7 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
   // Lista miesiąca może mieć jeszcze wersję z serwera, starszą niż czekająca.
   const przedUsunieciem = (id, czeka) => {
     const zListy = transakcje.find(t => t.id === id);
-    return czeka ? { ...zListy, ...czeka.wersja, id } : zListy;
+    return czeka ? zCzekajacymi(userId, { ...tresc(czeka.wersja), ...zListy, id }) : zListy;
   };
 
   // `przed`: transakcja sprzed zmiany — do opisu na liście niewysłanych i do
@@ -50,38 +68,60 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
     refreshPendingCount();
     return true;
   };
-  const poZakolejkowaniu = (offline) => {
-    addToast(isOffline ? offline : 'Zmiana czeka na wysłanie', isOffline ? 'success' : 'info');
+  const poZakolejkowaniu = (co) => {
+    addToast(isOffline ? OFFLINE[co] : 'Zmiana czeka na wysłanie', isOffline ? 'success' : 'info');
     if (!isOffline) wyslijKolejke();
+  };
+  // Zapis bez tokenu trafił do kolejki. Gdy brakuje połączenia albo logowania,
+  // wysyłka ruszy sama po ich powrocie. O czekającej zmianie mówi ekran logowania.
+  const poBrakuTokenu = (co) => {
+    if (biezacyUzytkownik() === null) return;
+    if (!jestPolaczenie()) addToast(OFFLINE[co]);
+    else {
+      addToast('Zmiana czeka na wysłanie', 'info');
+      wyslijKolejke();
+    }
+  };
+  /** Do sprawdzenia po błędzie: czy zapis zaczęty teraz ma trafić do kolejki. */
+  const pilnujTokenu = () => {
+    const wylogowania = ileWylogowan();
+    return (err) => bezTokenu(err) && wylogowania === ileWylogowan();
   };
 
   // Treści wysłane już pod danym id, z których któraś mogła się zapisać.
   const probyRef = useRef(new Map());
+  // To samo dla edycji, dopóki otwarty jest ten sam formularz.
+  const edycjaRef = useRef({ edytowana: null, proby: [] });
 
   const addTransaction = async (transakcja) => {
     const { id = crypto.randomUUID(), ...dane } = transakcja;
-    const tresc = JSON.stringify(dane);
     const wczesniejsze = probyRef.current.get(id) ?? [];
     // Pod tym id mogła się zapisać inna treść niż teraz w formularzu.
-    const poprawiona = wczesniejsze.some(t => t !== tresc);
+    const zmienione = zmienionePola(wczesniejsze, dane);
+    const poprawiona = zmienione.length > 0;
+    const poprawka = { ...dane, zmienione };
     const doKolejki = () => {
       // Optimistic update + queue. Docelowe UUID jest już teraz: ponowienie
       // po zgubionej odpowiedzi nie zrobi duplikatu, a edycja/usunięcie tej
       // transakcji przed synchronizacją trafi w ten sam rekord.
       if (!enqueue('addTransakcja', { transakcja: { ...dane, id } })) return false;
-      if (poprawiona) enqueue('updateTransakcja', { id, transakcja: dane });
+      if (poprawiona) enqueue('updateTransakcja', { id, transakcja: poprawka });
       setTransakcje([...transakcje.filter(t => t.id !== id), { ...dane, id, _offline: true }]);
-      addToast('Transakcja zapisana offline — zsynchronizuje się po połączeniu');
       return true;
     };
-    if (isOffline) return doKolejki();
+    if (isOffline) {
+      if (!doKolejki()) return false;
+      addToast(OFFLINE.dodanie);
+      return true;
+    }
 
+    const nieDostal = pilnujTokenu();
     setIsSaving(true);
     try {
-      probyRef.current.set(id, [...wczesniejsze, tresc]);
-      const result = await api.addTransakcja({ ...dane, id });
+      probyRef.current.set(id, [...wczesniejsze, dane]);
+      const result = await api.addTransakcja({ ...dane, id }, userId);
       if (result.success) {
-        if (result.duplicate && poprawiona) await api.updateTransakcja(id, dane);
+        if (result.duplicate && poprawiona) await api.updateTransakcja(id, poprawka, userId);
         probyRef.current.delete(id);
         await refresh();
         addToast('Transakcja została dodana');
@@ -89,8 +129,11 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
       }
       addToast('Nie udało się dodać transakcji', 'error');
     } catch (err) {
-      // Czekało na token i go nie dostało: aplikacja działa już jak bez sieci.
-      if (czyNieWyszlo(err)) return doKolejki();
+      if (nieDostal(err)) {
+        if (!doKolejki()) return false;
+        poBrakuTokenu('dodanie');
+        return true;
+      }
       logger.error('App', err);
       addToast(opisBledu(err, 'Błąd podczas zapisywania', PONOW), 'error');
     } finally {
@@ -99,9 +142,10 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
     return false;
   };
 
-  // Edycja czekającej transakcji albo bez sieci. Zwraca null, gdy ma iść wprost do bazy.
-  const edytujWKolejce = async (id, transakcja, podstawa) => {
+  // Edycja czekającej transakcji albo bez sieci (`zawsze`). Zwraca null, gdy ma iść wprost do bazy.
+  const edytujWKolejce = async (id, transakcja, podstawa, zawsze) => {
     const przed = transakcje.find(t => t.id === id);
+    const naLiscie = () => setTransakcje(transakcje.map(t => (t.id === id ? { ...poZapisie(t, transakcja), _offline: true } : t)));
     setIsSaving(true);
     try {
       const wynik = await zapiszEdycje({ userId, id, transakcja, podstawa, przed });
@@ -115,29 +159,50 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
       }
       if (wynik === 'zapisana') {
         refreshPendingCount();
+        naLiscie();
         return true;
       }
+      if (!zawsze) return null;
+      if (!enqueue('updateTransakcja', { id, transakcja }, przed)) return false;
+      naLiscie();
+      return true;
     } catch (err) {
       brakMiejsca(err);
       return false;
     } finally {
       setIsSaving(false);
     }
-    return isOffline ? enqueue('updateTransakcja', { id, transakcja }, przed) : null;
   };
 
-  const editTransaction = async (id, transakcja, podstawa = null) => {
-    const zakolejkowana = isOffline || czekajacaWersja(userId, id) ? await edytujWKolejce(id, transakcja, podstawa) : null;
+  /**
+   * `edytowana`: transakcja, z którą otwarto formularz, a w niej `podstawa`, czyli
+   * czekająca zmiana (null = żadna). Zapisują się pola, którymi `dane` się od niej
+   * różnią, i te, które mogła zmienić wcześniejsza próba z tego formularza.
+   */
+  const editTransaction = async (edytowana, dane) => {
+    const { id, podstawa = null } = edytowana;
+    if (edycjaRef.current.edytowana !== edytowana) edycjaRef.current = { edytowana, proby: [] };
+    const { proby } = edycjaRef.current;
+    const zmienione = zmienionePola([edytowana, ...proby], dane);
+    if (zmienione.length === 0) {
+      addToast('Nic nie zmieniono', 'info');
+      return true;
+    }
+    const transakcja = { ...dane, zmienione };
+    onZapis?.(id, transakcja);
+
+    const zakolejkowana = isOffline || czekajacaWersja(userId, id)
+      ? await edytujWKolejce(id, transakcja, podstawa, isOffline) : null;
     if (zakolejkowana === false) return false;
     if (zakolejkowana) {
-      setTransakcje(transakcje.map(t => (t.id === id ? { ...t, ...transakcja, _offline: true } : t)));
-      poZakolejkowaniu('Zmiana zapisana offline — zsynchronizuje się po połączeniu');
+      poZakolejkowaniu('edycja');
       return true;
     }
 
+    const nieDostal = pilnujTokenu();
     setIsSaving(true);
     try {
-      const result = await api.updateTransakcja(id, transakcja);
+      const result = await api.updateTransakcja(id, transakcja, userId);
       if (result.success) {
         await refresh();
         addToast('Transakcja została zaktualizowana');
@@ -145,6 +210,12 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
       }
       addToast('Nie udało się zaktualizować transakcji', 'error');
     } catch (err) {
+      if (nieDostal(err)) {
+        if (!await edytujWKolejce(id, transakcja, podstawa, true)) return false;
+        poBrakuTokenu('edycja');
+        return true;
+      }
+      if (czyWynikNieznany(err)) proby.push(dane);
       logger.error('App', err);
       addToast(opisBledu(err, 'Błąd podczas aktualizacji', PONOW), 'error');
       if (err.brakTransakcji) await refresh(false);
@@ -160,16 +231,21 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
       onUsuwana(id);
       return false;
     }
-    if (isOffline || czeka) {
+    const doKolejki = (czekajaca) => {
       // Także dla transakcji dodanej offline: kolejka wykona add, potem delete.
-      if (!enqueue('deleteTransakcja', { id }, przedUsunieciem(id, czeka))) return false;
+      if (!enqueue('deleteTransakcja', { id }, przedUsunieciem(id, czekajaca))) return false;
       setTransakcje(transakcje.filter(t => t.id !== id));
-      poZakolejkowaniu('Usunięcie zapisane offline — zsynchronizuje się po połączeniu');
+      return true;
+    };
+    if (isOffline || czeka) {
+      if (!doKolejki(czeka)) return false;
+      poZakolejkowaniu('usuniecie');
       return true;
     }
 
+    const nieDostal = pilnujTokenu();
     try {
-      const result = await api.deleteTransakcja(id);
+      const result = await api.deleteTransakcja(id, userId);
       if (result.success !== false) {
         await refresh();
         addToast('Transakcja została usunięta');
@@ -177,6 +253,14 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
       }
       addToast('Nie udało się usunąć transakcji', 'error');
     } catch (err) {
+      if (nieDostal(err)) {
+        // W trakcie czekania mogło już trafić tam drugie kliknięcie albo zmiana z innej karty.
+        const czekajaca = czekajacaWersja(userId, id);
+        if (czekajaca?.usuwana) return true;
+        if (!doKolejki(czekajaca)) return false;
+        poBrakuTokenu('usuniecie');
+        return true;
+      }
       logger.error('App', err);
       addToast(opisBledu(err, 'Błąd podczas usuwania', 'Jeśli transakcja została na liście, usuń ją ponownie.'), 'error');
     }
@@ -189,15 +273,19 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
 /**
  * Lista miesiąca po usunięciu niewysłanych zmian bez sieci, gdy nie da się jej
  * pobrać od nowa. `czekaja` to operacje, które zostały w kolejce: dopóki jest
- * wśród nich późniejsza zmiana tej transakcji, na liście widać jej skutek.
+ * wśród nich późniejsza zmiana tej transakcji, na liście widać jej skutek, ale już
+ * bez usuniętej (#255).
  */
 export function cofnijUsuniete(transakcje, usuniete, czekaja, { month, year }) {
   const okres = `${year}-${String(month).padStart(2, '0')}`;
   return usuniete.reduce((lista, op) => {
     if (op.action === 'addTransakcja') return lista.filter(t => t.id !== op.payload.transakcja?.id);
     const { przed, payload: { id } } = op;
-    const kolejne = czekaja.filter(o => o.payload.id === id);
-    if (!przed || kolejne.some(o => o.timestamp >= op.timestamp)) return lista;
+    const nastepna = czekaja.findLast(o => o.payload.id === id && o.timestamp >= op.timestamp);
+    if (nastepna?.payload.transakcja) {
+      return lista.map(t => (t.id === id ? { ...t, ...tresc(nastepna.payload.transakcja), id } : t));
+    }
+    if (!przed || nastepna) return lista;
     if (op.action === 'updateTransakcja') return lista.map(t => (t.id === id ? przed : t));
     return przed.data?.startsWith(okres) && !lista.some(t => t.id === id) ? [...lista, przed] : lista;
   }, transakcje);

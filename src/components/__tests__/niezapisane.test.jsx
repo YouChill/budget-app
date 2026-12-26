@@ -10,6 +10,7 @@ vi.mock('../../services/api', () => ({
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: vi.fn() }));
 
 vi.mock('../../services/offlineQueue', () => ({
+  poZmianieKolejki: () => () => {},
   processQueue: vi.fn(), getQueuedOperations: () => [], saDoWyslania: () => true, usunZmiane: vi.fn(),
 }));
 

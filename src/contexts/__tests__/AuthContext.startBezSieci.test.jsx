@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 
 // Start z wygasłym tokenem (#258) na prawdziwym kliencie supabase-js i naszym
 // `fetch`: o wyniku decyduje to, co biblioteka robi z odpowiedzią. Moduły są
@@ -379,6 +379,67 @@ describe('otwarta aplikacja', () => {
     await minie(120_000);
     widac('A online');
     expect(zapisy()).toBe(0);
+  });
+
+  describe('serwer odrzuca sesję, gdy zapis czeka na token (#278)', () => {
+    const pelna = { id: 't1', data: '2026-11-02', typ: 'Wydatek', kwota: 40, kategoria: 'Dom', podkategoria: null, osoba: 'Ala', komentarz: null };
+    const akcje = [
+      ['dodanie', (h) => h.addTransaction({ ...pelna, id: 'n1' }), 'addTransakcja'],
+      ['edycja', (h) => h.editTransaction({ ...pelna, podstawa: null, zListy: pelna }, { ...pelna, kwota: 50 }), 'updateTransakcja'],
+      ['usunięcie', (h) => h.deleteTransaction('t1'), 'deleteTransakcja'],
+    ];
+    const doDanych = () => serwer.mock.calls.filter(([url]) => String(url).includes('/rest/v1/')).length;
+    // Urządzenie spało: token wygasł, a kliknięcie jest pierwsze po przebudzeniu.
+    const kliknijZWygaslym = async (akcja, { profil }) => {
+      await otworz();
+      if (profil) {
+        serwer.mockImplementation(async () => odp(200, { id: 'A', household_id: 'dom' }));
+        await modul.api.getUserProfile();
+      }
+      serwer.mockClear();
+      let odpowiedz;
+      serwer.mockImplementation((...z) => new Promise((ok, zle) => { odpowiedz = ok; wisi(...z).catch(zle); }));
+      vi.setSystemTime(Date.now() + 400_000);
+      const { useTransactionActions } = await import('../../hooks/useTransactionActions');
+      const addToast = vi.fn();
+      const nic = () => {};
+      const { result } = renderHook(() => useTransactionActions({
+        isOffline: false, userId: 'A', transakcje: [pelna], setTransakcje: nic, refresh: async () => {},
+        refreshPendingCount: nic, wyslijKolejke: nic, onUsuwana: nic, addToast,
+      }));
+      let wynik;
+      act(() => { wynik = akcja(result.current); });
+      await minie(100);
+      return { wynik, addToast, odpowiedz: (o) => odpowiedz(o) };
+    };
+
+    it.each(akcje.flatMap(([n, a, r]) => [[n, 'profil w pamięci', a, r, true], [n, 'bez profilu', a, r, false]]))('%s (%s): do niewysłanych tej osoby, bez żądania do danych', async (_, _p, akcja, rodzaj, profil) => {
+      const { wynik, addToast, odpowiedz } = await kliknijZWygaslym(akcja, { profil });
+      odpowiedz(ODMOWA());
+      await minie(100);
+      expect(await wynik).toBe(true);
+      widac('logowanie');
+      expect(doDanych()).toBe(0);
+      expect(modul.getQueuedOperations().map(op => [op.action, op.userId])).toEqual([[rodzaj, 'A']]);
+      expect(addToast).not.toHaveBeenCalled();
+    });
+
+    it('żądanie czekające już po sprawdzeniu osoby nie wychodzi bez logowania', async () => {
+      const { wynik, odpowiedz } = await kliknijZWygaslym(() => modul.db.budzet.from('transakcje').insert({ id: 'x' }).then(w => w.error), { profil: true });
+      odpowiedz(ODMOWA());
+      await minie(100);
+      expect(modul.czyNieWyszlo(await wynik)).toBe(true);
+      expect(doDanych()).toBe(0);
+    });
+
+    it.each(akcje)('%s i „Wyloguj” w trakcie czekania: nic nie zostaje na urządzeniu', async (_, akcja) => {
+      const { wynik } = await kliknijZWygaslym(akcja, { profil: true });
+      await act(() => auth.logout());
+      await minie(100);
+      expect(await wynik).toBe(false);
+      expect(doDanych()).toBe(0);
+      expect(localStorage.length).toBe(0);
+    });
   });
 
   // Token bliski wygaśnięcia, sieć jest, a serwer logowania milczy.

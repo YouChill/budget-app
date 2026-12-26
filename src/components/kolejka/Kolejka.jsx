@@ -23,7 +23,7 @@ import { useRecognitionRules } from './useRecognitionRules';
 import { useAiCategorization } from './useAiCategorization';
 import { useNiezapisane } from '../../hooks/useNiezapisane';
 import { useZmianaDanych } from '../../hooks/useZmianaDanych';
-import { trescTransakcji } from '../../hooks/useZmianaObok';
+import { trescTransakcji } from '../../lib/zmianyTransakcji';
 import { TRESC_NIEZNANA, polaczKarty } from './wyslaneObok';
 import LocalRulesMigrationDialog from './LocalRulesMigrationDialog';
 import KolejkaLista from './KolejkaLista';

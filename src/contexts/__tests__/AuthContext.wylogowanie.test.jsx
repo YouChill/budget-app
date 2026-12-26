@@ -210,6 +210,16 @@ it.each([
   else expect(status).toBeNull();
 });
 
+it('ekran logowania pokazuje też zmianę, która trafiła do kolejki już po nim (#278)', async () => {
+  cleanup();
+  localStorage.clear();
+  render(<AuthProvider><LoginPage /></AuthProvider>);
+  await screen.findByText('Hasło');
+  expect(screen.queryByRole('status')).toBeNull();
+  act(() => { operacja('A'); });
+  expect(screen.getByRole('status')).toHaveTextContent('Na tym urządzeniu czeka 1 niewysłana zmiana transakcji.');
+});
+
 // Prawdziwy LoginPage: po #214 nie jest odmontowywany, więc sam musi wyjść
 // z ustawiania hasła.
 describe('ekran nowego hasła', () => {

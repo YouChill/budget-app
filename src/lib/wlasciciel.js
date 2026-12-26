@@ -16,10 +16,12 @@ export const ustawBiezacego = (id, token = id === undefined ? undefined : null) 
 export const biezacyUzytkownik = () => biezacy;
 export const biezacyToken = () => tokenBiezacego;
 
+export const ZMIANA_KONTA = 'ZmianaKonta';
+
 export class ZmianaKonta extends Error {
   constructor() {
     super('Zapis przerwany: w międzyczasie zmieniło się zalogowane konto');
-    this.name = 'ZmianaKonta';
+    this.name = ZMIANA_KONTA;
     this.brakSesji = true; // autor nie jest już zalogowany
   }
 }
@@ -29,3 +31,23 @@ export function sprawdzAutora(autor, idSesji) {
   if (autor === undefined) return;
   if (autor !== idSesji || (biezacy !== undefined && biezacy !== autor)) throw new ZmianaKonta();
 }
+
+// Ile razy na tym urządzeniu kliknięto „Wyloguj”, także w innej karcie. Kto to robi,
+// chce zostawić urządzenie bez swoich danych, więc zapis, który czekał wtedy na
+// token, nie może już trafić do niewysłanych; po odmowie serwera musi (#278).
+// Klucz w localStorage tylko powiadamia inne karty i od razu znika.
+const KLUCZ = 'budzet_wylogowanie';
+let wylogowania = 0;
+export function zapiszWylogowanie() {
+  wylogowania++;
+  try {
+    localStorage.setItem(KLUCZ, '1');
+    localStorage.removeItem(KLUCZ);
+  } catch {
+    // inne karty się nie dowiedzą
+  }
+}
+window.addEventListener('storage', (e) => {
+  if (e.key === KLUCZ && e.newValue) wylogowania++;
+});
+export const ileWylogowan = () => wylogowania;
