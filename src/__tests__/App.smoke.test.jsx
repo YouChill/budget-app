@@ -141,7 +141,7 @@ describe('App — złożenie po podziale', () => {
     await user.click(within(dialog).getByRole('button', { name: /Dodaj transakcję/ }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(api.addTransakcja).toHaveBeenCalledWith(expect.objectContaining({ kwota: 12, kategoria: 'Transport', osoba: 'Paweł' }));
+    expect(api.addTransakcja).toHaveBeenCalledWith(expect.objectContaining({ kwota: 12, kategoria: 'Transport', osoba: 'Paweł' }), 'u1');
     expect(api.getAllData).toHaveBeenCalledTimes(2);
     expect(await screen.findByText('Transakcja została dodana')).toBeInTheDocument();
   });
@@ -155,7 +155,7 @@ describe('App — złożenie po podziale', () => {
     await user.click(screen.getByRole('button', { name: /Usuń transakcję Jedzenie/ }));
     expect(api.deleteTransakcja).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Usuń' }));
-    await waitFor(() => expect(api.deleteTransakcja).toHaveBeenCalledWith('t1'));
+    await waitFor(() => expect(api.deleteTransakcja).toHaveBeenCalledWith('t1', 'u1'));
   });
 
   it('kolejka: licznik w paskach i baner niepełnych sum miesiąca', async () => {
@@ -273,7 +273,7 @@ describe('App — adresy i historia', () => {
     await user.type(dialog.getByLabelText('Kwota (PLN)'), '12');
     await user.selectOptions(dialog.getByLabelText('Kategoria'), 'Transport');
     await user.click(dialog.getByRole('button', { name: /Dodaj transakcję/ }));
-    await waitFor(() => expect(api.addTransakcja).toHaveBeenCalledWith(expect.objectContaining({ osoba: 'Paweł', kategoria: 'Transport' })));
+    await waitFor(() => expect(api.addTransakcja).toHaveBeenCalledWith(expect.objectContaining({ osoba: 'Paweł', kategoria: 'Transport' }), 'u1'));
   });
 
   it('start bez sieci: po powrocie połączenia dociąga słowniki i otwiera widok', async () => {
@@ -402,6 +402,7 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
     await screen.findByRole('button', { name: 'Wyślij ponownie' });
     api.processOfflineOperation.mockResolvedValue({ success: true });
     await user.click(screen.getByRole('button', { name: /^Edytuj transakcję Jedzenie/ }));
+    await user.type(screen.getByLabelText('Komentarz (opcjonalnie)'), 'x');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Zapisz/ }));
     expect(await screen.findByText('Wysłano 1 zmianę')).toBeInTheDocument();
     expect(api.updateTransakcja).not.toHaveBeenCalled();
@@ -428,7 +429,25 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
     await user.clear(dialog.getByLabelText('Kwota (PLN)'));
     await user.type(dialog.getByLabelText('Kwota (PLN)'), '99');
     await user.click(dialog.getByRole('button', { name: /Zapisz/ }));
-    await waitFor(() => expect(api.updateTransakcja).toHaveBeenCalledWith('t1', expect.objectContaining({ kategoria: 'Transport', kwota: 99 })));
+    await waitFor(() => expect(api.updateTransakcja).toHaveBeenCalledWith('t1', expect.objectContaining({ kategoria: 'Transport', kwota: 99, zmienione: ['kwota'] }), 'u1'));
+  });
+
+  it('formularz z czekającą zmianą bierze pozostałe pola z serwera, a nie z chwili tamtej edycji (#255)', async () => {
+    api.processOfflineOperation.mockRejectedValue(blad(503));
+    niewyslana('updateTransakcja', { id: 't1', transakcja: { ...nowa, id: 't1', kwota: 77, komentarz: 'stary', zmienione: ['kwota'] } });
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByText('Transakcje (3)');
+    await user.click(await screen.findByRole('button', { name: /^Edytuj transakcję Jedzenie/ }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByLabelText('Kwota (PLN)')).toHaveValue(77);
+    expect(dialog.getByLabelText('Komentarz (opcjonalnie)')).toHaveValue('Biedronka');
+    const przed = getQueuedOperations('u1').map(op => op.payload);
+    await user.click(dialog.getByRole('button', { name: /Zapisz/ }));
+    expect(await screen.findByText('Nic nie zmieniono')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(getQueuedOperations('u1').map(op => op.payload)).toEqual(przed);
+    expect(api.updateTransakcja).not.toHaveBeenCalled();
   });
 
   describe('zmiana z innej karty przy otwartym formularzu', () => {
@@ -449,7 +468,8 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
       await screen.findByText('Transakcje (3)');
       await user.click(await screen.findByRole('button', { name: /^Edytuj transakcję Jedzenie/ }));
       const dialog = within(screen.getByRole('dialog'));
-      return { user, dialog, zapisz: () => user.click(dialog.getByRole('button', { name: /Zapisz/ })) };
+      const zapisz = () => user.click(dialog.getByRole('button', { name: /Zapisz/ }));
+      return { user, dialog, zapisz, poprawKomentarz: () => user.type(dialog.getByLabelText('Komentarz (opcjonalnie)'), '!') };
     };
     const edycjaObok = (inne = {}) => niewyslana('updateTransakcja', { id: 't1', transakcja: { ...nowa, id: 't1', kategoria: 'Transport', ...inne } });
     beforeEach(() => { api.updateTransakcja.mockResolvedValue({ success: true }); });
@@ -484,7 +504,8 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
       ['inna transakcja', () => niewyslana('updateTransakcja', { id: 't2', transakcja: nowa })],
       ['inna osoba', () => addToQueue({ action: 'deleteTransakcja', userId: 'u2', payload: { id: 't1' } })],
     ])('%s: nie przeszkadza', async (_, dopisz) => {
-      const { dialog, zapisz } = await otworzEdycje();
+      const { dialog, zapisz, poprawKomentarz } = await otworzEdycje();
+      await poprawKomentarz();
       zInnejKarty(dopisz);
       expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
       await zapisz();
@@ -514,8 +535,9 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
     it('czekająca zmiana z formularza, wysłana albo odrzucona przez inną kartę, nie przeszkadza', async () => {
       api.processOfflineOperation.mockRejectedValueOnce(blad(503));
       edycjaObok();
-      const { dialog, zapisz } = await otworzEdycje();
+      const { dialog, zapisz, poprawKomentarz } = await otworzEdycje();
       expect(dialog.getByText(/Formularz już ją zawiera/)).toBeInTheDocument();
+      await poprawKomentarz();
       const [op] = JSON.parse(localStorage.getItem(KOL));
       const odrzucona = JSON.stringify([{ ...op, blad: 'dane', attempts: 2 }]);
       localStorage.setItem(KOL, odrzucona);
@@ -526,7 +548,80 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
       expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
       expect(dialog.queryByText(/Formularz już ją zawiera/)).not.toBeInTheDocument();
       await zapisz();
-      await waitFor(() => expect(api.updateTransakcja).toHaveBeenCalledWith('t1', expect.objectContaining({ kategoria: 'Transport' })));
+      await waitFor(() => expect(api.updateTransakcja).toHaveBeenCalledWith('t1', expect.objectContaining({ kategoria: 'Transport', zmienione: ['komentarz'] }), 'u1'));
+    });
+  });
+
+  describe('zapis kończy się, gdy użytkownik jest już gdzie indziej', () => {
+    const czekajacy = (fn) => {
+      const czekaja = [];
+      fn.mockImplementation(() => new Promise((ok, zle) => czekaja.push({ ok, zle })));
+      return czekaja;
+    };
+    const kwota = () => screen.getByLabelText('Kwota (PLN)');
+    const edytuj = (user, ktora) => user.click(screen.getByRole('button', { name: new RegExp(`^Edytuj transakcję ${ktora}`) }));
+    // Pierwszy formularz zapisuje i zostaje zamknięty, w drugim jest już wpisany tekst.
+    const drugiFormularz = async (user, otworzDrugi) => {
+      renderApp();
+      await screen.findByText('Transakcje (3)');
+      await edytuj(user, 'Jedzenie');
+      await user.clear(kwota());
+      await user.type(kwota(), '41');
+      await user.click(screen.getByRole('button', { name: /Zapisz/ }));
+      await user.click(screen.getByRole('button', { name: 'Zamknij formularz' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await otworzDrugi();
+      await user.clear(kwota());
+      await user.type(kwota(), '77');
+    };
+
+    it.each([
+      ['inna edycja', (user) => edytuj(user, 'Transport'), 'udany', 'Transakcja została zaktualizowana'],
+      ['dodawanie', (user) => user.click(screen.getByRole('button', { name: 'Dodaj' })), 'udany', 'Transakcja została zaktualizowana'],
+      ['inna edycja', (user) => edytuj(user, 'Transport'), 'nieudany', 'Błąd podczas aktualizacji'],
+    ])('otwarty drugi formularz (%s) zostaje z wpisanym tekstem, zapis %s', async (ktory, otworz, wynik, komunikat) => {
+      const user = userEvent.setup();
+      const zapisy = czekajacy(api.updateTransakcja);
+      await drugiFormularz(user, () => otworz(user));
+      await act(async () => { if (wynik === 'udany') zapisy[0].ok({ success: true }); else zapisy[0].zle(new Error('x')); });
+      expect(await screen.findByText(komunikat)).toBeInTheDocument();
+      expect(kwota()).toHaveValue(77);
+      // Drugi zapisuje się i zamyka już normalnie.
+      if (ktory !== 'inna edycja') return;
+      await user.click(screen.getByRole('button', { name: /Zapisz/ }));
+      await act(async () => { zapisy[1].ok({ success: true }); });
+      expect(api.updateTransakcja).toHaveBeenLastCalledWith('t2', expect.objectContaining({ kwota: 77 }), 'u1');
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('dwa usunięcia bez tokenu: na liście nie zostaje żadne', async () => {
+      const user = userEvent.setup();
+      api.processOfflineOperation.mockRejectedValue(blad(503));
+      const zapisy = czekajacy(api.deleteTransakcja);
+      renderApp();
+      await screen.findByText('Transakcje (3)');
+      for (const ktora of ['Jedzenie', 'Transport']) {
+        await user.click(screen.getByRole('button', { name: new RegExp(`^Usuń transakcję ${ktora}`) }));
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Usuń' }));
+      }
+      for (const z of zapisy) await act(async () => { z.zle(Object.assign(new Error('x'), { name: 'BezTokenu' })); });
+      expect(await screen.findByText('Transakcje (1)')).toBeInTheDocument();
+      expect(getQueuedOperations('u1').map(op => op.payload.id)).toEqual(['t1', 't2']);
+    });
+
+    it('„Wyloguj” uprzedza o zapisie, który trwa albo czeka na token', async () => {
+      const user = userEvent.setup();
+      const zapisy = czekajacy(api.deleteTransakcja);
+      renderApp();
+      await screen.findByText('Transakcje (3)');
+      await user.click(screen.getByRole('button', { name: /^Usuń transakcję Jedzenie/ }));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Usuń' }));
+      await user.click(screen.getByRole('button', { name: 'Wyloguj się' }));
+      expect(auth.logout).not.toHaveBeenCalled();
+      expect(screen.getByRole('dialog', { name: 'Wylogować się i usunąć niewysłane zmiany?' }))
+        .toHaveTextContent('jest właśnie wysyłana i mogła jeszcze nie dotrzeć. Wylogowanie przerwie wysyłanie');
+      await act(async () => { zapisy[0].ok({ success: true }); });
+      expect(await screen.findByRole('dialog', { name: 'Wylogować się?' })).toBeInTheDocument();
     });
   });
 

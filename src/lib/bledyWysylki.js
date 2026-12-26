@@ -24,6 +24,9 @@ export function przyczynaBledu(err) {
   return 'nieznany';
 }
 
+/** Czy zmiana mogła się zapisać mimo błędu. */
+export const czyWynikNieznany = (err) => ['siec', 'czas', 'serwer'].includes(przyczynaBledu(err));
+
 /** Serwer odmówił: aplikacja nie ponawia sama, decyduje użytkownik. */
 export const czyOdrzucona = (op) => Boolean(op.blad) && !PRZEJSCIOWE.has(op.blad);
 

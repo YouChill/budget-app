@@ -84,6 +84,21 @@ const zmianaKontaWTrakcie = async (zacznij) => {
   return zapis;
 };
 
+describe('edycja wysyła tylko zmienione pola (#255)', () => {
+  const pelny = { ...transakcja, podkategoria: null, komentarz: null };
+  it.each([
+    ['nowa edycja', { ...transakcja, kwota: -7, zmienione: ['kwota'] }, { kwota: 7 }],
+    ['wyczyszczone pole', { ...transakcja, komentarz: '', zmienione: ['komentarz'] }, { komentarz: null }],
+    ['wpis ze starszej wersji', transakcja, pelny],
+  ])('%s, wprost i z kolejki', async (_, tresc, wyslane) => {
+    zaloguj('A');
+    await api.updateTransakcja('t1', tresc);
+    addToQueue({ action: 'updateTransakcja', userId: 'A', payload: { id: 't1', transakcja: tresc } });
+    await processQueue('A');
+    expect(zapisy.map(z => z.tresc)).toEqual([wyslane, wyslane]);
+  });
+});
+
 describe('zmiana konta w trakcie zapisu', () => {
   it.each([
     ['dodanie', () => dodajWpis('taryfy', 'n1', { taryfa: 'X' }, { autor: 'A' })],

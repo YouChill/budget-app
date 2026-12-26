@@ -8,7 +8,7 @@ import {
   czyBezTokenu, czySesjaOdrzucona, sesjaBezTokenu, sprawdzOdswiezanie, ustawBezTokenu, zapomnijOdrzucenie,
 } from '../lib/odswiezanieTokenu';
 import { przeladujStrone } from '../lib/przeladowanie';
-import { biezacyUzytkownik, ustawBiezacego } from '../lib/wlasciciel';
+import { biezacyUzytkownik, ustawBiezacego, zapiszWylogowanie } from '../lib/wlasciciel';
 import { logger } from '../utils/logger';
 import { uniewaznijNaSerwerze, usunSesjeZUrzadzenia } from '../lib/wylogowanie';
 
@@ -248,6 +248,7 @@ export function AuthProvider({ children }) {
   // przepadnie, uprzedza wcześniej Aplikacja.
   const userId = user?.id;
   const logout = useCallback(async () => {
+    zapiszWylogowanie();
     if (userId) usunOperacjeUzytkownika(userId);
     usunLokalneReguly();
     await zakonczSesje();

@@ -103,12 +103,25 @@ describe('useMonthlyData — kolejność odpowiedzi (#213)', () => {
     expect(result.current.error).toMatch(/połączenia/);
     expect(ids(result)).toEqual([]);
     // Dopisane offline trafia do oglądanego miesiąca, nie do grudnia.
-    act(() => result.current.setTransakcje([{ id: 'offline' }]));
+    act(() => result.current.setTransakcje(() => [{ id: 'offline' }]));
     expect(ids(result)).toEqual(['offline']);
     rerender(GRUDZIEN);
     expect(ids(result)).toEqual(['gru']);
     rerender(LISTOPAD);
     expect(ids(result)).toEqual(['offline']);
+  });
+
+  it('zapis czekający od poprzedniego miesiąca zmienia jego aktualną listę, a nie oglądany', async () => {
+    const { result, rerender } = uruchom();
+    await oddaj('12/2026', dane('gru'));
+    const zGrudnia = result.current.setTransakcje;
+    act(() => result.current.setTransakcje(lista => [...lista, { id: 'nowsza' }]));
+    rerender(LISTOPAD);
+    await oddaj('11/2026', dane('lis'));
+    act(() => zGrudnia(lista => lista.filter(t => t.id !== 'gru')));
+    expect(ids(result)).toEqual(['lis']);
+    rerender(GRUDZIEN);
+    expect(ids(result)).toEqual(['nowsza']);
   });
 
   it('żaden render nie łączy nowego miesiąca z danymi poprzedniego', async () => {

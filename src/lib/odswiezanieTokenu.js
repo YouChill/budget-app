@@ -1,6 +1,6 @@
 import { fetchZLimitem } from './limitCzasu';
 import { naCzasZapisu } from './niezapisane';
-import { biezacyUzytkownik } from './wlasciciel';
+import { ZMIANA_KONTA, ZmianaKonta, biezacyUzytkownik } from './wlasciciel';
 
 // Odświeżanie tokenu i start bez sieci po jego wygaśnięciu (#258).
 //
@@ -56,7 +56,18 @@ export function przygotujStart(klientAuth) {
   // Czekać na token może też żądanie w drodze: supabase-js pyta o sesję tuż przed
   // wysłaniem. Bez tego zapis wyszedłby sam po godzinach, gdy wróci sieć.
   const getSession = klientAuth.getSession.bind(klientAuth);
-  klientAuth.getSession = () => (start ? getSession() : dopokiJestToken(getSession()));
+  klientAuth.getSession = () => {
+    if (start) return getSession(); // pyta tylko AuthContext: czyja to sesja
+    const osoba = biezacyUzytkownik();
+    return dopokiJestToken(getSession()).then(wynik => sesjaOsoby(wynik, osoba));
+  };
+}
+
+// Sesja skończyła się albo zmieniła, gdy żądanie na nią czekało (#278).
+// supabase-js wysłałby je wtedy bez logowania albo w imieniu następnej osoby.
+function sesjaOsoby(wynik, osoba) {
+  if (osoba && wynik.data?.session?.user?.id !== osoba) throw new ZmianaKonta();
+  return wynik;
 }
 
 const czyWygasa = (sesja) => Boolean(sesja.expires_at) && sesja.expires_at * S - Date.now() < MARGINES_MS;
@@ -88,7 +99,8 @@ export function poZmianieTokenu(fn) {
 const BEZ_TOKENU = 'BezTokenu';
 export const bladBezTokenu = () => Object.assign(new Error('Sesja czeka na nowy token'), { brakSesji: true, name: BEZ_TOKENU });
 /** Żądanie na pewno nie wyszło. postgrest-js z rzuconego błędu zostawia tekst „nazwa: treść”. */
-export const czyNieWyszlo = (err) => err?.name === BEZ_TOKENU || Boolean(err?.message?.startsWith(`${BEZ_TOKENU}: `));
+export const czyNieWyszlo = (err) => [BEZ_TOKENU, ZMIANA_KONTA]
+  .some(nazwa => err?.name === nazwa || err?.message?.startsWith(`${nazwa}: `));
 
 /** Wynik `obietnicy` albo błąd, gdy zacznie się stan „bez tokenu”. */
 function dopokiJestToken(obietnica) {

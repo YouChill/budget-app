@@ -4,6 +4,7 @@ import ConfirmDialog from './ConfirmDialog';
 import { Icons } from './Icons';
 import ModalShell from './ModalShell';
 import { czyOdrzucona, opisPowodu } from '../lib/bledyWysylki';
+import { czyTylkoZmienione } from '../lib/zmianyTransakcji';
 import { kluczTransakcji } from '../services/offlineQueue';
 import { formatCurrency } from '../utils/calculations';
 import { formatDate, odmiana } from '../utils/format';
@@ -26,7 +27,7 @@ function opiszZmiany(operacje) {
     return {
       op,
       wczesniejsza: poprzednie[0] ?? null,
-      pozniejsza: operacje.findLast(o => kluczTransakcji(o) === klucz && o !== op && !poprzednie.includes(o)) ?? null,
+      pozniejsze: operacje.filter(o => kluczTransakcji(o) === klucz && o !== op && !poprzednie.includes(o)),
       czekaDodanie: poprzednie[0]?.action === 'addTransakcja',
       zalezne: op.action === 'addTransakcja' ? operacje.filter(o => o !== op && kluczTransakcji(o) === klucz).length : 0,
       transakcja: znane.find(t => t?.data) ?? null,
@@ -42,11 +43,10 @@ const SKUTKI = {
   deleteTransakcja: 'Transakcja zostanie w budżecie.',
 };
 
-// Edycja zapisuje wszystkie pola, więc późniejsza zwykle niesie też tę.
-const CZEKA_DALEJ = {
-  updateTransakcja: 'Późniejsza edycja tej transakcji nadal czeka na wysłanie. Zapisze wszystkie jej dane, więc może zawierać też tę zmianę.',
-  deleteTransakcja: 'Usunięcie tej transakcji nadal czeka na wysłanie.',
-};
+const CZEKA_EDYCJA = 'Późniejsza edycja tej transakcji nadal czeka na wysłanie. Zapisze tylko to, co w niej zmieniono.';
+// Edycja ze starszej wersji aplikacji zapisuje wszystkie pola, więc zwykle niesie też usuwaną.
+const CZEKA_CALA = 'Późniejsza edycja tej transakcji nadal czeka na wysłanie. Zapisze wszystkie jej dane, więc może zawierać też tę zmianę.';
+const CZEKA_USUNIECIE = 'Usunięcie tej transakcji nadal czeka na wysłanie.';
 
 // Transakcji, której dodanie jeszcze czeka, nie ma w budżecie.
 const SKUTKI_PRZED_DODANIEM = {
@@ -54,13 +54,22 @@ const SKUTKI_PRZED_DODANIEM = {
   deleteTransakcja: 'Dodanie tej transakcji nadal czeka na wysłanie.',
 };
 
-function pytanieOUsuniecie({ op, zalezne, pozniejsza, czekaDodanie }) {
-  const czekaDalej = op.action === 'updateTransakcja' && pozniejsza ? CZEKA_DALEJ[pozniejsza.action] : null;
+// Co zostanie w kolejce po usunięciu edycji, za którą czekają `pozniejsze` zmiany.
+function coCzekaDalej(pozniejsze) {
+  if (pozniejsze.length === 0) return null;
+  if (pozniejsze.at(-1).action === 'deleteTransakcja') return CZEKA_USUNIECIE;
+  return pozniejsze.every(o => czyTylkoZmienione(o.payload.transakcja)) ? CZEKA_EDYCJA : CZEKA_CALA;
+}
+
+function pytanieOUsuniecie({ op, zalezne, pozniejsze, czekaDodanie }) {
+  const czekaDalej = op.action === 'updateTransakcja' ? coCzekaDalej(pozniejsze) : null;
+  // Skutek jest pewny, gdy żadna późniejsza zmiana nie niesie tej ani nie usuwa transakcji.
+  const bezNiej = !czekaDalej || czekaDalej === CZEKA_EDYCJA;
   return [
     // Po zerwanym połączeniu albo awarii mogła zginąć sama odpowiedź.
     op.attempts > 0 && !czyOdrzucona(op)
       ? 'Aplikacja przestanie wysyłać tę zmianę. Mogła już dotrzeć mimo błędu — sprawdź to na liście miesiąca.'
-      : !czekaDalej && (czekaDodanie ? SKUTKI_PRZED_DODANIEM : SKUTKI)[op.action],
+      : bezNiej && (czekaDodanie ? SKUTKI_PRZED_DODANIEM : SKUTKI)[op.action],
     czekaDalej,
     zalezne > 0 && `Razem z nią ${odmiana(zalezne, 'zniknie', 'znikną', 'zniknie')} ${zalezne} ${odmiana(zalezne, 'późniejsza niewysłana zmiana', 'późniejsze niewysłane zmiany', 'późniejszych niewysłanych zmian')} tej transakcji.`,
     'Tego nie można cofnąć.',

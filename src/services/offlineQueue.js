@@ -1,5 +1,7 @@
 import { processOfflineOperation } from './api';
 import { czyOdrzucona, przyczynaBledu } from '../lib/bledyWysylki';
+import { czyNieWyszlo } from '../lib/odswiezanieTokenu';
+import { poZapisie, polacz, przenies, tresc } from '../lib/zmianyTransakcji';
 import { logger } from '../utils/logger';
 
 export const QUEUE_KEY = 'budget_offline_queue';
@@ -24,6 +26,18 @@ function getQueue() {
     .map(op => (poprawki.has(op.id) ? { ...op, ...poprawki.get(op.id) } : op));
 }
 
+const sluchacze = new Set();
+/** Woła `fn` po każdej zmianie kolejki, także w innej karcie; zwraca wypisanie. */
+export function poZmianieKolejki(fn) {
+  const zInnejKarty = (e) => { if (e.key === null || e.key === QUEUE_KEY) fn(); };
+  sluchacze.add(fn);
+  window.addEventListener('storage', zInnejKarty);
+  return () => {
+    sluchacze.delete(fn);
+    window.removeEventListener('storage', zInnejKarty);
+  };
+}
+
 // `queue` pochodzi zawsze z getQueue(), więc udany zapis obejmuje też to, co
 // dotąd było tylko w pamięci.
 function saveQueue(queue) {
@@ -32,6 +46,7 @@ function saveQueue(queue) {
     else localStorage.removeItem(QUEUE_KEY);
     wyslane.clear();
     poprawki.clear();
+    sluchacze.forEach(fn => fn());
   } catch (err) {
     if (err?.name === 'QuotaExceededError' || err?.code === 22) {
       logger.error('OfflineQueue', 'localStorage pełne — nie można zapisać kolejki offline', err);
@@ -81,13 +96,24 @@ export function usunOperacjeUzytkownika(userId) {
 export const kluczTransakcji = (op) => op.payload?.id ?? op.payload?.transakcja?.id ?? op.id;
 
 /**
- * Co czeka na wysłanie dla tej transakcji: `usuwana` albo `wersja` — jej treść
- * po ostatniej czekającej zmianie. null, gdy nie czeka nic.
+ * Co czeka na wysłanie dla tej transakcji: `usuwana` albo `wersja` — ostatnia
+ * czekająca zmiana, tak jak leży w kolejce. null, gdy nie czeka nic.
  */
 export function czekajacaWersja(userId, idTransakcji, queue = getQueue()) {
   const ostatnia = queue.findLast(op => belongsTo(op, userId) && kluczTransakcji(op) === idTransakcji);
   if (!ostatnia) return null;
   return ostatnia.action === 'deleteTransakcja' ? { usuwana: true } : { wersja: ostatnia.payload.transakcja };
+}
+
+/**
+ * Transakcja (z listy albo z serwera) razem ze wszystkimi czekającymi zmianami:
+ * tak będzie wyglądać, gdy się wyślą. Wpis kolejki pamięta pozostałe pola
+ * z chwili edycji, a od tamtej pory mógł je zmienić ktoś inny (#255).
+ */
+export function zCzekajacymi(userId, transakcja) {
+  return getQueue()
+    .filter(op => belongsTo(op, userId) && kluczTransakcji(op) === transakcja.id && op.payload.transakcja)
+    .reduce((stan, op) => poZapisie(stan, op.payload.transakcja), transakcja);
 }
 
 function usunZalatwione(ids) {
@@ -133,11 +159,18 @@ export function usunZmiane(operationId, userId) {
     if (!cel) return [];
     const taSama = queue.filter(op => belongsTo(op, userId) && kluczTransakcji(op) === kluczTransakcji(cel));
     const usuwane = cel.action === 'addTransakcja' ? taSama : [cel];
-    // Następna zmiana liczyła stan „przed" od usuwanej.
-    const nastepna = taSama[taSama.indexOf(cel) + 1];
-    saveQueue(queue
-      .filter(op => !usuwane.includes(op))
-      .map(op => (op === nastepna && cel.przed ? { ...op, przed: cel.przed } : op)));
+    // Następne zmiany pamiętają transakcję razem z usuwaną: liczymy je od nowa.
+    const poprawione = new Map();
+    if (cel.przed) {
+      let stan = cel.przed;
+      for (const op of taSama.slice(taSama.indexOf(cel) + 1)) {
+        const { transakcja } = op.payload;
+        const nowa = transakcja && przenies(transakcja, stan);
+        poprawione.set(op, { ...op, przed: stan, ...(nowa ? { payload: { ...op.payload, transakcja: nowa } } : {}) });
+        if (nowa) stan = poZapisie(stan, nowa);
+      }
+    }
+    saveQueue(queue.filter(op => !usuwane.includes(op)).map(op => poprawione.get(op) ?? op));
     return usuwane;
   });
 }
@@ -167,7 +200,7 @@ export function zmienionoObok(userId, idTransakcji, podstawa, zapis) {
  *  'usuwana'    — czeka usunięcie, nic nie zapisano;
  *  'inna'       — inna karta zmieniła czekającą wersję, więc zapis cofnąłby tamtą
  *                 zmianę; nic nie zapisano;
- *  'zapisana'   — zastąpiła ostatnią czekającą edycję (formularz niósł jej treść)
+ *  'zapisana'   — zastąpiła ostatnią czekającą edycję (zapisze też jej pola)
  *                 albo stanęła za nią, gdy trwa wysyłka lub czeka dodanie. Dodania
  *                 nie podmieniamy: mogło już dotrzeć, a wtedy ponowione znaczy
  *                 „już zapisane" i nowa treść by przepadła.
@@ -184,13 +217,13 @@ export async function zapiszEdycje({ userId, id, transakcja, podstawa, przed }) 
       addToQueue({
         action: 'updateTransakcja', userId,
         payload: { action: 'updateTransakcja', id, transakcja },
-        przed: { ...przed, ...czeka.wersja, id },
+        przed: zCzekajacymi(userId, { ...tresc(czeka.wersja), ...przed, id }),
       });
       return 'zapisana';
     }
     // Nowa treść: przyczyna i próby poprzedniej już jej nie dotyczą.
     const { blad: _blad, attempts: _attempts, ...reszta } = ostatnia;
-    const nowa = { ...reszta, userId, payload: { ...ostatnia.payload, transakcja } };
+    const nowa = { ...reszta, userId, payload: { ...ostatnia.payload, transakcja: polacz(ostatnia.payload.transakcja, transakcja) } };
     saveQueue(queue.map(op => (op === ostatnia ? nowa : op)));
     return 'zapisana';
   };
@@ -269,8 +302,8 @@ export async function processQueue(userId, { przerwij = () => false, wszystkie =
         wynik.succeeded++;
         poKazdej?.();
       } catch (err) {
-        // Autor nie jest już zalogowany — o samej zmianie nic to nie mówi.
-        if (err.name === 'ZmianaKonta') {
+        // Nie było w czyim imieniu wysłać — o samej zmianie nic to nie mówi.
+        if (czyNieWyszlo(err)) {
           wynik.ponowic = true;
           return 'koniec';
         }

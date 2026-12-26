@@ -5,7 +5,7 @@ vi.mock('../api', () => ({
   processOfflineOperation: vi.fn(),
 }));
 
-import { ZAJETA, addToQueue, czekajacaWersja, zapiszEdycje, getQueuedOperations, processQueue, saDoWyslania, usunOperacjeUzytkownika, usunZmiane } from '../offlineQueue';
+import { ZAJETA, addToQueue, czekajacaWersja, zCzekajacymi, zapiszEdycje, getQueuedOperations, processQueue, saDoWyslania, usunOperacjeUzytkownika, usunZmiane } from '../offlineQueue';
 import { processOfflineOperation } from '../api';
 
 describe('offlineQueue', () => {
@@ -428,6 +428,85 @@ describe('offlineQueue', () => {
       edycja(1);
       expect(await zapisz(2, null)).toBe('inna');
     });
+  });
+
+  describe('edycje samych zmienionych pól (#255)', () => {
+    const T = { data: '2026-01-02', typ: 'Wydatek', kwota: 40, kategoria: 'Dom', podkategoria: '', osoba: 'Ala', komentarz: '' };
+    const zLista = (zmiany, zmienione = Object.keys(zmiany)) => ({ ...T, ...zmiany, zmienione });
+    const edycja = (transakcja, przed = { id: '1', ...T }) => addToQueue({ action: 'updateTransakcja', userId: 'A', payload: { id: '1', transakcja }, przed });
+    const wKolejce = () => getQueuedOperations('A').map(op => op.payload.transakcja);
+    const zapisz = (transakcja) => zapiszEdycje({ userId: 'A', id: '1', transakcja, podstawa: czekajacaWersja('A', '1').wersja, przed: { id: '1', ...T } });
+
+    it('druga edycja zastępuje pierwszą i zapisuje pola obu', async () => {
+      edycja(zLista({ kwota: 50 }));
+      expect(await zapisz(zLista({ kwota: 50, komentarz: 'x' }, ['komentarz']))).toBe('zapisana');
+      expect(wKolejce()).toEqual([zLista({ kwota: 50, komentarz: 'x' }, ['kwota', 'komentarz'])]);
+    });
+
+    it('po niewysłanym dodaniu: osobny wpis, tylko ze zmienionymi polami', async () => {
+      addToQueue({ action: 'addTransakcja', userId: 'A', payload: { transakcja: { id: '1', ...T } } });
+      await zapisz(zLista({ kwota: 50 }));
+      expect(wKolejce()).toEqual([{ id: '1', ...T }, zLista({ kwota: 50 })]);
+      expect(getQueuedOperations('A')[1].przed).toEqual({ id: '1', ...T });
+    });
+
+    it('edycja wpisu ze starszej wersji nadal zapisuje wszystkie pola', async () => {
+      edycja({ ...T, kwota: 50 });
+      await zapisz(zLista({ kwota: 50, komentarz: 'x' }, ['komentarz']));
+      expect(wKolejce()).toEqual([{ ...T, kwota: 50, komentarz: 'x' }]);
+    });
+
+    it('zCzekajacymi: na nowszą wersję z serwera nakłada tylko zmienione pola, po kolei', () => {
+      edycja(zLista({ kwota: 50 }));
+      edycja(zLista({ kwota: 60, komentarz: 'x' }));
+      addToQueue({ action: 'updateTransakcja', userId: 'B', payload: { id: '1', transakcja: zLista({ osoba: 'obca' }) } });
+      expect(zCzekajacymi('A', { id: '1', ...T, osoba: 'Ola' })).toEqual({ id: '1', ...T, osoba: 'Ola', kwota: 60, komentarz: 'x' });
+      expect(zCzekajacymi('A', { id: '2', ...T })).toEqual({ id: '2', ...T });
+    });
+
+    it('usunięcie wcześniejszej edycji: późniejsze nie pokazują już jej zmian', async () => {
+      edycja(zLista({ kwota: 50 }));
+      edycja(zLista({ kwota: 50, komentarz: 'x' }, ['komentarz']), { id: '1', ...T, kwota: 50 });
+      skasuj('1', { przed: { id: '1', ...T, kwota: 50, komentarz: 'x' } });
+      await usunZmiane(getQueuedOperations('A')[0].id, 'A');
+      const [druga, usuniecie] = getQueuedOperations('A');
+      expect(druga.payload.transakcja).toEqual(zLista({ komentarz: 'x' }));
+      expect(druga.przed).toEqual({ id: '1', ...T });
+      expect(usuniecie.przed).toEqual({ id: '1', ...T, komentarz: 'x' });
+    });
+
+    // Wierna kopia tego, co z wpisem robi wersja sprzed #255.
+    describe('starsza wersja aplikacji na tej samej kolejce', () => {
+      const wysylaStara = ({ payload: { transakcja: t } }) => ({
+        data: t.data, typ: t.typ, kwota: Math.abs(t.kwota), kategoria: t.kategoria,
+        podkategoria: t.podkategoria || null, osoba: t.osoba, komentarz: t.komentarz || null,
+      });
+      const edytujeStara = (kolejka, transakcja) => {
+        const { blad: _b, attempts: _a, ...reszta } = kolejka.at(-1);
+        return [...kolejka.slice(0, -1), { ...reszta, payload: { ...kolejka.at(-1).payload, transakcja } }];
+      };
+
+      it('wysyła pełną treść, więc niczego nie zeruje', () => {
+        edycja(zLista({ kwota: 50 }));
+        expect(wysylaStara(getQueuedOperations('A')[0])).toEqual({ ...T, podkategoria: null, komentarz: null, kwota: 50 });
+      });
+
+      it('jej poprawka nowego wpisu zapisze się w całości, a nie tylko w polach tamtej edycji', () => {
+        edycja(zLista({ kwota: 50 }));
+        localStorage.setItem('budget_offline_queue', JSON.stringify(edytujeStara(getQueuedOperations('A'), { ...T, kwota: 50, komentarz: 'x' })));
+        const [transakcja] = wKolejce();
+        expect(transakcja.zmienione).toBeUndefined();
+        expect(zCzekajacymi('A', { id: '1', ...T })).toEqual({ id: '1', ...T, kwota: 50, komentarz: 'x' });
+      });
+    });
+  });
+
+  it.each(['BezTokenu', 'ZmianaKonta'])('żądanie nie wyszło (%s): zmiana zostaje bez śladu próby', async (name) => {
+    dodaj('1'); dodaj('2');
+    processOfflineOperation.mockRejectedValue({ message: `${name}: x`, httpStatus: 0 });
+    expect(await processQueue('A')).toMatchObject({ failed: 0, ponowic: true });
+    expect(processOfflineOperation).toHaveBeenCalledTimes(1);
+    expect(stan()).toEqual([['1', undefined, undefined], ['2', undefined, undefined]]);
   });
 
   describe('usunZmiane', () => {

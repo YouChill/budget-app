@@ -7,7 +7,8 @@ import * as api from '../../services/api';
 import { addToQueue } from '../../services/offlineQueue';
 import { oglosZmiany } from '../../lib/zmianyDanych';
 import { odroczone } from '../../test/odroczone';
-import { trescTransakcji, useZmianaObok } from '../useZmianaObok';
+import { trescTransakcji } from '../../lib/zmianyTransakcji';
+import { useZmianaObok } from '../useZmianaObok';
 
 const A = { id: 't1', data: '2026-11-02', typ: 'Wydatek', kwota: 40, kategoria: 'Jedzenie', podkategoria: null, osoba: 'Osoba A', komentarz: null };
 const B = { ...A, kwota: 50 };
@@ -21,8 +22,12 @@ beforeEach(() => {
   baza = A;
   api.getTransakcja.mockImplementation(async () => baza);
 });
+const otwarta = (edycja) => {
+  const zListy = edycja.zListy ?? A;
+  return { ...zListy, ...edycja.podstawa, id: 't1', podstawa: null, zListy, ...edycja };
+};
 const otworz = async (edycja = {}, props = {}) => {
-  const edytowana = { id: 't1', podstawa: null, zListy: A, ...edycja };
+  const edytowana = otwarta(edycja);
   const hook = renderHook((p) => useZmianaObok(p), { initialProps: { edytowana, userId: 'u1', isOffline: false, transakcje: [A], ...props } });
   await act(async () => {});
   return { ...hook, edytowana, zmieniona: () => hook.result.current.zmienionaObok };
@@ -132,7 +137,7 @@ describe('własny zapis bez odpowiedzi (#257)', () => {
     await przerysuj();
     return { ...hook, przerysuj, stan: () => { const { zmienionaObok, wlasna } = hook.result.current; return { zmienionaObok, wlasna }; } };
   };
-  const ponownie = (zListy = A) => ({ edytowana: { id: 't1', podstawa: null, zListy }, transakcje: [zListy] });
+  const ponownie = (zListy = A) => ({ edytowana: otwarta({ zListy }), transakcje: [zListy] });
 
   it('dotarł: przy ponownym otwarciu to zmiana własna, a cudza nadal cudza', async () => {
     const { przerysuj, stan, result } = await poLimicie(B);
@@ -188,8 +193,81 @@ describe('własny zapis bez odpowiedzi (#257)', () => {
     const { przerysuj, stan } = await poLimicie(B, C);
     wKolejce('updateTransakcja', zFormularza(C), A);
     baza = B;
-    await przerysuj({ ...ponownie({ ...C, _offline: true }), edytowana: { id: 't1', podstawa: zFormularza(C), zListy: { ...C, _offline: true } } });
+    await przerysuj({ ...ponownie({ ...C, _offline: true }), edytowana: otwarta({ podstawa: zFormularza(C), zListy: { ...C, _offline: true } }) });
     expect(stan().zmienionaObok).toBe(false);
+  });
+});
+
+describe('zapis samych zmienionych pól (#255): w bazie jest wynik scalenia', () => {
+  const zmiana = (pola) => ({ ...zFormularza(A), ...pola, zmienione: Object.keys(pola) });
+
+  it('czekająca edycja sprzed cudzej zmiany innego pola: po wysłaniu bez alarmu', async () => {
+    // W chwili edycji kwoty osoba była jeszcze stara; lista ma już nową.
+    wKolejce('updateTransakcja', zmiana({ kwota: 50 }), A);
+    const zListy = { ...A, osoba: 'Osoba B' };
+    baza = zListy;
+    const { zmieniona } = await otworz({ podstawa: zmiana({ kwota: 50 }), kwota: 50, osoba: 'Osoba B', zListy });
+    expect(zmieniona()).toBe(false);
+    localStorage.clear();
+    await zdarzenie({ ...zListy, kwota: 50 });
+    expect(zmieniona()).toBe(false);
+  });
+
+  it('dwie czekające edycje różnych pól dochodzą po kolei', async () => {
+    const po = { ...A, kwota: 50, komentarz: 'x' };
+    wKolejce('updateTransakcja', zmiana({ kwota: 50 }), A);
+    wKolejce('updateTransakcja', { ...zFormularza(po), komentarz: 'x', zmienione: ['komentarz'] }, B);
+    const { zmieniona } = await otworz({ podstawa: { ...zFormularza(po), komentarz: 'x', zmienione: ['komentarz'] }, zListy: { ...po, _offline: true } });
+    for (const wBazie of [A, B, po]) {
+      await zdarzenie(wBazie);
+      expect(zmieniona()).toBe(false);
+    }
+    await zdarzenie(B);
+    expect(zmieniona()).toBe(true);
+  });
+
+  it('własny spóźniony zapis jednego pola i cudza zmiana innego: to zmiana cudza', async () => {
+    const { result } = await otworz();
+    act(() => result.current.zapisywana('t1', zmiana({ kwota: 50 })));
+    await zdarzenie(B);
+    expect(result.current.zmienionaObok).toBe(false);
+    await zdarzenie({ ...B, osoba: 'Osoba B' });
+    expect(result.current).toMatchObject({ zmienionaObok: true, wlasna: false });
+  });
+
+  it('formularz otwarty po próbach bez odpowiedzi: cudze pole obok własnego i powrót do przykrytej treści to zmiany cudze', async () => {
+    const p = { userId: 'u1', isOffline: false, transakcje: [A] };
+    for (const [pierwsza, druga] of [[B, { ...B, osoba: 'Osoba B' }], [C, B]]) {
+      baza = A;
+      const { result, rerender } = await otworz();
+      act(() => result.current.zapisywana('t1', zmiana({ kwota: 50 })));
+      act(() => result.current.zapisywana('t1', zmiana({ kwota: 60 })));
+      await act(async () => rerender({ ...p, edytowana: null }));
+      baza = pierwsza;
+      await act(async () => rerender({ ...p, edytowana: otwarta({}) }));
+      expect(result.current).toMatchObject({ zmienionaObok: true, wlasna: true });
+      await zdarzenie(druga);
+      expect(result.current).toMatchObject({ zmienionaObok: true, wlasna: false });
+    }
+  });
+
+  it('dwa własne zapisy różnych pól bez odpowiedzi: oba własne, w każdej kolejności, także przy kolejnych odświeżeniach', async () => {
+    for (const pierwszy of [{ ...A, kwota: 50 }, { ...A, komentarz: 'x' }]) {
+      const { result, rerender } = await otworz();
+      act(() => result.current.zapisywana('t1', zmiana({ kwota: 50 })));
+      act(() => result.current.zapisywana('t1', zmiana({ komentarz: 'x' })));
+      const p = { userId: 'u1', isOffline: false, transakcje: [A] };
+      await act(async () => rerender({ ...p, edytowana: null }));
+      baza = pierwszy;
+      await act(async () => rerender({ ...p, edytowana: otwarta({}) }));
+      for (const wBazie of [pierwszy, { ...A, kwota: 50, komentarz: 'x' }, { ...A, kwota: 50, komentarz: 'x' }]) {
+        await zdarzenie(wBazie);
+        expect(result.current).toMatchObject({ zmienionaObok: true, wlasna: true });
+      }
+      await act(async () => rerender({ ...p, edytowana: null, transakcje: [{ ...A, kwota: 50, komentarz: 'x' }] }));
+      expect(result.current.niepewna('t1')).toBe(false);
+      baza = A;
+    }
   });
 });
 
