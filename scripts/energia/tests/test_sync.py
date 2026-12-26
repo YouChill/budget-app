@@ -124,7 +124,7 @@ def test_pogoda_od_roku_uruchomienia_i_uzupelnia_poczatek(swiat):
     # data uruchomienia dopisana później: brakujący początek dociągnięty mimo nowszych danych
     swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": "2028-06-15"})
     kod, out = swiat.uruchom("--zrodlo", "pogoda")
-    assert kod == 0 and "początek roku uruchomienia instalacji; w bazie pogoda jest dopiero od 2030-01-01" in out
+    assert kod == 0 and "Starsza luka w bazie: 2028-01-01…2029-12-30, pobierana osobno" in out
     t = swiat.baza.tabele["pogoda_dzienna"]
     assert min(t) == "2028-01-01" and len(t) == 366 + 365 + 14
     # potem już tylko zakładka
@@ -650,24 +650,24 @@ def test_pogoda_przerwane_uzupelnianie_poczatku(swiat):
     swiat.uruchom("--zrodlo", "pogoda")
     swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": "2026-06-15"})
     swiat.baza.zapisy.clear()
-    swiat.baza.przerwij_po = 1
+    swiat.baza.przerwij_po = 2  # świeże dni, potem pierwsza paczka początku
     assert swiat.uruchom("--zrodlo", "pogoda")[0] == 3
     swiat.baza.przerwij_po = None
     t = swiat.baza.tabele["pogoda_dzienna"]
     assert "2028-09-26" in t and "2028-09-27" not in t and "2030-01-01" in t
     kod, out = swiat.uruchom("--zrodlo", "pogoda")
-    assert kod == 0 and "Zakres: 2028-09-27 … 2030-01-19 (początek: pierwszy brakujący dzień pogody w bazie)" in out
+    assert kod == 0 and "Starsza luka w bazie: 2028-09-27…2029-12-30, pobierana osobno" in out
     assert len(t) == (date(2030, 1, 14) - date(2026, 1, 1)).days + 1
     assert "minus 14 dni" in swiat.uruchom("--zrodlo", "pogoda")[1]
 
 
-@pytest.mark.parametrize("dzien,start", [
-    (None, "2029-12-31"),
-    ("2030-01-05", "2029-12-31"),   # luka w zakładce niczego nie przesuwa
-    ("2024-02-29", "2024-02-29"),
+@pytest.mark.parametrize("dzien,zapytania", [
+    (None, [("2029-12-31", "2030-01-19")]),
+    ("2030-01-05", [("2029-12-31", "2030-01-19")]),   # luka w zakładce niczego nie zmienia
+    ("2024-02-29", [("2029-12-31", "2030-01-19"), ("2024-02-29", "2024-02-29")]),  # starsza: osobno (#212)
 ])
 @pytest.mark.parametrize("rodzaj", ["brak wiersza", "NULL"])
-def test_pogoda_pelna_historia_dociaga_tylko_koniec(swiat, dzien, start, rodzaj):
+def test_pogoda_pelna_historia_dociaga_tylko_koniec(swiat, dzien, zapytania, rodzaj):
     """Jak na produkcji: historia od 2019 r. już jest, więc zwykłe uruchomienie pobiera samą zakładkę."""
     swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": "2019-06-15"})
     for d in dni(date(2019, 1, 1), date(2030, 1, 14)):
@@ -679,12 +679,55 @@ def test_pogoda_pelna_historia_dociaga_tylko_koniec(swiat, dzien, start, rodzaj)
     elif dzien:
         del t[dzien]
     kod, _ = swiat.uruchom("--zrodlo", "pogoda")
-    assert kod == 0 and [q["start_date"] for q in swiat.meteo.zapytania] == [start]
+    assert kod == 0 and [(q["start_date"], q["end_date"]) for q in swiat.meteo.zapytania] == zapytania
     assert swiat.baza.zapisy == ([("pogoda_dzienna", 1)] if dzien else [])
     # --do sprzed luki: luka poza zakresem nie ma znaczenia
     swiat.meteo.zapytania.clear()
     assert swiat.uruchom("--zrodlo", "pogoda", "--do", "2023-05-20")[0] == 0
     assert swiat.meteo.zapytania[0]["start_date"] == "2023-05-06"
+
+
+def pogoda_od(swiat, od: date, bez: set[date]):
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": str(od)})
+    for d in dni(od, date(2030, 1, 14)):
+        if d not in bez:
+            swiat.baza.wstaw("pogoda_dzienna", {"household_id": "hh-1", "data": str(d), "temp_sr_c": D("1.3"),
+                                                "temp_min_c": -3, "temp_max_c": 5, "naslonecznienie_kwh_m2": 1})
+
+
+def test_pogoda_trwale_luki_nie_cofaja_pobierania(swiat):
+    """Dostawca nigdy nie odda pierwszego dnia zakresu i dwóch ze środka (#212)."""
+    swiat.meteo.nigdy = {date(2024, 1, 1), date(2025, 5, 5), date(2025, 5, 6)}
+    pogoda_od(swiat, date(2024, 1, 1), swiat.meteo.nigdy)
+    for _ in range(2):
+        swiat.meteo.zapytania.clear()
+        kod, out = swiat.uruchom("--zrodlo", "pogoda")
+        assert kod == 0 and swiat.baza.zapisy == []
+        assert [(q["start_date"], q["end_date"]) for q in swiat.meteo.zapytania] == [
+            ("2029-12-31", "2030-01-19"), ("2024-01-01", "2024-01-01"), ("2025-05-05", "2025-05-06")]
+        # świeże dni i stara luka mają różne komunikaty
+        assert "nie ma: 5 (2030-01-15…2030-01-19) — dociągnie je następne uruchomienie" in out
+        assert "Stare dni, których dostawca nie ma: 2 (2025-05-05…2025-05-06) — mogą nie pojawić się nigdy" in out
+        assert out.count("dociągnie je następne uruchomienie") == 1
+        assert "dni bez danych 3: 2024-01-01, 2025-05-05…2025-05-06" in out and "Ponowna próba" not in out
+
+
+def test_pogoda_stare_dni_w_zakresie_z_od(swiat):
+    swiat.meteo.nigdy = {date(2030, 1, 4), date(2030, 1, 5)}
+    _, out = swiat.uruchom("--zrodlo", "pogoda", "--od", "2030-01-01")
+    assert "Stare dni, których dostawca nie ma: 1 (2030-01-04)" in out
+    assert "nie ma: 6 (2030-01-05, 2030-01-15…2030-01-19) — dociągnie" in out
+
+
+def test_pogoda_awaria_przy_luce_nie_zabiera_swiezych_dni(swiat):
+    pogoda_od(swiat, date(2025, 1, 1), {date(2025, 5, 5), date(2030, 1, 14)})
+    dostawca = swiat.meteo
+    swiat.meteo = lambda r: httpx.Response(429) if r.url.params["start_date"] == "2025-05-05" else dostawca(r)
+    kod, out = swiat.uruchom("--zrodlo", "pogoda")
+    t = swiat.baza.tabele["pogoda_dzienna"]
+    assert kod == 1 and "HTTP 429" in out and "2030-01-14" in t and "2025-05-05" not in t
+    swiat.meteo = dostawca
+    assert swiat.uruchom("--zrodlo", "pogoda")[0] == 0 and "2025-05-05" in t
 
 
 def test_pogoda_luka_sprzed_roku_uruchomienia_nie_cofa_poczatku(swiat):

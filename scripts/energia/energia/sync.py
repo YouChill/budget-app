@@ -2,8 +2,8 @@
 
 Kolejność: pliki CSV z dane/wejscie → eLicznik → Aquarea → Open-Meteo. Każde źródło
 osobno: awaria jednego nie blokuje reszty. Zakres: od (ostatni dzień z danymi − 3 dni,
-pogoda − 14 dni) do wczoraj; eLicznik cofa się do najstarszego szacunku lub braku z 60 dni, pogoda do pierwszego
-brakującego dnia od początku roku uruchomienia instalacji. Zapis jako zalogowany użytkownik (RLS), tylko wiersze nowe i zmienione.
+pogoda − 14 dni) do wczoraj; eLicznik cofa się do najstarszego szacunku lub braku z 60 dni. Starsze luki
+w pogodzie, od początku roku uruchomienia instalacji, są pobierane osobno. Zapis jako zalogowany użytkownik (RLS), tylko wiersze nowe i zmienione.
 
 Ostatnia linia: WYNIK: OK | BŁĄD W ŹRÓDŁACH: … | BŁĄD. Kod wyjścia: 0 = w porządku,
 1 = któreś źródło zawiodło (pozostałe zapisane), 2 = złe argumenty lub plik raportu,
@@ -75,6 +75,7 @@ class Przebieg:
     dry_run: bool
     katalog: Path
     starty: dict[str, tuple[date, str]] = field(default_factory=dict)
+    luki_pogody: list[tuple[date, date]] = field(default_factory=list)  # starsze niż zakładka, pobierane osobno (#212)
     zapisane: dict[str, int] = field(default_factory=dict)
 
     # ── baza ──────────────────────────────────────────────────────────────
@@ -91,10 +92,9 @@ class Przebieg:
         ostatni = self.skrajny_dzien(TABELE[zrodlo])
         if zrodlo == "pogoda":
             start, powod = self._poczatek_pogody()
+            if start and not ostatni:
+                return start, powod
             pierwszy = self.skrajny_dzien(POGODA, ostatni=False)
-            if start and (pierwszy is None or start < pierwszy):
-                return start, powod + (f"; w bazie pogoda jest dopiero od {pierwszy}" if pierwszy else "")
-            luka = self._pierwsza_luka_pogody(start or pierwszy, min(ostatni, self.do)) if ostatni else None
         if not ostatni:
             raise BladZrodla(IMPORT_NAJPIERW)
         zakladka = min(ostatni, self.do) - ZAKLADKI[zrodlo] * DZIEN
@@ -102,10 +102,11 @@ class Przebieg:
             do_poprawy = self._najstarszy_do_poprawy()
             if do_poprawy and do_poprawy[0] < zakladka:
                 return do_poprawy
-        elif zrodlo == "pogoda" and luka and luka < zakladka:
-            return luka, "pierwszy brakujący dzień pogody w bazie"
-        elif zrodlo == "pogoda" and pierwszy and zakladka < pierwszy <= self.do:
-            return pierwszy, "początek pogody w bazie"  # świeża baza: nie dokładać dni sprzed początku
+        elif zrodlo == "pogoda":
+            najwczesniej = min(start or pierwszy, pierwszy)
+            if zakladka < najwczesniej <= self.do:  # świeża baza: nie dokładać dni sprzed początku
+                return najwczesniej, powod if najwczesniej == start else "początek pogody w bazie"
+            self.luki_pogody = self._luki_pogody(start or pierwszy, zakladka - DZIEN)
         return zakladka, f"ostatni dzień z danymi {ostatni} minus {ZAKLADKI[zrodlo]} dni"
 
     def _najstarszy_do_poprawy(self) -> tuple[date, str] | None:
@@ -128,11 +129,22 @@ class Przebieg:
                 return dzien, f"najstarszy {co} z ostatnich {OKNO_POPRAWEK} dni"
         return None
 
-    def _pierwsza_luka_pogody(self, od: date, do: date) -> date | None:
-        """Luka w środku zostaje np. po przerwanym uzupełnianiu początku (#206)."""
+    def _luki_pogody(self, od: date, do: date) -> list[tuple[date, date]]:
+        """Okresy bez pogody (pierwszy i ostatni dzień): brakujący początek, przerwane uzupełnianie
+        (#206) albo dni, których dostawca nie ma i może nigdy nie mieć (#212)."""
+        if od > do:
+            return []
         sa = {POGODA.dzien(w) for w in self.klient.pobierz(
             POGODA.nazwa, "data", [*POGODA.filtr(od, do), (POGODA.glowne, "not.is.null")], sortuj="data")}
-        return next((d for d in (od + i * DZIEN for i in range((do - od).days + 1)) if d not in sa), None)
+        luki: list[tuple[date, date]] = []
+        for d in (od + i * DZIEN for i in range((do - od).days + 1)):
+            if d in sa:
+                continue
+            if luki and luki[-1][1] == d - DZIEN:
+                luki[-1] = (luki[-1][0], d)
+            else:
+                luki.append((d, d))
+        return luki
 
     def _poczatek_pogody(self) -> tuple[date | None, str]:
         inw = self.klient.pobierz("inwestycja", "data_uruchomienia", limit=1)
@@ -173,6 +185,8 @@ class Przebieg:
         do ostatniego dnia z danymi."""
         t = TABELE[zrodlo]
         start = self.starty[zrodlo][0] if zrodlo in self.starty else None
+        if zrodlo == "pogoda" and self.luki_pogody:
+            start = self.luki_pogody[0][0]
         okno_od = min(filter(None, (start, self.do - OKNO_BRAKOW * DZIEN)))
         wiersze = self.klient.pobierz(t.nazwa, t.klucz, [*t.filtr(okno_od, self.do),
                                                          (t.glowne, "not.is.null")], sortuj=t.klucz)
@@ -190,7 +204,7 @@ class Przebieg:
         self.wy.pisz(f"Ostatni dzień z danymi w bazie: {ostatni}. Braki od {okno_od}: "
                      f"dni bez danych {len(brak)}" + (f", dni niepełne {len(niepelne)}" if t is LICZNIK else "")
                      + (": " + raport._lista(raport._zakresy_dat(brak + niepelne)) if brak or niepelne else ""))
-        if brak or niepelne:
+        if (brak or niepelne) and zrodlo != "pogoda":  # luki w pogodzie każde uruchomienie pobiera samo
             self.wy.pisz(f"  Ponowna próba: python -m energia sync --zrodlo {zrodlo} --od {min(brak + niepelne)}")
 
     # ── źródła ────────────────────────────────────────────────────────────
@@ -291,10 +305,21 @@ class Przebieg:
         # także pełna i skrócona postać, gdyby usługa powtórzyła je w błędzie
         self.wy.ukryj(szer, dl, *(str(inw[0][k]) for k in ("szer_geo", "dl_geo")), str(float(szer)), str(float(dl)))
         self.wy.pisz(f"Zakres: {od} … {self.do} (początek: {powod_startu})")
-        p = pogoda.pobierz(szer, dl, od, self.do)
-        if p.bez_danych:
-            self.wy.pisz(f"Dni, których archiwum jeszcze nie ma: {len(p.bez_danych)} "
-                         f"({raport._lista(raport._zakresy_dat(p.bez_danych))}) — dociągnie je następne uruchomienie")
+        self._pobierz_pogode(szer, dl, od, self.do)  # najpierw świeże dni: awaria przy luce ich nie zabierze
+        for a, b in self.luki_pogody:
+            self.wy.pisz(f"Starsza luka w bazie: {raport._okres(a, b)}, pobierana osobno")
+            self._pobierz_pogode(szer, dl, a, b)
+
+    def _pobierz_pogode(self, szer: str, dl: str, od: date, do: date) -> None:
+        p = pogoda.pobierz(szer, dl, od, do)
+        granica = datetime.now(PL).date() - (ZAKLADKI["pogoda"] + 1) * DZIEN
+        for dni, opis, dalej in (
+            ([d for d in p.bez_danych if d >= granica], "Dni, których archiwum jeszcze nie ma", "dociągnie je następne uruchomienie"),
+            ([d for d in p.bez_danych if d < granica], "Stare dni, których dostawca nie ma",
+             "mogą nie pojawić się nigdy; kolejne uruchomienia nadal będą o nie pytać"),
+        ):
+            if dni:
+                self.wy.pisz(f"{opis}: {len(dni)} ({raport._lista(raport._zakresy_dat(dni))}) — {dalej}")
         self.zapisz(POGODA, [{"household_id": self.klient.household_id, **w} for w in p.dni])
 
     # ── całość ────────────────────────────────────────────────────────────

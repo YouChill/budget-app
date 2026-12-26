@@ -198,7 +198,8 @@ folder. Dla pompy zadziała plik w formacie `aquarea_dzienne.csv`.
   jest wtedy prawidłowe.
 - Zakres pogody: od 1 stycznia roku z pola `data_uruchomienia` w `[inwestycja]` (bez niego: od
   początku danych licznika). Brakujący początek i luki w środku (np. po przerwanym
-  uruchomieniu) uzupełniają się same: pobieranie cofa się do pierwszego brakującego dnia.
+  uruchomieniu) uzupełniają się same: każda luka starsza niż 14 dni to osobne, małe zapytanie po świeżych dniach.
+  Jeśli dostawca nie ma starego dnia, raport mówi o tym osobno, a następne uruchomienia nadal o niego pytają (#212).
 - Hasła, loginy i współrzędne są w raporcie zasłaniane. Raport zawiera Twoje zużycie, więc trzymaj go w `dane/`.
 
 ## Instrukcja krok po kroku (Mac)
