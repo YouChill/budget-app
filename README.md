@@ -22,7 +22,7 @@ Aplikacja do śledzenia domowych wydatków i przychodów. Stworzona z myślą o 
 - **Import CSV z AI** — wyciąg trafia do kolejki „Do rozliczenia”, a kategorie (reguły, słownik, AI na pgvector, parowanie z fakturami) przypisujesz później, z dowolnego urządzenia
 - **Budżety** — ustawianie miesięcznych limitów wydatków wg kategorii (z powtarzalnością roczną/miesięczną)
 - **Podsumowanie roczne** — KPI roczne, wykresy miesięczne przychody vs wydatki, oszczędności skumulowane, porównanie rok do roku, podział wydatków na osoby
-- **Offline mode** — kolejka operacji offline z automatyczną synchronizacją po powrocie do sieci
+- **Offline mode** — kolejka operacji offline z automatyczną synchronizacją po powrocie do sieci; pasek i lista niewysłanych zmian z powodem, ponowieniem i usuwaniem (aplikacja sama nie usuwa żadnej)
 - **REST API** — pełny CRUD (`/api/v1`) dla transakcji, kategorii, osób i budżetów z autoryzacją JWT i izolacją gospodarstw ([dokumentacja](./docs/API.md))
 
 ## Stack technologiczny
@@ -212,7 +212,8 @@ budget-app/
 │   │   ├── TransactionList.jsx  # Lista transakcji z wyszukiwaniem
 │   │   ├── CategoryCharts.jsx   # Wykresy kategorii (Recharts)
 │   │   ├── Budgets.jsx          # Zarządzanie budżetami
-│   │   └── OfflineBanner.jsx    # Banner trybu offline
+│   │   ├── NiewyslaneZmiany.jsx # Lista niewysłanych zmian
+│   │   └── OfflineBanner.jsx    # Pasek: brak sieci, niewysłane zmiany
 │   ├── contexts/
 │   │   └── AuthContext.jsx      # Kontekst autoryzacji (JWT)
 │   ├── hooks/

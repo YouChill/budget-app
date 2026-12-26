@@ -5,7 +5,7 @@ vi.mock('../api', () => ({
   processOfflineOperation: vi.fn(),
 }));
 
-import { addToQueue, getQueuedOperations, clearQueue, removeFromQueue, processQueue, usunOperacjeUzytkownika } from '../offlineQueue';
+import { ZAJETA, addToQueue, getQueuedOperations, processQueue, saDoWyslania, usunOperacjeUzytkownika, usunZmiane } from '../offlineQueue';
 import { processOfflineOperation } from '../api';
 
 describe('offlineQueue', () => {
@@ -120,136 +120,180 @@ describe('offlineQueue', () => {
     });
   });
 
-  // ─── clearQueue ─────────────────────────────────────────────────────────────
-
-  describe('clearQueue', () => {
-    it('usuwa wszystkie operacje z kolejki', () => {
-      addToQueue({ action: 'addTransakcja', payload: { transakcja: {} } });
-      addToQueue({ action: 'deleteTransakcja', payload: { id: '1' } });
-      clearQueue();
-      expect(getQueuedOperations()).toHaveLength(0);
-    });
-
-    it('nie rzuca błędu gdy kolejka jest już pusta', () => {
-      expect(() => clearQueue()).not.toThrow();
-    });
-  });
-
-  // ─── removeFromQueue ────────────────────────────────────────────────────────
-
-  describe('removeFromQueue', () => {
-    it('usuwa operację o podanym id', () => {
-      addToQueue({ action: 'addTransakcja', payload: { transakcja: {} } });
-      const queue = getQueuedOperations();
-      removeFromQueue(queue[0].id);
-      expect(getQueuedOperations()).toHaveLength(0);
-    });
-
-    it('nie usuwa innych operacji', () => {
-      addToQueue({ action: 'addTransakcja', payload: { transakcja: {} } });
-      addToQueue({ action: 'deleteTransakcja', payload: { id: '1' } });
-      const queue = getQueuedOperations();
-      removeFromQueue(queue[0].id);
-      const remaining = getQueuedOperations();
-      expect(remaining).toHaveLength(1);
-      expect(remaining[0].action).toBe('deleteTransakcja');
-    });
-
-    it('zwraca pustą tablicę po usunięciu jedynej operacji', () => {
-      addToQueue({ action: 'addTransakcja', payload: { transakcja: {} } });
-      const queue = getQueuedOperations();
-      const result = removeFromQueue(queue[0].id);
-      expect(result).toHaveLength(0);
-    });
-
-    it('nie zmienia kolejki gdy id nie istnieje', () => {
-      addToQueue({ action: 'addTransakcja', payload: { transakcja: {} } });
-      removeFromQueue('non-existent-id');
-      expect(getQueuedOperations()).toHaveLength(1);
-    });
-  });
-
   // ─── processQueue ───────────────────────────────────────────────────────────
 
+  const blad = (httpStatus, inne = {}) => Object.assign(new Error('x'), { httpStatus, ...inne });
+  const dodaj = (id, inne = {}) => addToQueue({ action: 'addTransakcja', userId: 'A', payload: { transakcja: { id, kwota: 1 } }, ...inne });
+  const zmien = (id, inne = {}) => addToQueue({ action: 'updateTransakcja', userId: 'A', payload: { id, transakcja: { kwota: 2 } }, ...inne });
+  const skasuj = (id, inne = {}) => addToQueue({ action: 'deleteTransakcja', userId: 'A', payload: { id }, ...inne });
+  const nr = (op) => op.payload.id ?? op.payload.transakcja.id;
+  const wyslane = () => processOfflineOperation.mock.calls.map(([op]) => `${op.action.slice(0, 3)} ${nr(op)}`);
+  const stan = () => getQueuedOperations('A').map(op => [nr(op), op.blad, op.attempts]);
+  // Odpowiada błędem tylko na wskazane transakcje.
+  const zawodzi = (bledy) => processOfflineOperation.mockImplementation(async (op) => {
+    if (bledy[nr(op)]) throw bledy[nr(op)];
+    return { success: true };
+  });
+
   describe('processQueue', () => {
-    it('zwraca 0 sukcesów i 0 błędów dla pustej kolejki', async () => {
-      const result = await processQueue();
-      expect(result).toEqual({ succeeded: 0, failed: 0, dropped: 0, errors: [] });
+    it('pusta kolejka: nic nie robi', async () => {
+      expect(await processQueue('A')).toEqual({ succeeded: 0, failed: 0, ponowic: false, zajeta: false });
+      expect(saDoWyslania('A')).toBe(false);
     });
 
-    it('przetwarza operację i czyści kolejkę po sukcesie', async () => {
+    it('wysyła po kolei i usuwa każdą od razu po sukcesie', async () => {
+      dodaj('1'); zmien('2'); skasuj('3');
+      const zostawalo = [];
+      processOfflineOperation.mockImplementation(async () => { zostawalo.push(getQueuedOperations('A').length); });
+      expect(await processQueue('A')).toMatchObject({ succeeded: 3, failed: 0, ponowic: false });
+      expect(zostawalo).toEqual([3, 2, 1]);
+      expect(localStorage.getItem('budget_offline_queue')).toBeNull();
+    });
+
+    it.each([
+      [0, 'siec'], [500, 'serwer'], [503, 'serwer'], [408, 'serwer'], [429, 'limit'],
+    ])('status %i jest przejściowy: zostaje na zawsze i sam się ponawia', async (status, przyczyna) => {
+      dodaj('1');
+      zawodzi({ 1: blad(status) });
+      for (let i = 0; i < 6; i++) expect(await processQueue('A')).toMatchObject({ failed: 1, ponowic: true });
+      expect(stan()).toEqual([['1', przyczyna, 6]]);
+      expect(saDoWyslania('A')).toBe(true);
+    });
+
+    it('401 zostaje bez zużytej próby i kończy wysyłkę', async () => {
+      dodaj('1'); dodaj('2');
+      zawodzi({ 1: blad(401, { brakSesji: true }) });
+      expect(await processQueue('A')).toMatchObject({ succeeded: 0, failed: 0, ponowic: true });
+      expect(stan()).toEqual([['1', 'sesja', undefined], ['2', undefined, undefined]]);
+    });
+
+    it.each([
+      [400, 'dane'], [422, 'dane'], [403, 'uprawnienia'], [404, 'brak'], [409, 'konflikt'], [undefined, 'nieznany'],
+    ])('status %s to odmowa: czeka na użytkownika, próbuje jej tylko „Wyślij ponownie"', async (status, przyczyna) => {
+      dodaj('1');
+      zawodzi({ 1: blad(status) });
+      expect(await processQueue('A')).toMatchObject({ failed: 1, ponowic: false });
+      expect(saDoWyslania('A')).toBe(false);
+      await processQueue('A');
+      expect(processOfflineOperation).toHaveBeenCalledTimes(1);
+      expect(stan()).toEqual([['1', przyczyna, 1]]);
+
+      expect(saDoWyslania('A', { wszystkie: true })).toBe(true);
       processOfflineOperation.mockResolvedValue({ success: true });
-      addToQueue({ action: 'addTransakcja', payload: { transakcja: {} } });
-
-      const result = await processQueue();
-
-      expect(result.succeeded).toBe(1);
-      expect(result.failed).toBe(0);
-      expect(result.errors).toHaveLength(0);
-      expect(getQueuedOperations()).toHaveLength(0);
+      expect(await processQueue('A', { wszystkie: true })).toMatchObject({ succeeded: 1 });
+      expect(stan()).toEqual([]);
     });
 
-    it('zlicza błędy gdy operacja się nie powiedzie', async () => {
-      processOfflineOperation.mockRejectedValue(new Error('Network error'));
-      addToQueue({ action: 'addTransakcja', payload: { transakcja: {} } });
+    it('nieudane dodanie wstrzymuje edycję i usunięcie tej transakcji, ale nie inne', async () => {
+      dodaj('1'); zmien('1'); skasuj('1'); dodaj('2');
+      zawodzi({ 1: blad(500) });
+      await processQueue('A');
+      expect(wyslane()).toEqual(['add 1', 'add 2']);
+      expect(stan().map(([id]) => id)).toEqual(['1', '1', '1']);
 
-      const result = await processQueue();
-
-      expect(result.succeeded).toBe(0);
-      expect(result.failed).toBe(1);
-      expect(result.errors).toHaveLength(1);
-      expect(result.errors[0]).toContain('Network error');
+      processOfflineOperation.mockClear();
+      zawodzi({});
+      await processQueue('A');
+      expect(wyslane()).toEqual(['add 1', 'upd 1', 'del 1']);
     });
 
-    it('usuwa udane, ale zachowuje nieudane operacje do ponowienia', async () => {
-      processOfflineOperation
-        .mockResolvedValueOnce({ success: true })
-        .mockRejectedValueOnce(new Error('Failed'));
-
-      addToQueue({ action: 'addTransakcja', payload: { transakcja: {} } });
-      addToQueue({ action: 'deleteTransakcja', payload: { id: '1' } });
-
-      const result = await processQueue();
-
-      expect(result.succeeded).toBe(1);
-      expect(result.failed).toBe(1);
-      expect(result.dropped).toBe(0);
-      // Udana operacja zniknęła, nieudana została z licznikiem prób = 1
-      const remaining = getQueuedOperations();
-      expect(remaining).toHaveLength(1);
-      expect(remaining[0].action).toBe('deleteTransakcja');
-      expect(remaining[0].attempts).toBe(1);
+    it.each([['automatyczna', false], ['„Wyślij ponownie"', true]])('odrzucone dodanie wstrzymuje edycję i usunięcie z tej samej wysyłki (%s)', async (_, wszystkie) => {
+      dodaj('1'); zmien('1'); skasuj('1'); dodaj('2');
+      processOfflineOperation.mockImplementation(async (op) => {
+        if (op.action === 'addTransakcja' && nr(op) === '1') throw blad(422);
+      });
+      await processQueue('A', { wszystkie });
+      expect(wyslane()).toEqual(['add 1', 'add 2']);
+      expect(stan()).toEqual([['1', 'dane', 1], ['1', undefined, undefined], ['1', undefined, undefined]]);
     });
 
-    it('porzuca operację po przekroczeniu limitu prób', async () => {
-      processOfflineOperation.mockRejectedValue(new Error('Persistent failure'));
-      addToQueue({ action: 'addTransakcja', payload: { transakcja: {} } });
-
-      // 1. próba → attempts 1 (zostaje), 2. próba → attempts 2 (zostaje)
-      await processQueue();
-      await processQueue();
-      expect(getQueuedOperations()).toHaveLength(1);
-      expect(getQueuedOperations()[0].attempts).toBe(2);
-
-      // 3. próba → przekroczono MAX_ATTEMPTS, operacja porzucona
-      const result = await processQueue();
-      expect(result.failed).toBe(1);
-      expect(result.dropped).toBe(1);
-      expect(getQueuedOperations()).toHaveLength(0);
+    it('odrzucona edycja wstrzymuje następną tej samej transakcji', async () => {
+      zmien('1');
+      zawodzi({ 1: blad(400) });
+      await processQueue('A');
+      zmien('1');
+      expect(saDoWyslania('A')).toBe(false);
+      await processQueue('A');
+      expect(processOfflineOperation).toHaveBeenCalledTimes(1);
     });
 
-    it('przetwarza wiele operacji sekwencyjnie', async () => {
-      processOfflineOperation.mockResolvedValue({ success: true });
+    it('trzy błędy serwera pod rząd kończą wysyłkę, a następna zaczyna od pominiętych', async () => {
+      ['1', '2', '3', '4', '5'].forEach(id => dodaj(id));
+      zawodzi({ 1: blad(500), 2: blad(500), 3: blad(500) });
+      await processQueue('A');
+      expect(wyslane()).toEqual(['add 1', 'add 2', 'add 3']);
+      processOfflineOperation.mockClear();
+      await processQueue('A');
+      expect(wyslane()).toEqual(['add 4', 'add 5', 'add 1', 'add 2', 'add 3']);
+    });
 
-      addToQueue({ action: 'addTransakcja', payload: { transakcja: {} } });
-      addToQueue({ action: 'updateTransakcja', payload: { id: '1', transakcja: {} } });
-      addToQueue({ action: 'deleteTransakcja', payload: { id: '2' } });
+    it.each([0, 429])('status %i kończy wysyłkę od razu', async (status) => {
+      dodaj('1'); dodaj('2');
+      zawodzi({ 1: blad(status) });
+      await processQueue('A');
+      expect(wyslane()).toEqual(['add 1']);
+    });
 
-      const result = await processQueue();
+    it('stary wpis z licznikiem prób działa; dodanie bez id dostaje stałe id przed wysłaniem', async () => {
+      localStorage.setItem('budget_offline_queue', JSON.stringify([
+        { action: 'addTransakcja', payload: { action: 'addTransakcja', transakcja: { kwota: 3 } }, id: 'offline_1', timestamp: 1, attempts: 2 },
+      ]));
+      processOfflineOperation.mockRejectedValue(blad(0));
+      await processQueue('A');
+      await processQueue('A');
+      const ids = processOfflineOperation.mock.calls.map(([op]) => op.payload.transakcja.id);
+      expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+      expect(ids[1]).toBe(ids[0]);
+      expect(getQueuedOperations('A')[0]).toMatchObject({ id: 'offline_1', attempts: 4, blad: 'siec' });
+    });
+  });
 
-      expect(processOfflineOperation).toHaveBeenCalledTimes(3);
-      expect(result.succeeded).toBe(3);
-      expect(result.failed).toBe(0);
+  describe('jedna wysyłka naraz', () => {
+    it('w tej samej karcie: druga i usuwanie czekają', async () => {
+      dodaj('1');
+      let zwolnij;
+      processOfflineOperation.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
+      const pierwsza = processQueue('A');
+      await vi.waitFor(() => expect(zwolnij).toBeTypeOf('function'));
+      expect(await processQueue('A')).toMatchObject({ zajeta: true });
+      expect(await usunZmiane(getQueuedOperations('A')[0].id, 'A')).toBe(ZAJETA);
+      zwolnij();
+      expect(await pierwsza).toMatchObject({ succeeded: 1, zajeta: false });
+      expect(processOfflineOperation).toHaveBeenCalledTimes(1);
+    });
+
+    it('blokadę ma inna karta: nic nie wysyła', async () => {
+      dodaj('1');
+      const request = vi.fn(async (_nazwa, _opcje, fn) => fn(null));
+      vi.stubGlobal('navigator', { locks: { request } });
+      expect(await processQueue('A')).toMatchObject({ succeeded: 0, zajeta: true });
+      vi.unstubAllGlobals();
+      expect(request).toHaveBeenCalledWith(expect.any(String), { ifAvailable: true }, expect.any(Function));
+      expect(processOfflineOperation).not.toHaveBeenCalled();
+      expect(stan()).toHaveLength(1);
+    });
+  });
+
+  describe('usunZmiane', () => {
+    const idOperacji = (i) => getQueuedOperations()[i].id;
+
+    it('dodanie zabiera późniejsze zmiany tej transakcji, inne zostają', async () => {
+      dodaj('1'); zmien('1'); zmien('2'); skasuj('1');
+      expect(await usunZmiane(idOperacji(0), 'A')).toHaveLength(3);
+      expect(stan().map(([id]) => id)).toEqual(['2']);
+    });
+
+    it('edycja znika sama, a następna przejmuje stan sprzed niej', async () => {
+      zmien('1', { przed: { id: '1', kwota: 10 } });
+      skasuj('1', { przed: { id: '1', kwota: 2 } });
+      expect(await usunZmiane(idOperacji(0), 'A')).toHaveLength(1);
+      expect(getQueuedOperations('A')).toEqual([expect.objectContaining({ action: 'deleteTransakcja', przed: { id: '1', kwota: 10 } })]);
+    });
+
+    it('zmiany innego użytkownika nie da się usunąć', async () => {
+      dodaj('1', { userId: 'B' });
+      expect(await usunZmiane(idOperacji(0), 'A')).toEqual([]);
+      expect(getQueuedOperations('B')).toHaveLength(1);
     });
   });
 
@@ -266,6 +310,29 @@ describe('offlineQueue', () => {
       expect(() =>
         addToQueue({ action: 'addTransakcja', payload: { transakcja: {} } })
       ).toThrow();
+    });
+  });
+
+  describe('localStorage nie przyjmuje zapisu w trakcie wysyłki', () => {
+    it('niewysłane zostają, a wysłana nie idzie drugi raz', async () => {
+      dodaj('1'); dodaj('2');
+      zawodzi({ 2: blad(400) });
+      const przed = localStorage.getItem('budget_offline_queue');
+      const pelne = () => { throw new DOMException('pełne', 'QuotaExceededError'); };
+      const zapis = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(pelne);
+      const kasowanie = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(pelne);
+      await processQueue('A');
+      expect(localStorage.getItem('budget_offline_queue')).toBe(przed);
+      expect(stan()).toEqual([['2', 'dane', 1]]);
+      await processQueue('A');
+      expect(wyslane()).toEqual(['add 1', 'add 2']);
+      zapis.mockRestore();
+      kasowanie.mockRestore();
+
+      // Pierwszy udany zapis przenosi to na dysk.
+      dodaj('3');
+      expect(JSON.parse(localStorage.getItem('budget_offline_queue')).map(nr)).toEqual(['2', '3']);
+      expect(stan()[0]).toEqual(['2', 'dane', 1]);
     });
   });
 

@@ -102,7 +102,7 @@ describe('zmiana konta w trakcie zapisu', () => {
     for (const id of ['a1', 'a2']) addToQueue({ action: 'addTransakcja', userId: 'A', payload: { transakcja: { ...transakcja, id } } });
     const { v } = await zmianaKontaWTrakcie(() => processQueue('A'));
     expect(zapisy).toEqual([]);
-    expect(v).toMatchObject({ succeeded: 0, failed: 0, dropped: 0 });
+    expect(v).toMatchObject({ succeeded: 0, failed: 0 });
     const zostaly = getQueuedOperations('A');
     expect(zostaly.map(op => op.payload.transakcja.id)).toEqual(['a1', 'a2']);
     expect(zostaly.every(op => !op.attempts)).toBe(true);
@@ -285,6 +285,54 @@ describe('401 i kolejka offline (#222)', () => {
     await processQueue('A');
     expect(wygaslo).toHaveBeenCalledTimes(ile);
     expect(getQueuedOperations('A').map(op => op.attempts)).toEqual([undefined]);
+  });
+});
+
+// Prawdziwy klient supabase-js: skąd kolejka zna status odpowiedzi (#240).
+describe('kolejka offline: przyczyna błędu z odpowiedzi serwera', () => {
+  const zmiany = {
+    addTransakcja: { transakcja: { ...transakcja, id: 'a1' } },
+    updateTransakcja: { id: 'a1', transakcja },
+    deleteTransakcja: { id: 'a1' },
+  };
+  const odpowiadaj = (warunek, odp) => {
+    const zwykly = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn((url, o) => (warunek(String(url), o) ? odp() : zwykly(url, o))));
+  };
+  const zapis = (_url, o) => o?.method && o.method !== 'GET';
+
+  it.each(Object.keys(zmiany).flatMap(akcja => [
+    [akcja, 'brak sieci', () => Promise.reject(new TypeError('Failed to fetch')), 'siec'],
+    [akcja, '503', async () => json({ message: 'x' }, 503), 'serwer'],
+    [akcja, '502 bez JSON', async () => new Response('<h1>502</h1>', { status: 502 }), 'serwer'],
+    [akcja, '403', async () => json({ code: '42501', message: 'x' }, 403), 'uprawnienia'],
+    [akcja, '400', async () => json({ code: '22P02', message: 'x' }, 400), 'dane'],
+    [akcja, '409', async () => json({ code: '23503', message: 'x' }, 409), 'konflikt'],
+  ]))('%s: %s', async (akcja, _, odp, przyczyna) => {
+    addToQueue({ action: akcja, userId: 'A', payload: zmiany[akcja] });
+    zaloguj('A');
+    odpowiadaj(zapis, odp);
+    await processQueue('A');
+    expect(getQueuedOperations('A')).toEqual([expect.objectContaining({ blad: przyczyna, attempts: 1 })]);
+  });
+
+  it('błąd serwera już na profilu też jest przejściowy', async () => {
+    addToQueue({ action: 'deleteTransakcja', userId: 'A', payload: zmiany.deleteTransakcja });
+    zaloguj('A');
+    odpowiadaj(url => url.includes('/profiles'), async () => json({ message: 'x' }, 500));
+    await processQueue('A');
+    expect(getQueuedOperations('A')[0].blad).toBe('serwer');
+    expect(zapisy).toEqual([]);
+  });
+
+  it('409/23505 przy dodaniu znaczy „już zapisane": znika z kolejki i unieważnia pamięć roku', async () => {
+    addToQueue({ action: 'addTransakcja', userId: 'A', payload: zmiany.addTransakcja });
+    zaloguj('A');
+    sessionStorage.setItem('yearly_transakcje_A_2026', '[]');
+    odpowiadaj(zapis, async () => json({ code: '23505', message: 'x' }, 409));
+    expect(await processQueue('A')).toMatchObject({ succeeded: 1 });
+    expect(getQueuedOperations('A')).toEqual([]);
+    expect(sessionStorage.getItem('yearly_transakcje_A_2026')).toBeNull();
   });
 });
 

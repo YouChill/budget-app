@@ -1,17 +1,35 @@
 import { useState } from 'react';
-import { addToQueue } from '../services/offlineQueue';
+import { addToQueue, czekaZmiana } from '../services/offlineQueue';
 import * as api from '../services/api';
 import { logger } from '../utils/logger';
 
 // Dodawanie, edycja i usuwanie transakcji — online przez API, offline
 // optymistycznie w stanie + kolejka do synchronizacji (usePendingOperations).
 // Każda akcja zwraca true, gdy się powiodła (wywołujący zamyka wtedy formularz).
-export function useTransactionActions({ isOffline, userId, transakcje, setTransakcje, refresh, refreshPendingCount, addToast }) {
+//
+// Gdy na wysłanie czeka już zmiana tej samej transakcji, następna też idzie do
+// kolejki, także online. Wysłana wprost wyprzedziłaby tamtą: edycja niedodanej
+// transakcji „udałaby się” na zerze wierszy, a stara edycja nadpisałaby nową (#236).
+export function useTransactionActions({ isOffline, userId, transakcje, setTransakcje, refresh, refreshPendingCount, wyslijKolejke, addToast }) {
   const [isSaving, setIsSaving] = useState(false);
 
-  const enqueue = (action, payload) => {
-    addToQueue({ action, userId, payload: { action, ...payload } });
+  // `przed`: transakcja sprzed zmiany — do opisu na liście niewysłanych i do
+  // przywrócenia, gdy użytkownik usunie z niej zmianę bez sieci.
+  const enqueue = (action, payload, przed) => {
+    try {
+      addToQueue({ action, userId, payload: { action, ...payload }, ...(przed ? { przed } : {}) });
+    } catch (err) {
+      logger.error('App', err);
+      addToast('Nie udało się zapisać zmiany na tym urządzeniu. Brakuje miejsca w pamięci przeglądarki.', 'error');
+      return false;
+    }
     refreshPendingCount();
+    return true;
+  };
+  const doKolejki = (id) => isOffline || czekaZmiana(userId, id);
+  const poZakolejkowaniu = (offline) => {
+    addToast(isOffline ? offline : 'Zmiana czeka na wysłanie po wcześniejszej zmianie tej transakcji', isOffline ? 'success' : 'info');
+    if (!isOffline) wyslijKolejke();
   };
 
   const addTransaction = async (transakcja) => {
@@ -20,8 +38,8 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
       // po zgubionej odpowiedzi nie zrobi duplikatu, a edycja/usunięcie tej
       // transakcji przed synchronizacją trafi w ten sam rekord.
       const id = crypto.randomUUID();
+      if (!enqueue('addTransakcja', { transakcja: { ...transakcja, id } })) return false;
       setTransakcje([...transakcje, { ...transakcja, id, _offline: true }]);
-      enqueue('addTransakcja', { transakcja: { ...transakcja, id } });
       addToast('Transakcja zapisana offline — zsynchronizuje się po połączeniu');
       return true;
     }
@@ -45,10 +63,10 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
   };
 
   const editTransaction = async (id, transakcja) => {
-    if (isOffline) {
+    if (doKolejki(id)) {
+      if (!enqueue('updateTransakcja', { id, transakcja }, transakcje.find(t => t.id === id))) return false;
       setTransakcje(transakcje.map(t => (t.id === id ? { ...t, ...transakcja, _offline: true } : t)));
-      enqueue('updateTransakcja', { id, transakcja });
-      addToast('Zmiana zapisana offline — zsynchronizuje się po połączeniu');
+      poZakolejkowaniu('Zmiana zapisana offline — zsynchronizuje się po połączeniu');
       return true;
     }
 
@@ -71,11 +89,11 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
   };
 
   const deleteTransaction = async (id) => {
-    if (isOffline) {
-      setTransakcje(transakcje.filter(t => t.id !== id));
+    if (doKolejki(id)) {
       // Także dla transakcji dodanej offline: kolejka wykona add, potem delete.
-      enqueue('deleteTransakcja', { id });
-      addToast('Usunięcie zapisane offline — zsynchronizuje się po połączeniu');
+      if (!enqueue('deleteTransakcja', { id }, transakcje.find(t => t.id === id))) return false;
+      setTransakcje(transakcje.filter(t => t.id !== id));
+      poZakolejkowaniu('Usunięcie zapisane offline — zsynchronizuje się po połączeniu');
       return true;
     }
 
@@ -95,4 +113,21 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
   };
 
   return { isSaving, addTransaction, editTransaction, deleteTransaction };
+}
+
+/**
+ * Lista miesiąca po usunięciu niewysłanych zmian bez sieci, gdy nie da się jej
+ * pobrać od nowa. `czekaja` to operacje, które zostały w kolejce: dopóki jest
+ * wśród nich późniejsza zmiana tej transakcji, na liście widać jej skutek.
+ */
+export function cofnijUsuniete(transakcje, usuniete, czekaja, { month, year }) {
+  const okres = `${year}-${String(month).padStart(2, '0')}`;
+  return usuniete.reduce((lista, op) => {
+    if (op.action === 'addTransakcja') return lista.filter(t => t.id !== op.payload.transakcja?.id);
+    const { przed, payload: { id } } = op;
+    const kolejne = czekaja.filter(o => o.payload.id === id);
+    if (!przed || kolejne.some(o => o.timestamp >= op.timestamp)) return lista;
+    if (op.action === 'updateTransakcja') return lista.map(t => (t.id === id ? przed : t));
+    return przed.data?.startsWith(okres) && !lista.some(t => t.id === id) ? [...lista, przed] : lista;
+  }, transakcje);
 }

@@ -317,6 +317,126 @@ describe('App — adresy i historia', () => {
   });
 });
 
+describe('App — niewysłane zmiany (#236, #240)', () => {
+  const blad = (httpStatus) => Object.assign(new Error('x'), { httpStatus });
+  const niewyslana = (action, payload, inne = {}) => addToQueue({ action, userId: 'u1', payload, ...inne });
+  const nowa = { id: 'n1', data: d(3), typ: 'Wydatek', kwota: 25, kategoria: 'Jedzenie', osoba: 'Paweł', komentarz: 'Piekarnia' };
+  const lista = () => screen.queryByRole('dialog', { name: /Niewysłane zmiany/ });
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+    localStorage.clear();
+    api.getAllData.mockResolvedValue(dane());
+    api.getLicznikKolejki.mockResolvedValue(0);
+  });
+
+  it('online: pasek z liczbą, lista z powodami, „wstecz" zamyka', async () => {
+    api.processOfflineOperation.mockImplementation(async (op) => { throw blad(op.action === 'addTransakcja' ? 400 : 503); });
+    niewyslana('addTransakcja', { transakcja: nowa });
+    niewyslana('updateTransakcja', { id: 'n1', transakcja: { ...nowa, kwota: 30 } });
+    niewyslana('deleteTransakcja', { id: 't9' });
+    addToQueue({ action: 'deleteTransakcja', userId: 'u2', payload: { id: 'cudza' } });
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole('button', { name: '3 zmiany niewysłane' }));
+    const pozycje = within(lista()).getAllByRole('listitem');
+    expect(pozycje).toHaveLength(3);
+    expect(pozycje[0]).toHaveTextContent(/Dodanie.*25,00.*Piekarnia.*dane tej transakcji są nieprawidłowe/);
+    expect(pozycje[1]).toHaveTextContent(/Edycja.*30,00.*Czeka, aż wyśle się dodanie/);
+    expect(pozycje[2]).toHaveTextContent(/Usunięcie.*bez zapisanych szczegółów.*Serwer chwilowo nie działa/);
+    act(() => window.history.back());
+    await waitFor(() => expect(lista()).not.toBeInTheDocument());
+    expect(adres()).toBe(`/wydatki/miesiac/${okres}`);
+  });
+
+  it('usunięcie dodania pyta, mówi o zależnych i zabiera je; „Anuluj" niczego nie rusza', async () => {
+    api.processOfflineOperation.mockRejectedValue(blad(400));
+    niewyslana('addTransakcja', { transakcja: nowa });
+    niewyslana('updateTransakcja', { id: 'n1', transakcja: nowa });
+    niewyslana('deleteTransakcja', { id: 'n1' });
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole('button', { name: '3 zmiany niewysłane' }));
+    const usun = () => screen.getByRole('button', { name: /^Usuń: Dodanie, Piekarnia/ });
+    await user.click(usun());
+    const pytanie = screen.getByRole('dialog', { name: 'Usunąć niewysłaną zmianę?' });
+    expect(pytanie).toHaveTextContent('Razem z nią znikną 2 późniejsze niewysłane zmiany tej transakcji');
+    await user.click(within(pytanie).getByRole('button', { name: 'Anuluj' }));
+    expect(getQueuedOperations('u1')).toHaveLength(3);
+    expect(usun()).toHaveFocus();
+    await user.click(usun());
+    await user.click(screen.getByRole('button', { name: 'Usuń' }));
+    expect(await screen.findByText('Nic nie czeka na wysłanie.')).toBeInTheDocument();
+    expect(getQueuedOperations('u1')).toEqual([]);
+    expect(within(lista()).getByRole('heading')).toHaveFocus();
+    expect(screen.queryByRole('button', { name: /niewysłan/ })).not.toBeInTheDocument();
+  });
+
+  it('„Wyślij ponownie" wysyła odrzuconą i odświeża miesiąc', async () => {
+    api.processOfflineOperation.mockRejectedValueOnce(blad(403));
+    niewyslana('deleteTransakcja', { id: 't1' });
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByText('Transakcje (3)');
+    const pobran = api.getAllData.mock.calls.length;
+    api.processOfflineOperation.mockResolvedValue({ success: true });
+    await user.click(await screen.findByRole('button', { name: 'Wyślij ponownie' }));
+    expect(await screen.findByText('Wysłano 1 zmianę')).toBeInTheDocument();
+    await waitFor(() => expect(api.getAllData.mock.calls.length).toBe(pobran + 1));
+    expect(screen.queryByRole('button', { name: 'Wyślij ponownie' })).not.toBeInTheDocument();
+  });
+
+  it('edycja online za czekającą zmianą od razu rusza wysyłkę kolejki', async () => {
+    api.processOfflineOperation.mockRejectedValueOnce(blad(503));
+    niewyslana('updateTransakcja', { id: 't1', transakcja: { ...nowa, id: 't1' } });
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByText('Transakcje (3)');
+    await screen.findByRole('button', { name: 'Wyślij ponownie' });
+    api.processOfflineOperation.mockResolvedValue({ success: true });
+    await user.click(screen.getByRole('button', { name: /^Edytuj transakcję Jedzenie/ }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Zapisz/ }));
+    expect(await screen.findByText('Wysłano 2 zmiany')).toBeInTheDocument();
+    expect(api.updateTransakcja).not.toHaveBeenCalled();
+  });
+
+  it('pasek zniknął przy otwartej liście: po zamknięciu focus trafia na tytuł widoku', async () => {
+    api.processOfflineOperation.mockRejectedValueOnce(blad(400));
+    niewyslana('deleteTransakcja', { id: 't1' });
+    const user = userEvent.setup();
+    renderApp();
+    const otworz = await screen.findByRole('button', { name: '1 zmiana niewysłana' });
+    await user.click(otworz);
+    await user.keyboard('{Escape}');
+    expect(otworz).toHaveFocus();
+    await user.click(otworz);
+    api.processOfflineOperation.mockResolvedValue({ success: true });
+    await user.click(within(lista()).getByRole('button', { name: 'Wyślij ponownie' }));
+    await screen.findByText('Nic nie czeka na wysłanie.');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(lista()).not.toBeInTheDocument());
+    expect(screen.getByRole('heading', { level: 1, name: 'Miesiąc' })).toHaveFocus();
+  });
+
+  it('offline: dawny komunikat z licznikiem otwiera listę; rezygnacja z usunięcia przywraca transakcję w miesiącu', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByText('Transakcje (3)');
+    setOffline(true);
+    await user.click(screen.getByRole('button', { name: /Usuń transakcję Jedzenie/ }));
+    await user.click(screen.getByRole('button', { name: 'Usuń' }));
+    expect(await screen.findByText('Transakcje (2)')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Tryb offline — zmiany transakcji zsynchronizują się po połączeniu.*1 do synchronizacji/ }));
+    expect(within(lista()).getByRole('listitem')).toHaveTextContent(/Biedronka.*Wyśle się, gdy wróci połączenie/);
+    expect(within(lista()).queryByRole('button', { name: 'Wyślij ponownie' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Usuń: Usunięcie, Biedronka/ }));
+    await user.click(screen.getByRole('button', { name: 'Usuń' }));
+    expect(await screen.findByText('Transakcje (3)')).toBeInTheDocument();
+    expect(getQueuedOperations('u1')).toEqual([]);
+  });
+});
+
 describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
   const KOLEJKA = '/wydatki/do-rozliczenia';
   const pytanie = () => screen.queryByText('Porzucić niezatwierdzone zmiany?');
