@@ -5,8 +5,10 @@ on:
   push:
     branches: [main]
 
+# PR: nowy push przerywa poprzedni przebieg. Na main każdy przebieg ma własną
+# grupę: przerwany albo zastąpiony w kolejce mógłby nie wdrożyć migracji.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -86,9 +88,13 @@ jobs:
     needs: [app, sql, python]
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 10 # zawieszony przebieg nie może trzymać kolejki wdrożeń
     concurrency:
+      # Po kolei, a czekający nie wypada z kolejki. Domyślnie czeka tylko jeden,
+      # więc nowszy (choćby dry-run z PR-a) usuwałby oczekujące wdrożenie.
       group: supabase-migrations
       cancel-in-progress: false
+      queue: max
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}

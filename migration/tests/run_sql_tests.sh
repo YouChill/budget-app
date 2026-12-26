@@ -9,12 +9,15 @@
 #   1. historyczne migracje z migration/ (014–016) z testami i rollbackami,
 #   2. nowe migracje z supabase/migrations/ (bez nagłówka BASELINE — te już są
 #      w bazie przez krok 1), każda z opcjonalnym:
+#        supabase/tests/<nazwa>.przed.sql    — przygotowanie przed pierwszym wdrożeniem,
 #        supabase/tests/<nazwa>.test.sql     — asercje po migracji,
 #        supabase/rollbacks/<nazwa>.sql      — sprawdzane: rollback → ponowne wdrożenie.
 #        supabase/tests/<nazwa>.rollback.test.sql — asercje po rollbacku (przed ponownym wdrożeniem).
-#      Każda nowa tabela w public musi mieć GRANT dla authenticated (od 2026-10-30
-#      Supabase nie nadaje go sam — bez niego Data API zwraca „permission denied”).
-#      Tabela celowo niewystawiona: komentarz `-- BEZ_DATA_API: nazwa_tabeli` w migracji.
+#      Każda nowa tabela i widok, w każdym schemacie aplikacji (public, budzet,
+#      energia i przyszłe), musi mieć GRANT dla authenticated, a schemat USAGE —
+#      Supabase nie nadaje ich sam, a bez nich Data API zwraca „permission denied”.
+#      Celowo niewystawiona: komentarz `-- BEZ_DATA_API: schemat.nazwa` w migracji
+#      (dla public wystarczy sama nazwa).
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd ../.. && pwd)"
@@ -22,7 +25,13 @@ DB=budget_test_014
 psql -q -v ON_ERROR_STOP=1 -d postgres -c "DROP DATABASE IF EXISTS $DB" -c "CREATE DATABASE $DB"
 trap 'psql -q -d postgres -c "DROP DATABASE IF EXISTS $DB"' EXIT
 run() { PGOPTIONS='-c client_min_messages=warning' psql -q -v ON_ERROR_STOP=1 -d "$DB" -f "$1"; }
-public_tables() { psql -qAt -v ON_ERROR_STOP=1 -d "$DB" -c "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1"; }
+# schemat.nazwa tabel i widoków aplikacji; auth i extensions należą do Supabase.
+relacje() { psql -qAt -v ON_ERROR_STOP=1 -d "$DB" -c "SELECT n.nspname || '.' || c.relname FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+  AND n.nspname !~ '^(pg_|information_schema|auth$|extensions$|test_)'" | LC_ALL=C sort; }
+# Dostęp zalogowanych do relacji $1 (schemat.nazwa): USAGE na schemacie i SELECT.
+dostep() { psql -qAt -v ON_ERROR_STOP=1 -d "$DB" -c "SELECT has_schema_privilege('authenticated', '${1%%.*}', 'USAGE')
+  AND has_table_privilege('authenticated', '\"${1%%.*}\".\"${1#*.}\"', 'SELECT')"; }
 run supabase_stub.sql
 run 014_seed.sql
 run ../014_dowody_i_zobowiazania.sql
@@ -52,16 +61,17 @@ for f in "$ROOT"/supabase/migrations/*.sql; do
     exit 1
   fi
   echo "→ $name"
-  before="$(public_tables)"
+  [ -f "$ROOT/supabase/tests/$name.przed.sql" ] && run "$ROOT/supabase/tests/$name.przed.sql"
+  before="$(relacje)"
   run "$f"
-  for t in $(comm -13 <(echo "$before") <(public_tables)); do
-    grep -qE "^--[[:space:]]*BEZ_DATA_API:[[:space:]]*(public\.)?$t[[:space:]]*$" "$f" && continue
-    granted="$(psql -qAt -v ON_ERROR_STOP=1 -d "$DB" -c "SELECT has_table_privilege('authenticated', 'public.\"$t\"', 'SELECT')")"
-    if [ "$granted" != t ]; then
-      echo "BŁĄD: $name tworzy public.$t bez GRANT dla authenticated — Data API zwróci" >&2
+  for t in $(LC_ALL=C comm -13 <(echo "$before") <(relacje)); do
+    grep -qE "^--[[:space:]]*BEZ_DATA_API:[[:space:]]*(${t//./\\.}|${t#public.})[[:space:]]*$" "$f" && continue
+    if [ "$(dostep "$t")" != t ]; then
+      echo "BŁĄD: $name tworzy $t bez dostępu dla authenticated — Data API zwróci" >&2
       echo "  „permission denied”. Dodaj w tej migracji, np.:" >&2
-      echo "    GRANT SELECT, INSERT, UPDATE, DELETE ON public.$t TO authenticated, service_role;" >&2
-      echo "  albo, jeśli tabela ma być niewidoczna dla API: -- BEZ_DATA_API: $t" >&2
+      echo "    GRANT USAGE ON SCHEMA ${t%%.*} TO authenticated, service_role;  -- nowy schemat" >&2
+      echo "    GRANT SELECT, INSERT, UPDATE, DELETE ON $t TO authenticated, service_role;" >&2
+      echo "  albo, jeśli ma być niewidoczna dla API: -- BEZ_DATA_API: $t" >&2
       exit 1
     fi
   done

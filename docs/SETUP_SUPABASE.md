@@ -80,7 +80,8 @@ Po wykonaniu wszystkich migracji, razem z `supabase/migrations/` (README →
   `budzet.reguly_rozpoznawania`, `budzet.category_rules`
 
 Migracje z `migration/` tworzą tabele w `public`; do `budzet` przenosi je
-`supabase/migrations/20261209120000_schemat_budzet.sql`. Aplikacja łączy się
+`supabase/migrations/20261209120000_schemat_budzet.sql`, a stare nazwy w `public`
+usuwa `20261230120000_schemat_budzet_contract.sql`. Aplikacja łączy się
 ze schematem `budzet`, więc musi on być na liście **Project Settings → Data API →
 Exposed schemas** — inaczej zapytania kończą się błędem `PGRST106`
 (README → „Schematy budzet i energia”).

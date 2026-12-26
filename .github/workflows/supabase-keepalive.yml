@@ -57,7 +57,7 @@ jobs:
           # Prawdziwe zapytanie do bazy przez PostgREST. RLS zwróci anonimowi pustą listę ([]),
           # ale zapytanie i tak trafia do Postgresa — to jest właściwy „ruch”.
           # Celowo `households`: zostaje w public, a anon ma na niej SELECT. Tabele modułów
-          # (budzet, energia) i widoki zgodności nie mają uprawnień anon → 401 (#162).
+          # (budzet, energia) nie mają uprawnień anon → 401 (#162).
           # Nie nadawaj im uprawnień na potrzeby tego pinga.
           ping "REST households" "/rest/v1/households?select=id&limit=1" strict
 

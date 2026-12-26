@@ -846,7 +846,7 @@ describe('schemat budzet', () => {
     expect(state.chains.transakcje.schema).toBe('budzet');
   });
 
-  it('upsert zobowiązań idzie do budzet.zobowiazania (nie przez widok zgodności)', async () => {
+  it('upsert zobowiązań idzie do budzet.zobowiazania (nie do public)', async () => {
     state.tables.zobowiazania = { data: [{ id: ROW_ID }], error: null };
     await call({
       method: 'POST',
