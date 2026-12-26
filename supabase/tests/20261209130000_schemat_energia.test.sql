@@ -357,6 +357,29 @@ BEGIN
   INSERT INTO energia.zmiany_ustawien (household_id, od, kategoria, opis) VALUES (ha, '2036-01-01 12:00+01', 'krzywa', 'x');
 END $$;
 
+-- ── id nadane przez aplikację (#251): ponowione dodanie nie robi duplikatu ───
+DO $$
+DECLARE
+  ha constant uuid := '11111111-1111-1111-1111-111111111111';
+  nowe constant uuid := '99999999-0000-4000-8000-000000000001';
+  t text; n bigint; wstaw text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['taryfy','faktury','zmiany_ustawien'] LOOP
+    wstaw := CASE t
+      WHEN 'taryfy' THEN 'INSERT INTO energia.taryfy (id, household_id, od, "do", taryfa, cena_kwh_brutto) VALUES ($1, $2, ''2027-01-01'', ''2027-12-31'', ''G11'', 1)'
+      WHEN 'faktury' THEN 'INSERT INTO energia.faktury (id, household_id, numer, data_wystawienia, typ) VALUES ($1, $2, ''TEST/ID'', ''2027-01-01'', ''nota'')'
+      ELSE 'INSERT INTO energia.zmiany_ustawien (id, household_id, od, kategoria, opis) VALUES ($1, $2, ''2027-01-01 12:00+01'', ''inne'', ''x'')' END;
+    EXECUTE wstaw USING nowe, ha;
+    BEGIN
+      EXECUTE wstaw USING nowe, ha;
+      ASSERT false, 'drugie dodanie z tym samym id: ' || t;
+    EXCEPTION WHEN unique_violation OR exclusion_violation THEN NULL;
+    END;
+    EXECUTE format('SELECT count(*) FROM energia.%I WHERE id = $1 AND household_id = $2', t) INTO n USING nowe, ha;
+    ASSERT n = 1, 'zapisany wpis widać po id: ' || t;
+  END LOOP;
+END $$;
+
 -- ── zaktualizowano ustawiane przy UPDATE (także upsercie) ────────────────────
 DO $$
 DECLARE ha constant uuid := '11111111-1111-1111-1111-111111111111';

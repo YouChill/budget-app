@@ -257,6 +257,8 @@ budget-app/
 
 Pozycje obu pasków, menu „Więcej” i trasy powstają z `src/nawigacja/konfiguracja.js`.
 Widoki modułu Prąd (#170) są w `src/components/prad`, a ich dane w `src/services/energia.js`.
+Edycja wysyła tylko pola zmienione od otwarcia okna (#233). Nowy wpis dostaje id przy otwarciu okna,
+więc ponowiony „Zapisz” po zerwanym połączeniu nie robi duplikatu (#251, #235).
 
 | Adres | Widok |
 |---|---|
