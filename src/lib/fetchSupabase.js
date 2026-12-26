@@ -19,7 +19,7 @@ const trescBledu = async (odpowiedz) => {
  * `fetch` klienta Supabase — jedyne miejsce, które zna status i token żądania.
  *
  * Każde 401 z danych dostaje `brakSesji` (#222): serwer niczego nie wykonał, więc
- * kolejka offline nie zużywa próby. O wylogowaniu decyduje kod błędu w api.js.
+ * kolejka offline nie zużywa próby, i `odpowiedz401`: naprawdę odpowiedział. O wylogowaniu decyduje kod błędu w api.js.
  *
  * Przekroczony limit czasu to dla danych odpowiedź 408 z kodem LIMIT_CZASU:
  * rzucony błąd postgrest-js pozbawiłby kodu, a odczyt ponawiał jeszcze 3 razy.
@@ -51,7 +51,7 @@ export async function fetchSupabase(adres, opcje) {
   const tresc = stary
     ? { code: 'STARY_TOKEN', message: 'Sesja zmieniła się w trakcie żądania' }
     : await trescBledu(odpowiedz);
-  return new Response(JSON.stringify({ ...tresc, brakSesji: true }), {
+  return new Response(JSON.stringify({ ...tresc, brakSesji: true, odpowiedz401: true }), {
     status: 401,
     headers: { 'content-type': 'application/json' },
   });

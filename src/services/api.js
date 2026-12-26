@@ -673,7 +673,7 @@ async function czyPusta(tabela, householdId) {
     .select('*', { count: 'exact', head: true })
     .eq('household_id', householdId);
   if (error) handleAuthError(error);
-  if (count == null) throw new Error('Serwer nie podał liczby wierszy');
+  if (!Number.isInteger(count)) throw new Error('Serwer nie podał liczby wierszy');
   return count === 0;
 }
 

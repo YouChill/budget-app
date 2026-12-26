@@ -494,8 +494,8 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
         </div>
 
         <main className="max-w-4xl mx-auto px-4 pt-6 pb-[calc(8rem+env(safe-area-inset-bottom))] lg:pb-6 space-y-6">
-          {/* Komunikat błędu; Miesiąc i widoki czekające na słowniki mówią o nim same */}
-          {error && widok?.id !== 'miesiac' && (slownikiGotowe || isOffline) && (
+          {/* Komunikat błędu; Miesiąc, widoki czekające na słowniki i baner braku sieci mówią o nim same */}
+          {error && widok?.id !== 'miesiac' && slownikiGotowe && !isOffline && (
             <div role="alert" className="rounded-2xl bg-rose-50 border border-rose-200 p-4 text-rose-700 text-sm">
               {error}
               <button

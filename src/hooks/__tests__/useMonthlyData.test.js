@@ -229,13 +229,18 @@ describe('useMonthlyData', () => {
     });
 
     it('401 bez wylogowania: rada zgodna z przyczyną, nie „Sprawdź połączenie” (#242)', async () => {
-      api.getAllData.mockRejectedValue(Object.assign(new Error('JWT issued at future'), { code: 'PGRST303', brakSesji: true }));
+      api.getAllData.mockRejectedValue(Object.assign(new Error('JWT issued at future'), { code: 'PGRST303', brakSesji: true, odpowiedz401: true }));
       const result = await uruchom();
       expect(result.current.powod).toMatch(/Odczekaj minutę/);
       expect(result.current.error).not.toMatch(/połączenie/);
-      api.getAllData.mockRejectedValue(Object.assign(new Error('Brak autoryzacji'), { brakSesji: true }));
+      api.getAllData.mockRejectedValue(Object.assign(new Error('Brak autoryzacji'), { brakSesji: true, odpowiedz401: true }));
       await act(() => result.current.refresh());
       expect(result.current.powod).toMatch(/^Serwer nie rozpoznał logowania/);
+      // Wygasłego tokenu nie dało się odświeżyć: serwer w ogóle nie odpowiedział.
+      api.getAllData.mockRejectedValue(Object.assign(new Error('Użytkownik nie zalogowany'), { brakSesji: true }));
+      await act(() => result.current.refresh());
+      expect(result.current.powod).toBe('Sprawdź połączenie i spróbuj ponownie.');
+      expect(result.current.error).toBe('Nie udało się pobrać danych. Sprawdź połączenie i spróbuj ponownie.');
       api.getAllData.mockRejectedValue(new Error('500'));
       await act(() => result.current.refresh());
       expect(result.current.powod).toBeNull();

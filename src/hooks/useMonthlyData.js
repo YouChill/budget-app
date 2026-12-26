@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../services/api';
-import { niePobrano, radaPo401 } from '../lib/bladPobrania';
+import { niePobrano, radaOLogowaniu, radaPoBledzie } from '../lib/bladPobrania';
 import { biezacyUzytkownik } from '../lib/wlasciciel';
 import { wczytajSlowniki, zapiszSlowniki } from '../lib/pamiecSlownikow';
 import { useZmianaDanych } from './useZmianaDanych';
@@ -157,11 +157,10 @@ export function useMonthlyData({ month, year, enabled = true }) {
       // Nowsze żądanie samo ustali stan.
       if (nr === nrRef.current) {
         pierwszeWczytanieRef.current = false;
-        const powod = radaPo401(err);
         zakoncz({
-          error: `Nie udało się pobrać danych. ${powod ?? 'Sprawdź połączenie i spróbuj ponownie.'}`,
+          error: `Nie udało się pobrać danych. ${radaPoBledzie(err)}`,
           niepobrany: true,
-          powod,
+          powod: radaOLogowaniu(err),
         });
       }
     }

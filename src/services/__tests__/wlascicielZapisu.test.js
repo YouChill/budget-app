@@ -199,7 +199,7 @@ describe('zasiew tylko w pustym gospodarstwie (#237)', () => {
     expect(zapisy).toHaveLength(ile);
   });
 
-  it.each([[null, 0], [0, null], [500, 0], [0, 500]])('nieznana liczba to nie zero (kategorie: %s, transakcje: %s)', async (...ile) => {
+  it.each([[null, 0], [0, null], ['*', 0], [0, '*'], [500, 0], [0, 500]])('nieznana liczba to nie zero (kategorie: %s, transakcje: %s)', async (...ile) => {
     policz(...ile);
     await expect(api.seedDefaultKategorie()).rejects.toBeDefined();
     expect(zapisy).toEqual([]);
@@ -301,6 +301,24 @@ describe('token w RPC', () => {
     await api.dodajDoKolejki(Array.from({ length: 1001 }, () => ({ opis: 'x' })));
     expect(tokeny).toHaveLength(2);
     expect(tokeny[0]).not.toBe(tokeny[1]);
+  });
+});
+
+describe('wygasły token, serwer logowania nieosiągalny (#242)', () => {
+  it('to brak sesji dla kolejki, ale nie odpowiedź 401', async () => {
+    addToQueue({ action: 'addTransakcja', userId: 'A', payload: { transakcja: { ...transakcja, id: 'x1' } } });
+    zaloguj('A', -60);
+    // Prawdziwy klient ponawiałby do 30 s, a potem oddał to samo.
+    const { supabase } = await import('../../lib/supabase');
+    vi.spyOn(supabase.auth, 'getSession').mockResolvedValue({
+      data: { session: null }, error: Object.assign(new Error('Failed to fetch'), { name: 'AuthRetryableFetchError', status: 0 }),
+    });
+    const err = await api.getUserProfile().catch(e => e);
+    expect(err.brakSesji).toBe(true);
+    expect(err.odpowiedz401).toBeUndefined();
+    await processQueue('A');
+    expect(getQueuedOperations('A').map(op => [op.blad, op.attempts])).toEqual([['sesja', undefined]]);
+    vi.restoreAllMocks();
   });
 });
 
@@ -463,12 +481,12 @@ describe('fetchSupabase zmienia tylko 401 z danych', () => {
 
   it('401 na stary token jest zastąpione, na bieżący zachowuje treść', async () => {
     expect(await (await zapytaj('/dane', json({ code: 'PGRST301', message: 'JWT expired' }, 401))).json())
-      .toEqual({ code: 'STARY_TOKEN', message: expect.any(String), brakSesji: true });
+      .toEqual({ code: 'STARY_TOKEN', message: expect.any(String), brakSesji: true, odpowiedz401: true });
     ustawBiezacego('A', 'poprzedni');
     globalThis.fetch.mockResolvedValue(json({ code: 'PGRST301', message: 'JWT expired', details: 'd' }, 401));
     const odp = await fetchSupabase('https://atrapa.supabase.co/dane', { headers: { authorization: 'Bearer poprzedni' } });
     expect(odp.status).toBe(401);
-    expect(await odp.json()).toEqual({ code: 'PGRST301', message: 'JWT expired', details: 'd', brakSesji: true });
+    expect(await odp.json()).toEqual({ code: 'PGRST301', message: 'JWT expired', details: 'd', brakSesji: true, odpowiedz401: true });
   });
 });
 

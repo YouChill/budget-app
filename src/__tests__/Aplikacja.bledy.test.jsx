@@ -116,7 +116,7 @@ describe('Miesiąc: błąd obok wczytanych transakcji (#237, #239)', () => {
   });
 
   it('401 bez wylogowania: przyczyna w Miesiącu (#242)', async () => {
-    api.getAllData.mockRejectedValue(Object.assign(new Error('JWT issued at future'), { brakSesji: true }));
+    api.getAllData.mockRejectedValue(Object.assign(new Error('JWT issued at future'), { brakSesji: true, odpowiedz401: true }));
     otworz('/wydatki/miesiac/2026-11');
     expect(await screen.findByText(/Odczekaj minutę i spróbuj ponownie/)).toBeInTheDocument();
   });
@@ -184,6 +184,28 @@ describe('Rok', () => {
     act(() => { window.dispatchEvent(new Event('offline')); });
     expect(screen.getByText('Brak połączenia — dane mogą być nieaktualne.')).toBeInTheDocument();
     expect(screen.getByText('wydatki roku: 26')).toBeInTheDocument();
+  });
+
+  it('bez sieci jeden komunikat i żadnego ponowienia (#238)', async () => {
+    lata(2025);
+    api.getAvailableYears.mockRejectedValue(new Error('500'));
+    otworz('/wydatki/rok/2026');
+    await screen.findByText(/Nie udało się wczytać roku 2025/);
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    expect(screen.getByText('Brak połączenia — dane mogą być nieaktualne, brakuje porównania z rokiem 2025.')).toBeInTheDocument();
+    await klik('Porównanie lat');
+    expect(screen.getByText('Brak połączenia — dane mogą być nieaktualne, brakuje listy lat do porównania.')).toBeInTheDocument();
+    expect(screen.queryByText(/Nie udało się/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Spróbuj ponownie' })).not.toBeInTheDocument();
+  });
+
+  it('otwarty bez sieci: jeden komunikat, bez ponowienia (#238)', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    otworz('/wydatki/rok/2026');
+    expect(await screen.findByText('Nie udało się wczytać tego roku. Brak połączenia z internetem.')).toBeInTheDocument();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Spróbuj ponownie' })).not.toBeInTheDocument();
   });
 
   it('odświeża się po zmianie z innego urządzenia i po powrocie sieci', async () => {

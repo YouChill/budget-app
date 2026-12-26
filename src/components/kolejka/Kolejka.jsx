@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import * as api from '../../services/api';
 import * as categoryAI from '../../services/categoryAI';
 import { useToast } from '../../contexts/ToastContext';
-import { radaPo401 } from '../../lib/bladPobrania';
+import { radaPoBledzie } from '../../lib/bladPobrania';
 import { czyLimitCzasu } from '../../lib/limitCzasu';
 import { odmiana } from '../../utils/format';
 import { biezacyUzytkownik } from '../../lib/wlasciciel';
@@ -207,7 +207,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       logger.error('Kolejka', 'ładowanie kolejki nie powiodło się:', err);
       setError(err.brakMigracji
         ? 'Baza nie ma migracji kolejki importu.'
-        : `${BLAD_KOLEJKI} ${radaPo401(err) ?? 'Sprawdź połączenie i spróbuj ponownie.'}`);
+        : `${BLAD_KOLEJKI} ${radaPoBledzie(err)}`);
     } finally {
       pobraniaRef.current.delete(pobranie);
       setIsLoading(false);

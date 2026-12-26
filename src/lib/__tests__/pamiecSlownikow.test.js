@@ -19,7 +19,9 @@ it('po wylogowaniu spóźniona odpowiedź nic nie zapisuje', () => {
 });
 
 it('uszkodzony wpis się nie liczy', () => {
-  for (const wpis of ['{', 'null', '{"osoba":"A"}', '{"osoba":"A","kategorie":{},"osoby":"x"}']) {
+  for (const wpis of ['{', 'null', '{"osoba":"A"}', '{"osoba":"A","kategorie":{},"osoby":"x"}',
+    '{"osoba":"A","kategorie":{},"osoby":[{"nazwa":"x"}]}', '{"osoba":"A","kategorie":{"Wydatek":{"Dom":[{"a":1}]}},"osoby":[]}',
+    '{"osoba":"A","kategorie":{"Wydatek":["Dom"]},"osoby":[]}', '{"osoba":"A","kategorie":{"Wydatek":null},"osoby":[]}']) {
     localStorage.setItem('budzet_slowniki', wpis);
     expect(wczytajSlowniki('A')).toBeNull();
   }
