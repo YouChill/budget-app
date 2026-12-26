@@ -116,7 +116,7 @@ function isSessionError(error) {
 /**
  * Obsługuje błędy autoryzacji — powiadamia AuthContext o wygaśnięciu sesji.
  */
-function handleAuthError(error) {
+export function handleAuthError(error) {
   if (isSessionError(error)) {
     // Notify AuthContext to handle logout with session-expired reason
     window.dispatchEvent(new CustomEvent('auth:session-expired'));

@@ -10,8 +10,7 @@ import { getCurrentMonth } from '../utils/calculations';
 //   okres     – 'miesiac' (/2026-12) | 'rok' (/2026)
 //   offline   – false: niedostępna bez sieci (wyszarzona z opisem)
 //   licznik   – true: pokazuje liczbę operacji „Do rozliczenia"
-//   wPasku    – false: jest trasa, ale nie ma pozycji w lewym pasku
-const WSZYSTKIE_MODULY = [
+export const MODULY = [
   {
     id: 'wydatki',
     etykieta: 'Wydatki',
@@ -27,12 +26,10 @@ const WSZYSTKIE_MODULY = [
     id: 'prad',
     etykieta: 'Prąd',
     pozycje: [
-      { id: 'prad-pulpit', etykieta: 'Pulpit', sciezka: '/prad/pulpit' },
-      { id: 'prad-zuzycie', etykieta: 'Zużycie', sciezka: '/prad/zuzycie' },
-      { id: 'prad-pompa', etykieta: 'Pompa ciepła', sciezka: '/prad/pompa' },
-      { id: 'prad-dziennik', etykieta: 'Dziennik ustawień', sciezka: '/prad/dziennik' },
-      { id: 'prad-taryfy', etykieta: 'Taryfy i faktury', sciezka: '/prad/taryfy' },
-      { id: 'prad-wydajnosc', etykieta: 'Wydajność', sciezka: '/prad/wydajnosc', wPasku: false },
+      { id: 'prad-pulpit', etykieta: 'Pulpit', sciezka: '/prad/pulpit', offline: false },
+      { id: 'prad-wydajnosc', etykieta: 'Wydajność', sciezka: '/prad/wydajnosc', offline: false },
+      { id: 'prad-zuzycie', etykieta: 'Zużycie', sciezka: '/prad/zuzycie', offline: false },
+      // Pompa ciepła, Dziennik ustawień oraz Taryfy i faktury: druga część #170.
     ],
   },
 ];
@@ -41,28 +38,12 @@ export const USTAWIENIA = { id: 'ustawienia', etykieta: 'Ustawienia', sciezka: '
 
 // Dolny pasek na telefonie i menu „Więcej" (decyzje z 2026-12-09 i 2026-12-25
 // w #173). `krotka` zastępuje etykietę tam, gdzie brakuje kontekstu modułu.
-const UKLAD_BEZ_PRADU = {
-  dolny: [{ id: 'miesiac' }, { id: 'rok' }, { id: 'kolejka' }, { id: 'budzety' }],
-  wiecej: [{ id: 'import' }, { id: 'ustawienia' }],
-};
-const UKLAD_Z_PRADEM = {
-  dolny: [{ id: 'miesiac' }, { id: 'rok' }, { id: 'prad-pulpit', krotka: 'Energia' }, { id: 'prad-wydajnosc' }],
-  wiecej: [{ id: 'kolejka' }, { id: 'budzety' }, { id: 'import' }, { id: 'ustawienia' }],
-};
+const DOLNY = [{ id: 'miesiac' }, { id: 'rok' }, { id: 'prad-pulpit', krotka: 'Energia' }, { id: 'prad-wydajnosc' }];
+const WIECEJ = [{ id: 'kolejka' }, { id: 'budzety' }, { id: 'import' }, { id: 'ustawienia' }];
 
-/** Cała nawigacja dla wariantu bez modułu Prąd albo z nim. */
-export function zbudujNawigacje({ prad }) {
-  const moduly = WSZYSTKIE_MODULY.filter(m => prad || m.id !== 'prad');
-  const pozycje = [...moduly.flatMap(m => m.pozycje), USTAWIENIA];
-  const uklad = prad ? UKLAD_Z_PRADEM : UKLAD_BEZ_PRADU;
-  const uzupelnij = (wpis) => ({ ...pozycje.find(p => p.id === wpis.id), ...wpis });
-  return { moduly, pozycje, dolny: uklad.dolny.map(uzupelnij), wiecej: uklad.wiecej.map(uzupelnij) };
-}
-
-// #170 dodaje widoki modułu Prąd i zmienia to na true. Do tego czasu /prad/*
-// jest nieznanym adresem (przekierowanie do Miesiąca).
-export const NAWIGACJA = zbudujNawigacje({ prad: false });
-export const { moduly: MODULY, pozycje: POZYCJE } = NAWIGACJA;
+export const POZYCJE = [...MODULY.flatMap(m => m.pozycje), USTAWIENIA];
+const uzupelnij = (wpis) => ({ ...POZYCJE.find(p => p.id === wpis.id), ...wpis });
+export const NAWIGACJA = { moduly: MODULY, dolny: DOLNY.map(uzupelnij), wiecej: WIECEJ.map(uzupelnij) };
 
 // ── Okres w adresie ──────────────────────────────────────────────────────────
 

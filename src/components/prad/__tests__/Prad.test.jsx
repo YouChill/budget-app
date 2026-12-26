@@ -1,0 +1,285 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { DZIS, modelZwrotu, odpowiedziBazy } from '../../../test/atrapaEnergii';
+
+// Prawdziwy serwis i widoki, atrapa dopiero w miejscu klienta Supabase.
+const baza = vi.hoisted(() => ({ wiersze: {}, blad: null }));
+vi.mock('../../../lib/supabase', async () => {
+  const { mockSupabase } = await import('../../../test/mocks/supabase');
+  const odpowiedz = async (nazwa) => (baza.blad
+    ? { data: null, error: { message: baza.blad } }
+    : { data: baza.wiersze[nazwa] ?? [], error: null, count: baza.wiersze[nazwa]?.length ?? 0 });
+  const zapytanie = (nazwa) => {
+    const q = { then: (ok, zle) => odpowiedz(nazwa).then(ok, zle) };
+    for (const m of ['select', 'eq', 'gte', 'order', 'limit', 'range']) q[m] = () => q;
+    return q;
+  };
+  return mockSupabase({ from: zapytanie, rpc: odpowiedz });
+});
+vi.mock('../../../services/api', async (oryginal) => ({ ...(await oryginal()), getUserProfile: async () => ({ household_id: 'h1' }) }));
+
+import Prad from '../Prad';
+
+const renderuj = (widok, adres = '/') => render(<MemoryRouter initialEntries={[adres]}><Prad widok={widok} /></MemoryRouter>);
+const tekst = (el) => el.textContent.replace(/\s+/g, ' ');
+const kafelek = async (tytul) => tekst((await screen.findByText(tytul)).parentElement);
+const zModelem = (opcje) => {
+  const { model, podsumowanie } = modelZwrotu(opcje);
+  baza.wiersze = { ...odpowiedziBazy(), model_zwrotu: model, model_zwrotu_podsumowanie: [podsumowanie] };
+};
+
+beforeEach(() => {
+  baza.wiersze = odpowiedziBazy();
+  baza.blad = null;
+  vi.useFakeTimers({ now: new Date(`${DZIS}T12:00:00Z`), toFake: ['Date'] });
+});
+afterEach(() => { vi.useRealTimers(); });
+
+describe('Pulpit', () => {
+  it('kafelki pokazują wynik modelu zwrotu', async () => {
+    renderuj('prad-pulpit');
+    expect(await kafelek('Zwrot inwestycji')).toBe('Zwrot inwestycjipaździernik 2030prognoza, po 9,8 roku');
+    expect(await kafelek('Zostało do zwrotu')).toBe('Zostało do zwrotu36 800 złstan na koniec 2025');
+    expect(await kafelek('IRR')).toBe('IRR6,7%rocznie, z prognozą do 2035');
+    expect(await kafelek('Oszczędność roczna')).toContain('7 067 zł');
+  });
+
+  it('data zwrotu minęła, rok zwrotu niepełny: „Zwróciła się" z prognozą i zysk', async () => {
+    zModelem({ koszt: 31000 });
+    renderuj('prad-pulpit');
+    expect(await kafelek('Zwrot inwestycji')).toMatch(/^Zwrot inwestycjiZwróciła się: lipiec 2026prognoza, po/);
+    expect(await kafelek('Zysk po zwrocie')).toBe('Zysk po zwrocie3 480 złna koniec 2026, prognoza');
+    expect(screen.queryByText('Zostało do zwrotu')).not.toBeInTheDocument();
+  });
+
+  it('rok zwrotu z pełnymi danymi: bez dopisku „prognoza"', async () => {
+    zModelem({ koszt: 25000 });
+    renderuj('prad-pulpit');
+    expect(await kafelek('Zwrot inwestycji')).toMatch(/Zwróciła się: wrzesień 2025po 4,7 roku$/);
+  });
+
+  it('brak zwrotu do horyzontu i luka w cenach nie udają daty ani zera', async () => {
+    zModelem({ koszt: 900000 });
+    const { unmount } = renderuj('prad-pulpit');
+    expect(await kafelek('Zwrot inwestycji')).toContain('po 2035 roku');
+    unmount();
+    const { model, podsumowanie } = modelZwrotu();
+    baza.wiersze.model_zwrotu = model.map(w => ({ ...w, oszczednosc: null, skumulowana: null, pozostalo: null }));
+    baza.wiersze.model_zwrotu_podsumowanie = [{ ...podsumowanie, data_zwrotu: null, pozostalo: null, oszczednosc_roczna: null, przeplywy: [-1, null] }];
+    renderuj('prad-pulpit');
+    expect(await kafelek('Zwrot inwestycji')).toContain('—brakuje ceny');
+    for (const nazwa of ['Zostało do zwrotu', 'IRR', 'Oszczędność roczna']) expect(await kafelek(nazwa)).toContain(`${nazwa}—`);
+  });
+
+  it('nieświeże źródła przypominają o synchronizacji', async () => {
+    renderuj('prad-pulpit');
+    expect(await screen.findByText(/Brak danych z ostatnich 14 dni: Pogoda\./)).toBeInTheDocument();
+  });
+
+  it('wejście na telefonie do widoków spoza dolnego paska', async () => {
+    renderuj('prad-pulpit');
+    const nav = await screen.findByRole('navigation', { name: 'Pozostałe widoki modułu Prąd' });
+    expect(within(nav).getAllByRole('link').map(l => l.getAttribute('href'))).toEqual(['/prad/zuzycie']);
+  });
+
+  it('bez sieci wejścia są wyszarzone i nie prowadzą nigdzie', async () => {
+    renderuj('prad-pulpit');
+    await screen.findByRole('link', { name: 'Zużycie' });
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    const link = screen.getByRole('link', { name: 'Zużycie — niedostępne offline' });
+    expect(link).toHaveAttribute('aria-disabled', 'true');
+    expect(link).not.toHaveAttribute('href');
+    vi.restoreAllMocks();
+  });
+
+  it('ostatni rachunek: najnowszy okres z sumą dokumentów, bez prognozy', async () => {
+    baza.wiersze.faktury = [
+      { id: 'p', typ: 'prognoza', okres_od: '2026-11-01', okres_do: '2026-11-30', kwota_brutto: 777 },
+      { id: 'k', typ: 'korekta', okres_od: '2026-10-01', okres_do: '2026-10-31', kwota_brutto: -1000.5 },
+      { id: 'f', typ: 'rozliczeniowa', okres_od: '2026-10-01', okres_do: '2026-10-31', kwota_brutto: 3000 },
+      { id: 's', typ: 'rozliczeniowa', okres_od: '2026-09-01', okres_do: '2026-09-30', kwota_brutto: 1 },
+    ];
+    renderuj('prad-pulpit');
+    const karta = (await screen.findByRole('heading', { name: 'Ostatni rachunek' })).closest('section');
+    expect(tekst(karta)).toBe('Ostatni rachunek01.10.2026 – 31.10.20261 999,50 zł');
+  });
+
+  it('niepełne lata sprzed ostatniego roku danych są podane przy kwocie', async () => {
+    baza.wiersze.model_zwrotu_podsumowanie = [{ ...baza.wiersze.model_zwrotu_podsumowanie[0], lat_prognozy_w_historii: 2 }];
+    renderuj('prad-pulpit');
+    expect(await kafelek('Zostało do zwrotu')).toContain('stan na koniec 2025, lata oszacowane: 2');
+  });
+
+  it('stan danych: źródło bez danych i przeterminowane w przypomnieniu, świeże nie', async () => {
+    baza.wiersze.pompa_dzienna = [];
+    renderuj('prad-pulpit');
+    expect(await screen.findByText(/Brak danych z ostatnich 14 dni: Aquarea, Pogoda\./)).toBeInTheDocument();
+    expect(tekst(screen.getByText('brak danych').closest('li'))).toBe('Aquarea: brak danych');
+  });
+
+  it('są odczyty, brak inwestycji: instrukcja zamiast kafelków, reszta działa', async () => {
+    baza.wiersze.model_zwrotu = [];
+    baza.wiersze.model_zwrotu_podsumowanie = [];
+    renderuj('prad-pulpit');
+    expect(await screen.findByText(/Nie da się go policzyć bez kosztu inwestycji/)).toBeInTheDocument();
+    expect(screen.getByText('Ostatni pełny miesiąc')).toBeInTheDocument();
+  });
+});
+
+describe('Zużycie', () => {
+  it('miesiąc bez faktury, niepełny i z szacunkiem są oznaczone', async () => {
+    renderuj('prad-zuzycie');
+    expect(await screen.findByRole('row', { name: /listopad 2026 brak faktury/ })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /grudzień niepełny: 58%/i })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /luty szacunek Taurona: 144 h/i })).toBeInTheDocument();
+  });
+
+  it('rok z adresu i przełącznika; koszt okresu z korektą i notą', async () => {
+    renderuj('prad-zuzycie', '/?rok=2024');
+    expect(tekst(await screen.findByRole('row', { name: /01.01.2024/ }))).toContain('940,00 zł');
+    await userEvent.click(screen.getByRole('button', { name: '2025' }));
+    const okres = screen.getByRole('row', { name: /01.01.2025/ });
+    expect(tekst(okres)).toContain('975,00 zł');
+    expect(okres).toHaveTextContent('razem dokumentów: 3');
+    expect(screen.queryByRole('row', { name: /01.01.2024/ })).not.toBeInTheDocument();
+  });
+
+  it('miesiąc z odczytu miesięcznego jest pełny, miesiąc bez wiersza ma „brak danych"', async () => {
+    renderuj('prad-zuzycie', '/?rok=2022');
+    expect(tekst(await screen.findByRole('row', { name: /^marzec 500/i }))).toBe('marzec 500204+337');
+    expect(tekst(screen.getByRole('row', { name: /^maj brak danych/i }))).toBe('maj brak danych ———');
+    // Miesiąc z samą pogodą w środku ciągu też nie ma odczytu.
+    expect(screen.getByRole('row', { name: /^luty brak danych/i })).toBeInTheDocument();
+  });
+});
+
+describe('Zużycie: sumy i rachunki', () => {
+  const m = (miesiac, bil, surowe, saldo) => ({
+    miesiac, zrodlo: 'licznik_godzinowy', pobor_bil_kwh: bil, oddanie_bil_kwh: bil / 2, pobor_kwh: surowe, oddanie_kwh: surowe,
+    saldo_rozliczenia_kwh: saldo, kompletnosc_bil_proc: 100, godziny_szacowane: 0,
+  });
+
+  it('sumy z wartości po bilansowaniu, saldo ze znakiem', async () => {
+    baza.wiersze.v_miesieczne = [m('2026-01-01', 1000, 7777, 600.4), m('2026-02-01', 500, 8888, -900)];
+    renderuj('prad-zuzycie');
+    expect(await kafelek('Pobór z sieci')).toBe('Pobór z sieci1 500 kWh');
+    expect(await kafelek('Oddanie do sieci')).toBe('Oddanie do sieci750 kWh');
+    expect(await kafelek('Saldo do rozliczenia')).toContain('-300 kWh');
+    expect(tekst(screen.getByRole('row', { name: /^luty/i }))).toBe('luty 500250-900');
+  });
+
+  it('rachunek z modelu: podpis o samej energii, „prognoza" tylko w roku prognozy', async () => {
+    renderuj('prad-zuzycie');
+    const zdanie = async () => tekst(await screen.findByText(/Sama energia według modelu zwrotu, bez opłat stałych/));
+    expect(await zdanie()).toMatch(/cały 2026: 1 700 zł prognoza$/);
+    await userEvent.click(screen.getByRole('button', { name: '2025' }));
+    expect(await zdanie()).toMatch(/cały 2025: 1 610 zł $/);
+  });
+
+  it('okres przez dwa lata widać w obu, w całości', async () => {
+    baza.wiersze.faktury = [{ id: 1, typ: 'rozliczeniowa', okres_od: '2024-11-01', okres_do: '2025-02-28', kwota_brutto: 1234.5 }];
+    renderuj('prad-zuzycie', '/?rok=2024');
+    expect(tekst(await screen.findByRole('row', { name: /01.11.2024/ }))).toContain('1 234,50 zł');
+    await userEvent.click(screen.getByRole('button', { name: '2025' }));
+    expect(tekst(screen.getByRole('row', { name: /01.11.2024/ }))).toContain('1 234,50 zł');
+    expect(screen.queryByRole('row', { name: /luty 2025 brak/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /marzec 2025 brak faktury/ })).toBeInTheDocument();
+  });
+
+  it('przed pierwszą fakturą jedno zdanie zamiast „brak faktury"', async () => {
+    renderuj('prad-zuzycie', '/?rok=2022');
+    expect(tekst(await screen.findByText(/^Faktury od/))).toBe('Faktury od 01.01.2024.');
+    expect(screen.queryByText('brak faktury')).not.toBeInTheDocument();
+  });
+
+  it('prognoza na przyszły rok nie zmienia domyślnego roku', async () => {
+    baza.wiersze.faktury = [...baza.wiersze.faktury, { id: 'p', typ: 'prognoza', okres_od: '2027-01-01', okres_do: '2027-02-28', kwota_brutto: 1 }];
+    renderuj('prad-zuzycie');
+    expect(await screen.findByRole('button', { name: '2026' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: '2027' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Wydajność', () => {
+  it('spadek zużycia na zielono, wzrost na czerwono, brak porównania neutralnie', async () => {
+    const s = baza.wiersze.v_wydajnosc.at(-1);
+    baza.wiersze.v_wydajnosc = [{ ...s, kwh_na_stopniodzien_zmiana_proc: -2, cwu_zmiana_proc: 3 }];
+    const { unmount } = renderuj('prad-wydajnosc');
+    expect(await screen.findByText(/^-2,0% do/)).toHaveClass('text-emerald-700');
+    expect(screen.getByText(/^\+3,0% do/)).toHaveClass('text-rose-700');
+    unmount();
+    baza.wiersze.v_wydajnosc = [{ ...s, kwh_na_stopniodzien_zmiana_proc: null, cwu_zmiana_proc: null }];
+    renderuj('prad-wydajnosc');
+    for (const opis of await screen.findAllByText(/za mało danych do porównania/)) expect(opis).toHaveClass('text-gray-500');
+  });
+
+  it('niepełność pompy według jej danych, nie pogody', async () => {
+    const s = baza.wiersze.v_wydajnosc.at(-1);
+    baza.wiersze.v_wydajnosc = [
+      { ...s, sezon_od: '2024-07-01', sezon: '2024/25', kompletnosc_pompy_proc: 95, wskaznik_pelny_sezon: false },
+      { ...s, sezon_od: '2025-07-01', sezon: '2025/26', kompletnosc_pompy_proc: 94.9, wskaznik_pelny_sezon: true },
+    ];
+    renderuj('prad-wydajnosc');
+    const karta = (await screen.findByRole('heading', { name: 'Ogrzewanie i CWU' })).closest('section');
+    expect(within(karta).getAllByRole('row').slice(1).map(w => w.cells[0].textContent)).toEqual(['2025/26niepełny', '2024/25']);
+  });
+
+  it('wykresy mają opis dla czytników ekranu', async () => {
+    renderuj('prad-wydajnosc');
+    await screen.findByText('Ogrzewanie i CWU');
+    expect(screen.getAllByRole('figure').map(w => w.getAttribute('aria-label'))).toEqual([
+      'Zużycie na stopniodzień, sezon do sezonu', 'Zużycie na ogrzewanie i CWU w sezonach, kWh',
+      'Produkcja z 1 kWp na nasłonecznienie, sezon do sezonu', 'Oddanie z 1 kWp na nasłonecznienie, sezon do sezonu',
+    ]);
+  });
+
+  it('produkcja i oddanie na osobnych wykresach, sezon z pełną produkcją tylko w pierwszym', async () => {
+    renderuj('prad-wydajnosc');
+    const karta = async (tytul) => (await screen.findByRole('heading', { name: tytul })).closest('section');
+    const produkcja = await karta('Fotowoltaika: produkcja na nasłonecznienie');
+    expect(within(produkcja).getAllByRole('row').slice(1).map(w => w.cells[0].textContent)).toEqual(['2023/246 z 12 mies.', '2022/23', '2021/228 z 12 mies.', '2020/211 z 12 mies.']);
+    expect(tekst(within(produkcja).getByRole('row', { name: /^2020\/21/ }))).toMatch(/561140—$/);
+    // Rozbudowa z 4 do 6 kWp w środku sezonu 2022/23 nie podnosi wskaźnika.
+    expect(await kafelek('Produkcja z 1 kWp na nasłonecznienie, sezon 2023/24')).toContain('0,85');
+    expect(await karta('Fotowoltaika: oddanie na nasłonecznienie (przybliżone)')).toBeInTheDocument();
+    expect(screen.getByText('Dni z szacunkami Taurona: 2025/26: 6.')).toBeInTheDocument();
+  });
+
+  it('brak wskaźnika i porównania to „—" z powodem, nie zero', async () => {
+    baza.wiersze.v_wydajnosc = [{ ...baza.wiersze.v_wydajnosc[0], kwh_na_stopniodzien: null, cwu_kwh_dobe: 3, cwu_zmiana_proc: null }];
+    renderuj('prad-wydajnosc');
+    expect(await kafelek('Ogrzewanie, sezon 2022/23')).toContain('—za mało chłodnych dni');
+    expect(await kafelek('CWU, sezon 2022/23')).toContain('za mało danych do porównania');
+  });
+});
+
+it('Wydajność: brak mocy instalacji to instrukcja, nie wykres', async () => {
+  baza.wiersze.instalacja = [];
+  renderuj('prad-wydajnosc');
+  expect(await screen.findByText(/potrzebna jest moc instalacji/)).toBeInTheDocument();
+  expect(screen.queryByText(/nasłonecznienie/)).not.toBeInTheDocument();
+});
+
+describe.each(['prad-pulpit', 'prad-zuzycie', 'prad-wydajnosc'])('%s: stany', (widok) => {
+  it('nowe gospodarstwo: instrukcja', async () => {
+    baza.wiersze = {};
+    renderuj(widok);
+    expect(await screen.findByRole('heading', { name: 'Nie ma jeszcze danych o prądzie' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Instrukcja krok po kroku' })).toHaveAttribute('href', expect.stringContaining('scripts/energia/README.md'));
+  });
+
+  it('błąd pobrania: komunikat bez liczb i ponowienie', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    baza.blad = 'awaria';
+    const { container } = renderuj(widok);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nie udało się wczytać');
+    expect(container.textContent).not.toMatch(/\d/);
+    baza.blad = null;
+    await userEvent.click(screen.getByRole('button', { name: 'Spróbuj ponownie' }));
+    expect((await screen.findAllByRole('heading')).length).toBeGreaterThan(1);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});

@@ -5,7 +5,7 @@ import Ikona from './ikony';
 
 // Stały lewy pasek (≥ 1024 px): moduły z widokami, ustawienia i konto.
 // Zwinięty pokazuje same ikony — z licznikiem i podpowiedzią.
-export default function PasekBoczny({ user, onLogout, isOffline, kolejkaLiczba, aktywnaId, okresy, zwiniety, onZwin, nawigacja = NAWIGACJA }) {
+export default function PasekBoczny({ user, onLogout, isOffline, kolejkaLiczba, aktywnaId, okresy, zwiniety, onZwin }) {
   const wiersz = (pozycja) => (
     <li key={pozycja.id}>
       <PozycjaNawigacji
@@ -40,13 +40,13 @@ export default function PasekBoczny({ user, onLogout, isOffline, kolejkaLiczba, 
       </div>
 
       <nav id="nawigacja-glowna" aria-label="Główna nawigacja" className="flex-1 overflow-y-auto px-3 pb-3 flex flex-col">
-        {nawigacja.moduly.map(({ id, etykieta, pozycje }) => (
+        {NAWIGACJA.moduly.map(({ id, etykieta, pozycje }) => (
           <div key={id} className={zwiniety ? 'border-t border-gray-200 py-2 first:border-t-0' : 'pb-4'}>
             <h2 id={`modul-${id}`} className={zwiniety ? 'sr-only' : 'px-3 pb-1 text-xs font-semibold uppercase tracking-wide text-gray-500'}>
               {etykieta}
             </h2>
             <ul aria-labelledby={`modul-${id}`} className="space-y-0.5">
-              {pozycje.filter(p => p.wPasku !== false).map(wiersz)}
+              {pozycje.map(wiersz)}
             </ul>
           </div>
         ))}

@@ -46,7 +46,7 @@ function pliki(katalog, wzorzec) {
 }
 const czytaj = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
-const FRONT = { supabase: 'public', 'db.budzet': 'budzet' };
+const FRONT = { supabase: 'public', 'db.budzet': 'budzet', 'db.energia': 'energia' };
 const zrodla = pliki('src', /\.(js|jsx|mjs|ts|tsx)$/).filter((p) => p !== 'src/lib/supabase.js');
 
 describe('schematy w src/', () => {
@@ -97,6 +97,7 @@ describe('reguły strażnika', () => {
     "supabase.schema('public').from('osoby')",
     "db.energia.from('transakcje')",
     "db.budzet.from('profiles')",
+    "db.budzet.from('faktury')",
     "supabase.from(tabela)",
     "db.budzet.from(tabela)",
     "klient.from('transakcje')",
@@ -109,5 +110,6 @@ describe('reguły strażnika', () => {
     "db.budzet\n    .from('transakcje')",
     "db.budzet.rpc('kolejka_dodaj', { p })",
     'Array.from(zbior)',
+    "db.energia.from('v_miesieczne')",
   ])('przepuszcza: %s', (kod) => expect(naruszenia(kod, FRONT)).toEqual([]));
 });

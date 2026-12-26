@@ -5,14 +5,10 @@ import { MemoryRouter, useLocation } from 'react-router';
 import PasekBoczny from '../PasekBoczny';
 import PasekDolny from '../PasekDolny';
 import { useZwinietyPasek } from '../useZwinietyPasek';
-import { zbudujNawigacje, adresPozycji, czytajMiesiac, czytajRok, pozycjaDlaAdresu } from '../konfiguracja';
+import { MODULY, NAWIGACJA, POZYCJE, adresPozycji, czytajMiesiac, czytajRok, pozycjaDlaAdresu } from '../konfiguracja';
 
 const okresy = { miesiac: { month: 3, year: 2026 }, rok: 2025 };
 const Adres = () => <output>{useLocation().pathname}</output>;
-
-// Układ do #170 i docelowy — oba są danymi w konfiguracja.js.
-const BEZ_PRADU = zbudujNawigacje({ prad: false });
-const Z_PRADEM = zbudujNawigacje({ prad: true });
 
 const Zwijany = (props) => {
   const [zwiniety, onZwin] = useZwinietyPasek();
@@ -35,23 +31,24 @@ describe('konfiguracja nawigacji', () => {
     for (const zly of ['1999', '9999', '26', 'abcd', undefined]) expect(czytajRok(zly)).toBeNull();
   });
 
-  it.each([['bez Prądu', BEZ_PRADU], ['z Prądem', Z_PRADEM]])('%s: unikalne adresy, telefon bez dziur i powtórzeń', (_, { pozycje, dolny, wiecej }) => {
-    const adresy = pozycje.map(p => adresPozycji(p, okresy));
-    expect(new Set(adresy).size).toBe(pozycje.length);
-    const telefon = [...dolny, ...wiecej];
-    expect(dolny).toHaveLength(4);
+  it('unikalne adresy, telefon bez dziur i powtórzeń', () => {
+    expect(new Set(POZYCJE.map(p => adresPozycji(p, okresy))).size).toBe(POZYCJE.length);
+    const telefon = [...NAWIGACJA.dolny, ...NAWIGACJA.wiecej];
+    expect(NAWIGACJA.dolny).toHaveLength(4);
     expect(new Set(telefon.map(p => p.id)).size).toBe(telefon.length);
     telefon.forEach(p => expect(p.sciezka).toBeTruthy());
-    // Każdy widok Wydatków i Ustawienia są osiągalne na telefonie.
-    for (const p of BEZ_PRADU.pozycje) expect(telefon.map(t => t.id)).toContain(p.id);
+    // Każdy widok Wydatków i Ustawienia są w pasku albo menu; widoki Prądu spoza
+    // nich mają wejście na pulpicie (test modułu Prąd).
+    for (const p of [...MODULY[0].pozycje, POZYCJE.at(-1)]) expect(telefon.map(t => t.id)).toContain(p.id);
   });
 
-  it('adres rozpoznaje pozycję; /prad/* jest nieznany do #170', () => {
-    BEZ_PRADU.pozycje.forEach(p => expect(pozycjaDlaAdresu(adresPozycji(p, okresy)).id).toBe(p.id));
-    expect(adresPozycji(BEZ_PRADU.pozycje[0], okresy)).toBe('/wydatki/miesiac/2026-03');
+  it('adres rozpoznaje pozycję', () => {
+    POZYCJE.forEach(p => expect(pozycjaDlaAdresu(adresPozycji(p, okresy)).id).toBe(p.id));
+    expect(adresPozycji(POZYCJE[0], okresy)).toBe('/wydatki/miesiac/2026-03');
     expect(pozycjaDlaAdresu('/WYDATKI/BUDZETY').id).toBe('budzety');
     expect(pozycjaDlaAdresu('/wydatki/rokoko')).toBeUndefined();
-    expect(pozycjaDlaAdresu('/prad/pulpit')).toBeUndefined();
+    // Do drugiej części #170 te widoki nie istnieją.
+    for (const adres of ['/prad/nieznany', '/prad/pompa', '/prad/dziennik', '/prad/taryfy']) expect(pozycjaDlaAdresu(adres)).toBeUndefined();
   });
 });
 
@@ -61,16 +58,10 @@ describe('PasekBoczny', () => {
   it('struktura z #173, dokładnie jedna pozycja aktywna', () => {
     renderuj(Zwijany, { aktywnaId: 'budzety' });
     expect(nav().getAllByRole('link').map(l => l.getAttribute('aria-label'))).toEqual([
-      'Miesiąc', 'Rok', 'Do rozliczenia (5)', 'Budżety', 'Import CSV', 'Ustawienia',
+      'Miesiąc', 'Rok', 'Do rozliczenia (5)', 'Budżety', 'Import CSV',
+      'Pulpit', 'Wydajność', 'Zużycie', 'Ustawienia',
     ]);
-    expect(screen.queryByText('Prąd')).not.toBeInTheDocument();
     expect(nav().getAllByRole('link', { current: 'page' })).toEqual([nav().getByRole('link', { name: 'Budżety' })]);
-  });
-
-  it('układ z modułem Prąd (#170)', () => {
-    renderuj(Zwijany, { nawigacja: Z_PRADEM });
-    expect(within(nav().getByRole('list', { name: 'Prąd' })).getAllByRole('link').map(l => l.textContent)).toEqual(
-      ['Pulpit', 'Zużycie', 'Pompa ciepła', 'Dziennik ustawień', 'Taryfy i faktury']);
   });
 
   it('zwinięcie zostawia nazwy i licznik, stan jest zapamiętany', async () => {
@@ -88,7 +79,7 @@ describe('PasekBoczny', () => {
 
   it('offline: wyszarzone pozycje bez adresu i licznika', () => {
     renderuj(Zwijany, { isOffline: true });
-    for (const nazwa of ['Do rozliczenia', 'Budżety', 'Import CSV', 'Ustawienia']) {
+    for (const nazwa of ['Do rozliczenia', 'Budżety', 'Import CSV', 'Pulpit', 'Wydajność', 'Zużycie', 'Ustawienia']) {
       const link = nav().getByRole('link', { name: `${nazwa} — niedostępne offline` });
       expect(link).toHaveAttribute('aria-disabled', 'true');
       expect(link).not.toHaveAttribute('href');
@@ -107,17 +98,10 @@ describe('PasekDolny', () => {
   const nav = () => within(screen.getByRole('navigation', { name: 'Skróty' }));
   const nazwy = (w) => w.getAllByRole('link').map(l => l.getAttribute('aria-label'));
 
-  it('do #170: licznik przy „Do rozliczenia", bez plakietki na „Więcej"', async () => {
+  it('kolejka w menu, plakietka na „Więcej"', async () => {
     renderuj(PasekDolny);
-    expect(nazwy(nav())).toEqual(['Miesiąc', 'Rok', 'Do rozliczenia (5)', 'Budżety']);
-    expect(nav().getByRole('link', { current: 'page' })).toHaveTextContent('Miesiąc');
-    await userEvent.click(nav().getByRole('button', { name: 'Więcej' }));
-    expect(nazwy(within(screen.getByRole('dialog')))).toEqual(['Import CSV', 'Ustawienia']);
-  });
-
-  it('z Prądem: kolejka w menu, plakietka na „Więcej"', async () => {
-    renderuj(PasekDolny, { nawigacja: Z_PRADEM });
     expect(nazwy(nav())).toEqual(['Miesiąc', 'Rok', 'Energia', 'Wydajność']);
+    expect(nav().getByRole('link', { current: 'page' })).toHaveTextContent('Miesiąc');
     const wiecej = nav().getByRole('button', { name: 'Więcej (do rozliczenia: 5)' });
     expect(wiecej).toHaveTextContent('5');
     await userEvent.click(wiecej);
@@ -126,15 +110,15 @@ describe('PasekDolny', () => {
 
   it('offline: skróty bez sieci wyszarzone, bez licznika', () => {
     renderuj(PasekDolny, { isOffline: true });
-    expect(nazwy(nav())).toEqual(['Miesiąc', 'Rok', 'Do rozliczenia — niedostępne offline', 'Budżety — niedostępne offline']);
-    expect(nav().getByRole('link', { name: /^Budżety/ })).not.toHaveAttribute('href');
+    expect(nazwy(nav())).toEqual(['Miesiąc', 'Rok', 'Energia — niedostępne offline', 'Wydajność — niedostępne offline']);
+    expect(nav().getByRole('link', { name: /^Energia/ })).not.toHaveAttribute('href');
     expect(nav().queryByText('5')).not.toBeInTheDocument();
   });
 
   it('menu: konto, aktywna pozycja, focus zostaje w środku, Escape zamyka', async () => {
     const user = userEvent.setup();
     renderuj(PasekDolny, { aktywnaId: 'ustawienia' });
-    const wiecej = screen.getByRole('button', { name: 'Więcej' });
+    const wiecej = screen.getByRole('button', { name: /^Więcej/ });
     await user.click(wiecej);
     const menu = screen.getByRole('dialog', { name: 'Więcej' });
     expect(within(menu).getByRole('link', { current: 'page' })).toHaveTextContent('Ustawienia');
