@@ -27,6 +27,10 @@ JEDNOSTKI = {"temperature_2m_mean": "°C", "temperature_2m_min": "°C", "tempera
 MJ_NA_KWH = Decimal("3.6")
 
 
+class LimitZapytan(BladZrodla):
+    """HTTP 429: następne zapytania też zostałyby odrzucone."""
+
+
 @dataclass
 class WynikPogody:
     dni: list[dict]              # data + kolumny z bazy
@@ -75,7 +79,7 @@ def pobierz(szer: str, dl: str, od: date, do: date, transport: httpx.BaseTranspo
     except httpx.HTTPError as e:
         raise BladZrodla(f"brak połączenia z Open-Meteo ({type(e).__name__}) — sprawdź internet") from e
     if r.status_code == 429:  # przed odczytem treści: bywa nie-JSON; bez ponawiania, limit liczy też próby
-        raise BladZrodla("Open-Meteo: limit zapytań (HTTP 429), spróbuj później, najdalej jutro")
+        raise LimitZapytan("Open-Meteo: limit zapytań (HTTP 429), spróbuj później, najdalej jutro")
     try:
         dane = r.json()
     except ValueError as e:

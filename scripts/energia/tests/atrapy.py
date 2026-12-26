@@ -223,6 +223,7 @@ class Panasonic:
 class OpenMeteo:
     def __init__(self, ostatni: date):
         self.ostatni = ostatni
+        self.nigdy: set[date] = set()    # dni, których archiwum nigdy nie odda
         self.zapytania = []
 
     def __call__(self, r: httpx.Request) -> httpx.Response:
@@ -230,7 +231,7 @@ class OpenMeteo:
         self.zapytania.append(dict(q))
         od, do = date.fromisoformat(q["start_date"]), date.fromisoformat(q["end_date"])
         dni = [od + timedelta(days=i) for i in range((do - od).days + 1)]
-        jest = [d <= self.ostatni for d in dni]
+        jest = [d <= self.ostatni and d not in self.nigdy for d in dni]
         return httpx.Response(200, json={
             "daily_units": {"time": "iso8601", "temperature_2m_mean": "°C", "temperature_2m_min": "°C",
                             "temperature_2m_max": "°C", "shortwave_radiation_sum": "MJ/m²"},

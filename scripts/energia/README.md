@@ -139,6 +139,9 @@ Sekcja „Braki w bazie” pokazuje dni bez danych z ostatnich 90 dni (albo z ca
 python -m energia sync --zrodlo elicznik --od 2026-12-01
 ```
 
+Wyjątek: luki w pogodzie uzupełniają się same przy każdym uruchomieniu, więc polecenie pojawia się tylko dla dni sprzed
+początku zakresu pogody (niżej), o które synchronizacja sama nie pyta.
+
 ### Gdy pobieranie nie działa
 
 Tauron i Panasonic nie udostępniają oficjalnego API, więc po zmianach na ich stronach pobieranie może przestać działać.
@@ -198,7 +201,9 @@ folder. Dla pompy zadziała plik w formacie `aquarea_dzienne.csv`.
   jest wtedy prawidłowe.
 - Zakres pogody: od 1 stycznia roku z pola `data_uruchomienia` w `[inwestycja]` (bez niego: od
   początku danych licznika). Brakujący początek i luki w środku (np. po przerwanym
-  uruchomieniu) uzupełniają się same: pobieranie cofa się do pierwszego brakującego dnia.
+  uruchomieniu) uzupełniają się same: luki starsze niż 14 dni są pobierane osobno, po świeżych dniach,
+  najwyżej 5 zapytaniami (bliskie luki razem). Dni między lukami zostają bez zmian.
+  Jeśli dostawca nie ma starego dnia, raport mówi o tym osobno, a następne uruchomienia nadal o niego pytają (#212).
 - Hasła, loginy i współrzędne są w raporcie zasłaniane. Raport zawiera Twoje zużycie, więc trzymaj go w `dane/`.
 
 ## Instrukcja krok po kroku (Mac)
