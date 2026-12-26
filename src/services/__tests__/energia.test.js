@@ -102,6 +102,7 @@ describe('ponowione dodanie wpisu (#251, #235)', () => {
     ustaw({ dodanie: odmowa(kod), zapisany: true });
     await dodaj({});
     expect(kroki()).toEqual(['insert', 'select']);
+    expect(baza.wywolania[1][1]).toEqual([['select', 'id'], ['eq', 'id', 'n1'], ['eq', 'household_id', 'h1']]);
   });
 
   it('wpis już zapisany, dane poprawione: zmieniają się tylko poprawki', async () => {
@@ -114,6 +115,13 @@ describe('ponowione dodanie wpisu (#251, #235)', () => {
     ustaw({ dodanie: odmowa('23505'), zapisany: false });
     const err = await dodaj({}).catch(e => e);
     expect(err.code).toBe('23505');
+    expect(err.zapisanaWczesniejsza).toBeUndefined();
+  });
+
+  it.each(['', 'LIMIT_CZASU'])('poprawka z nieznanym wynikiem (kod „%s”): błąd nie mówi, która wersja jest zapisana', async (kod) => {
+    ustaw({ dodanie: odmowa('23505'), zapisany: true, zmiana: odmowa(kod) });
+    const err = await dodaj({ uwagi: 'b' }).catch(e => e);
+    expect(err.code).toBe(kod);
     expect(err.zapisanaWczesniejsza).toBeUndefined();
   });
 

@@ -1,5 +1,6 @@
 import { db } from '../lib/supabase';
 import { fetchAll } from '../lib/fetchAll';
+import { LIMIT_CZASU } from '../lib/limitCzasu';
 import { getHouseholdId, getUserProfile, handleAuthError } from './api';
 
 // Dane modułu Prąd: widoki z #168, funkcje modelu z #169 i tabele schematu
@@ -129,6 +130,10 @@ const TABELE = {
   faktury: () => db.energia.from('faktury'),
 };
 
+/** Zapis mógł dotrzeć albo nie: limit czasu, a zerwane połączenie i odpowiedź bramki nie mają kodu. */
+export const wynikNieznany = (err) =>
+  err?.code === LIMIT_CZASU || (!err?.code && !err?.brakSesji && !(err instanceof RangeError));
+
 // `autor` to zalogowany w chwili kliknięcia: po zmianie konta zapis rzuca ZmianaKonta (#200).
 
 async function zmien(tabela, id, zmiany, warunki, household_id) {
@@ -158,7 +163,7 @@ export async function zmienWpis(tabela, id, zmiany, { warunki = {}, autor } = {}
  * zmienione od tamtych prób, `{}` = żadne. Jeśli tamta próba się zapisała,
  * zmieniamy tylko je. Sam kod 23505 nie wystarcza: daje go też cudzy numer
  * faktury, a przy złej wartości baza w ogóle nie dochodzi do sprawdzenia `id`.
- * `zapisanaWczesniejsza` w błędzie: w bazie jest wpis bez tych poprawek.
+ * `zapisanaWczesniejsza` w błędzie: w bazie na pewno jest wpis bez tych poprawek.
  */
 export async function dodajWpis(tabela, id, pola, { poprawki = null, warunki = {}, autor } = {}) {
   const household_id = await getHouseholdId(autor);
@@ -173,7 +178,7 @@ export async function dodajWpis(tabela, id, pola, { poprawki = null, warunki = {
   try {
     await zmien(tabela, id, poprawki, warunki, household_id);
   } catch (err) {
-    throw err.code === 'BRAK_WPISU' ? err : Object.assign(err, { zapisanaWczesniejsza: true });
+    throw err.code === 'BRAK_WPISU' || wynikNieznany(err) ? err : Object.assign(err, { zapisanaWczesniejsza: true });
   }
 }
 

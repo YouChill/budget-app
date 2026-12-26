@@ -592,7 +592,7 @@ describe('formularz wpisu', () => {
     zgub(true);
     ocen(okno);
     await zapisz(okno);
-    expect(await okno.findByRole('alert')).toHaveTextContent('Nie udało się zapisać');
+    expect(await okno.findByRole('alert')).toHaveTextContent('nie wiadomo, czy zmiana dotarła');
     zgub(false);
     ocen(okno, '');
     await zapisz(okno);
@@ -641,6 +641,37 @@ describe('formularz wpisu', () => {
     await screen.findByText('Wpis dodany');
     expect(baza.wiersze.faktury).toEqual([expect.objectContaining({ numer: 'N1', kwota_brutto: 120 })]);
     expect(baza.zapisy[1]).toEqual(['faktury', 'update', { kwota_brutto: 120 }]);
+  });
+
+  it('dwie zgubione odpowiedzi: komunikat nie zgaduje, a trzecia próba kończy się sukcesem', async () => {
+    const okno = await nowaFaktura();
+    wpisz(okno, /^Kwota/, '120');
+    zgub(true);
+    await zapisz(okno);
+    await waitFor(() => expect(baza.zapisy).toHaveLength(2));
+    expect((await okno.findByRole('alert')).textContent).toBe('Połączenie zostało przerwane i nie wiadomo, czy zmiana dotarła. Sprawdź połączenie i spróbuj ponownie.');
+    zgub(false);
+    await zapisz(okno);
+    await screen.findByText('Wpis dodany');
+    expect(baza.wiersze.faktury).toEqual([expect.objectContaining({ kwota_brutto: 120 })]);
+  });
+
+  it('usunięcie ze zgubioną odpowiedzią: wynik nieznany', async () => {
+    const okno = await otworz('prad-dziennik', EDYTUJ);
+    zgub(true);
+    await userEvent.click(okno.getByRole('button', { name: 'Usuń' }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Usunąć ten wpis?' })).getByRole('button', { name: 'Usuń' }));
+    expect(await okno.findByRole('alert')).toHaveTextContent('nie wiadomo, czy zmiana dotarła. Sprawdź połączenie');
+  });
+
+  it('zmiana samej kwoty nie zależy od okresu zmienionego obok', async () => {
+    baza.wiersze.faktury = [FAKTURA];
+    const okno = await otworz('prad-taryfy', 'Edytuj: Faktura N1');
+    baza.wiersze.faktury = [{ ...FAKTURA, okres_od: null, okres_do: null }];
+    wpisz(okno, /^Kwota/, '9');
+    await zapisz(okno);
+    await screen.findByText('Zmiany zapisane');
+    expect(baza.wiersze.faktury).toEqual([{ ...FAKTURA, okres_od: null, okres_do: null, kwota_brutto: 9 }]);
   });
 
   it('odrzucona poprawka po zgubionej odpowiedzi: komunikat mówi, co jest zapisane', async () => {

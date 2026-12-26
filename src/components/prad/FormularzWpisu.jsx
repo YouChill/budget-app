@@ -35,8 +35,7 @@ function Pole({ pole, wartosc, onZmiana }) {
 
 // Kody PostgreSQL: 22xxx – wartość spoza zakresu lub formatu, 23514 – warunek tabeli.
 const odrzucone = (err) => err instanceof RangeError || /^(22...|23514)$/.test(err?.code ?? '');
-// Zerwane połączenie i odpowiedź bramki nie mają kodu: zapis mógł dotrzeć albo nie.
-const wynikNieznany = (err) => err?.code === LIMIT_CZASU || (!err?.code && !err?.brakSesji && !(err instanceof RangeError));
+const { wynikNieznany } = api;
 const nieaktualnaLista = (err) => wynikNieznany(err) || err.zapisanaWczesniejsza
   || ['23505', '23514', 'BRAK_WPISU', 'ZMIENIONY_OBOK'].includes(err.code);
 
@@ -45,6 +44,8 @@ const KOMUNIKATY = {
   ZMIENIONY_OBOK: 'Ten wpis zmieniono albo usunięto na innym urządzeniu. Zamknij okno i otwórz go z listy jeszcze raz.',
   [LIMIT_CZASU]: 'Serwer nie odpowiedział na czas i nie wiadomo, czy zmiana dotarła. Możesz bezpiecznie spróbować ponownie.',
 };
+
+const PRZERWANE = 'Połączenie zostało przerwane i nie wiadomo, czy zmiana dotarła.';
 
 const naWartosc = ({ typ, cena }, tekst) => (typ === 'liczba' ? liczbaZPola(tekst, { cena }) : tekst.trim() || null);
 
@@ -95,11 +96,11 @@ export default function FormularzWpisu({ tabela, tytul, id = null, poczatkowe, p
       return `Baza odrzuciła te wartości. Sprawdź daty i liczby.${id && err.code === '23514'
         ? ' Wpis mógł się też zmienić na innym urządzeniu: wtedy zamknij okno i otwórz go z listy jeszcze raz.' : ''}`;
     }
-    return KOMUNIKATY[err?.code] ?? `Nie udało się zapisać. ${radaPoBledzie(err)}`;
+    return KOMUNIKATY[err?.code] ?? `${wynikNieznany(err) ? PRZERWANE : 'Nie udało się zapisać.'} ${radaPoBledzie(err)}`;
   };
   const komunikat = (err, wartosci) => {
     // Z zamkniętego okna nie da się ponowić, a nowe miałoby inne id.
-    if (!otwartyRef.current && wynikNieznany(err)) return 'Połączenie zostało przerwane i nie wiadomo, czy zmiana dotarła. Sprawdź listę.';
+    if (!otwartyRef.current && wynikNieznany(err)) return `${PRZERWANE} Sprawdź listę.`;
     return `${opisBledu(err, wartosci)}${err.zapisanaWczesniejsza ? ' Zapisana jest wcześniejsza wersja tego wpisu, bez ostatnich poprawek.' : ''}`;
   };
 
