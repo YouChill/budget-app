@@ -73,6 +73,20 @@ describe('zbudowany sw.js', () => {
   });
 });
 
+describe('tekst w index.html, gdy nie wczyta się nawet ratunek.js', () => {
+  it('jest w #root, z linkiem działającym bez JS, i pokazuje się sam po 8 s', () => {
+    const html = czytaj('index.html');
+    const start = html.match(/<div id="root">\s*<div id="start">([^]*?)<\/div>\s*<\/div>/)?.[1];
+    expect(start).toMatch(/Aplikacja jeszcze się nie wczytała\..*odśwież stronę/s);
+    expect(start).toMatch(/<a href="">Odśwież<\/a>/);
+    const css = html.replace(/\s/g, ''); // build ściska style
+    expect(css).toMatch(/@keyframesstart\{to\{visibility:visible;?\}\}/);
+    const styl = css.match(/#start\{([^}]*)\}/)?.[1];
+    expect(styl).toContain('visibility:hidden');
+    expect(styl).toMatch(/animation:(start0s8sforwards|0s8sforwardsstart)/);
+  });
+});
+
 describe('sw-przejecie.js', () => {
   it('na prośbę karty woła skipWaiting, na inne wiadomości nie', async () => {
     const { self, zdarzenie } = uruchom(pamieci({}));

@@ -57,13 +57,13 @@
     });
   }
 
-  async function przeladuj() {
-    await Promise.race([
-      nowyServiceWorker().catch(() => {}),
-      new Promise((gotowe) => { setTimeout(gotowe, PRZEJECIE_MS); }),
-    ]);
-    location.reload();
-  }
+  // Bez arkusza stylów aplikacja działa: nie zabieramy tego, co ktoś zaczął.
+  const wUzyciu = () => dziala() && dotknieta;
+
+  const czekajNaServiceWorker = () => Promise.race([
+    nowyServiceWorker().catch(() => {}),
+    new Promise((gotowe) => { setTimeout(gotowe, PRZEJECIE_MS); }),
+  ]);
 
   function pokaz(siec) {
     const [tytul, opis, etykieta] = siec
@@ -90,8 +90,10 @@
       przycisk.textContent = 'Sprawdzanie…';
       // Bez sieci stronę może podać service worker; bez niego przeładowanie
       // skończyłoby się ekranem błędu przeglądarki.
-      if (await jestSiec() || navigator.serviceWorker?.controller) przeladuj();
-      else pokaz(false);
+      if (await jestSiec() || navigator.serviceWorker?.controller) {
+        await czekajNaServiceWorker();
+        location.reload();
+      } else pokaz(false);
     });
     ramka.append(
       element('h1', tytul, 'margin:0;font-size:1.25rem;font-weight:600;color:#1f2937'),
@@ -104,10 +106,12 @@
 
   async function napraw() {
     const siec = await jestSiec();
-    // Bez arkusza stylów aplikacja działa: nie zabieramy tego, co ktoś zaczął.
-    if (siec && !(dziala() && dotknieta) && pierwszyRaz()) {
-      przeladuj();
-      return;
+    if (siec && !wUzyciu() && pierwszyRaz()) {
+      await czekajNaServiceWorker();
+      if (!wUzyciu()) { // w trakcie czekania ktoś mógł zacząć pisać
+        location.reload();
+        return;
+      }
     }
     if (!document.body) await new Promise((gotowe) => { document.addEventListener('DOMContentLoaded', gotowe); });
     pokaz(siec);
@@ -116,6 +120,13 @@
   for (const zdarzenie of ['pointerdown', 'keydown']) {
     window.addEventListener(zdarzenie, () => { dotknieta = true; }, { capture: true, passive: true });
   }
+  // „Odśwież" z index.html. Sam link gubi fragment adresu, a w nim może być
+  // jednorazowy link do ustawienia hasła; bez JS nie da się go zachować.
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest?.('#start a')) return;
+    e.preventDefault();
+    location.reload();
+  });
   // Tuż przed uruchomieniem aplikacji. Później dochodzą pliki widoków, których
   // pilnuje src/nawigacja/leniwy.jsx, a błąd arkusza z index.html może przyjść
   // dopiero wtedy, więc sama działająca aplikacja o niczym nie świadczy.

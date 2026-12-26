@@ -216,6 +216,31 @@ it('bez arkusza stylów, gdy ktoś już zaczął: komunikat nad aplikacją zamia
 const podajNowa = () => fetch.mockImplementation(async () =>
   ({ ok: true, status: 200, text: async () => '<script src="/assets/index-B.js"></script>' }));
 
+it.each([['zaczęto pisać', true, 0], ['nikt nie dotknął', false, 1]])(
+  'bez arkusza stylów, w trakcie czekania na service workera %s', async (_, pisze, ile) => {
+    const nowy = Object.assign(new EventTarget(), { state: 'installing', postMessage: vi.fn() });
+    sw.getRegistration.mockResolvedValue({ update: vi.fn(async () => {}), installing: nowy, waiting: null });
+    brak(CSS);
+    aplikacjaDziala();
+    await minie(1000);
+    if (pisze) window.dispatchEvent(new Event('keydown'));
+    await minie(3000);
+    expect(reload).toHaveBeenCalledTimes(ile);
+    expect(komunikat()).toBe(pisze ? 'Nie udało się wczytać wyglądu aplikacji' : undefined);
+    if (!pisze) return;
+    przycisk().click(); // na życzenie: bez względu na to, że ktoś pisał
+    await minie(3000);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+it('„Odśwież” z index.html przeładowuje, zamiast iść pod adres bez fragmentu', () => {
+  document.getElementById('start').innerHTML = '<a href="">Odśwież</a>';
+  const klik = new MouseEvent('click', { bubbles: true, cancelable: true });
+  document.querySelector('#start a').dispatchEvent(klik);
+  expect(klik.defaultPrevented).toBe(true);
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
 // Oba mechanizmy w jednej karcie: src/lib/nowaWersja.js (#259) i ten.
 it('nie napędza się z samym przejściem na nową wersję', async () => {
   const nowaWersjaNaSerwerze = async () => {

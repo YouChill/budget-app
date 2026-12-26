@@ -393,7 +393,8 @@ kiedy przeładować stronę (#196):
 - gdy mimo to główny plik JS albo arkusz stylów się nie wczyta, `public/ratunek.js`
   raz przeładowuje stronę, a potem pokazuje „Odśwież” (#264). Limit 5 minut dzieli
   z samym przejściem. Gdy nie
-  wczyta się nawet on, po 8 s widać tekst z `index.html`. Adres `/ratunek.js` musi zostać: wskazują go stare `index.html`.
+  wczyta się nawet on, po 8 s widać tekst z `index.html`; jego „Odśwież”
+  gubi wtedy fragment adresu (`#…`), bo bez JS nie da się go zachować. Adres `/ratunek.js` musi zostać: wskazują go stare `index.html`.
 
 ### Środowiska preview
 
