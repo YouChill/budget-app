@@ -27,11 +27,11 @@ export default function PaskiZmian({ rozliczone, doszlo, pokazywanie, onUsun, on
   const n = rozliczone.length;
   const obok = rozliczone.every(tx => tx._rozliczony === 'obok');
   const zPoprawkami = rozliczone.filter(tx => tx._zmieniony).length;
-  // Odstęp (pt) jest w środku, żeby wchodził w mierzoną wysokość.
+  // Odstęp (pb zamiast marginesu) jest w środku, żeby wchodził w mierzoną wysokość.
   return (
-    <div ref={ref} role="status" aria-label="Zmiany w kolejce" className="!mt-0 [overflow-anchor:none]">
+    <div ref={ref} role="status" aria-label="Zmiany w kolejce" className="mb-0! [overflow-anchor:none]">
       {n > 0 && (
-        <div className="pt-4">
+        <div className="pb-4">
           <Pasek przycisk="Usuń z listy" onClick={onUsun}>
             {n} {obok
               ? `${odmiana(n, 'operację', 'operacje', 'operacji')} rozliczono na innym urządzeniu.`
@@ -41,7 +41,7 @@ export default function PaskiZmian({ rozliczone, doszlo, pokazywanie, onUsun, on
         </div>
       )}
       {doszlo > 0 && (
-        <div className="pt-4">
+        <div className="pb-4">
           <Pasek przycisk={pokazywanie ? 'Wczytywanie…' : 'Pokaż'} onClick={onPokaz} disabled={pokazywanie}>
             {odmiana(doszlo, 'Doszła', 'Doszły', 'Doszło')} {doszlo} {odmiana(doszlo, 'operacja', 'operacje', 'operacji')}.
           </Pasek>

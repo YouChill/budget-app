@@ -117,7 +117,7 @@ export default function KolejkaTabela({
                     className={pole}
                   />
                   <div className="text-[11px] text-gray-400 mt-0.5">
-                    {rozliczony && tx._zmieniony ? 'Twoje poprawki nie zostaną zapisane' : (
+                    {rozliczony && tx._zmieniony ? <span className="whitespace-nowrap">Poprawki nie zostaną zapisane</span> : (
                       <>
                         {tx._dowod.zrodlo}
                         {tx._dowod.kontrahent && <> · {tx._dowod.kontrahent}</>}

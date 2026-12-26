@@ -91,7 +91,7 @@ describe('operacja rozliczona na innym urządzeniu', () => {
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
     await obok([ORL, XYZ]);
     expect(onDirtyChange).toHaveBeenLastCalledWith(false);
-    expect(wiersz('BIEDRONKA').getByText('Twoje poprawki nie zostaną zapisane')).toBeInTheDocument();
+    expect(wiersz('BIEDRONKA').getByText('Poprawki nie zostaną zapisane')).toBeInTheDocument();
     expect(paski()).toContain('Twoje poprawki (1) nie zostaną zapisane.');
     zmien('XYZ', 'Kategoria', 'Transport');
     await obok([XYZ], TABELE);
