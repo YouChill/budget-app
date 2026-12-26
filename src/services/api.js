@@ -28,9 +28,7 @@ async function fetchProfile(userId) {
     .eq('id', userId)
     .single();
 
-  if (profileError) {
-    throw profileError;
-  }
+  if (profileError) handleAuthError(profileError);
 
   if (!profile.household_id) {
     throw new Error('Profil użytkownika nie ma przypisanego gospodarstwa (household)');
@@ -930,7 +928,8 @@ const YEARLY_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 export async function getTransakcjeForYear(rok) {
   // Check sessionStorage cache first (with TTL)
-  const cacheKey = `${YEARLY_CACHE_PREFIX}${rok}`;
+  // Id osoby: karta może zmienić konto, a sessionStorage przeżywa przeładowanie.
+  const cacheKey = `${YEARLY_CACHE_PREFIX}${biezacyUzytkownik() ?? ''}_${rok}`;
   const cacheTimestampKey = `${cacheKey}_ts`;
   const cached = sessionStorage.getItem(cacheKey);
   const cachedTs = sessionStorage.getItem(cacheTimestampKey);
