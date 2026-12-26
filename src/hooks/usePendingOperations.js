@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { QUEUE_KEY, ZAJETA, getQueuedOperations, processQueue, saDoWyslania, usunZmiane } from '../services/offlineQueue';
+import { useNiezapisane } from './useNiezapisane';
 import { odmiana } from '../utils/format';
 
 // Odstępy ponowień po błędzie przejściowym: 15 s, 30 s, 1 min… najwyżej 5 min.
@@ -18,6 +19,7 @@ const zmian = (n) => `${n} ${odmiana(n, 'zmianę', 'zmiany', 'zmian')}`;
 export function usePendingOperations({ isOffline, userId, onSynced, addToast }) {
   const [operacje, setOperacje] = useState(() => getQueuedOperations(userId));
   const [isSyncing, setIsSyncing] = useState(false);
+  useNiezapisane(isSyncing);
   const wasOfflineRef = useRef(isOffline);
   const syncedUserRef = useRef(null);
 

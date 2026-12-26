@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import * as api from '../../services/api';
+import { useNiezapisane } from '../../hooks/useNiezapisane';
 import { logger } from '../../utils/logger';
 import { Icons } from '../Icons';
 import { countTransactionsForOsoba } from './counts';
@@ -8,6 +9,7 @@ import { countTransactionsForOsoba } from './counts';
 export default function PeopleTab({ osoby, transakcje, onOsobyChange, isProcessing, setIsProcessing, showError, showSuccess, confirm }) {
   // Stan formularza nowej osoby
   const [newOsoba, setNewOsoba] = useState('');
+  useNiezapisane(newOsoba.trim());
 
   const countForOsoba = (osoba) => countTransactionsForOsoba(transakcje, osoba);
 

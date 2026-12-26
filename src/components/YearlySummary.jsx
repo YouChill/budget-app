@@ -43,7 +43,7 @@ export default function YearlySummary({ year }) {
         <Ostrzezenie>
           Brak połączenia — dane mogą być nieaktualne
           {activeTab === 'overview' && data.bladPoprzedniego && !data.wczytanyPoprzedni && `, brakuje porównania z rokiem ${year - 1}`}
-          {activeTab === 'compare' && data.bladLat && ', brakuje listy lat do porównania'}.
+          {activeTab === 'compare' && data.bladLat && !data.wczytaneLata && ', brakuje listy lat do porównania'}.
         </Ostrzezenie>
       )}
       {!isOffline && data.blad && <Nieaktualne onPonow={onPonow} />}

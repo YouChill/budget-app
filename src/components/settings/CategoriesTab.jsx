@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import * as api from '../../services/api';
+import { useNiezapisane } from '../../hooks/useNiezapisane';
 import { logger } from '../../utils/logger';
 import { Icons } from '../Icons';
 import { countTransactionsForCategory } from './counts';
@@ -12,6 +13,7 @@ export default function CategoriesTab({ kategorie, transakcje, onKategorieChange
   const [newKatTyp, setNewKatTyp] = useState('Wydatek');
   const [newKatNazwa, setNewKatNazwa] = useState('');
   const [newPodkatNazwa, setNewPodkatNazwa] = useState('');
+  useNiezapisane(newKatNazwa.trim() || newPodkatNazwa.trim());
 
   // Stan rozwijanych kategorii
   const [expandedKat, setExpandedKat] = useState({});

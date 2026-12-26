@@ -26,6 +26,7 @@ vi.mock('../components/CategoryCharts', () => ({ default: () => null }));
 vi.mock('../components/yearly/OverviewTab', () => ({ default: ({ totalExpenses }) => <p>wydatki roku: {totalExpenses}</p> }));
 
 import * as api from '../services/api';
+import { uniewaznij } from '../lib/pamiecRoku';
 import { ToastProvider } from '../contexts/ToastContext';
 import { trasy } from '../nawigacja/trasy';
 import { utworzRouter } from '../nawigacja/router';
@@ -122,6 +123,18 @@ describe('Miesiąc: błąd obok wczytanych transakcji (#237, #239)', () => {
   });
 });
 
+it('ogólny pasek błędu poza Miesiącem: z siecią jest, bez sieci mówi o tym baner', async () => {
+  otworz('/wydatki/rok/2026');
+  await screen.findByText('wydatki roku: 26');
+  await waitFor(() => expect(kanal.zmiana).not.toBeNull());
+  api.getAllData.mockRejectedValue(new Error('500'));
+  act(() => kanal.zmiana());
+  expect(await screen.findByRole('alert', {}, CZEKAJ)).toHaveTextContent('Nie udało się pobrać danych. Sprawdź połączenie');
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  act(() => { window.dispatchEvent(new Event('offline')); });
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
 describe('Rok', () => {
   it('błąd listy lat nie blokuje przejścia do poprzedniego roku (#238)', async () => {
     api.getAvailableYears.mockRejectedValue(new Error('500'));
@@ -198,6 +211,30 @@ describe('Rok', () => {
     expect(screen.getByText('Brak połączenia — dane mogą być nieaktualne, brakuje listy lat do porównania.')).toBeInTheDocument();
     expect(screen.queryByText(/Nie udało się/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Spróbuj ponownie' })).not.toBeInTheDocument();
+  });
+
+  it('bez sieci jeden komunikat także przy wczytanym poprzednim i porównywanym roku (#238)', async () => {
+    otworz('/wydatki/rok/2026');
+    await screen.findByText('wydatki roku: 26');
+    const siec = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    const jeden = () => {
+      expect(screen.getAllByText(/Brak połączenia/)).toHaveLength(1);
+      expect(screen.queryByText(/Nie udało się|brakuje/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Spróbuj ponownie' })).not.toBeInTheDocument();
+    };
+    jeden();
+    siec.mockReturnValue(true);
+    act(() => { window.dispatchEvent(new Event('online')); });
+    await klik('Porównanie lat');
+    await klik('2024');
+    await screen.findByText('Zmiana wydatków');
+    siec.mockReturnValue(false);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    act(() => uniewaznij()); // próba odświeżenia, która bez sieci się nie uda
+    await act(() => new Promise(ok => { setTimeout(ok, 400); }));
+    jeden();
+    expect(screen.getByText('Zmiana wydatków')).toBeInTheDocument();
   });
 
   it('otwarty bez sieci: jeden komunikat, bez ponowienia (#238)', async () => {

@@ -169,6 +169,7 @@ export function useYearlyData(year) {
     bladPorownania: compareYear !== null && porownywany.blad,
     wczytanePorownanie: compareYear !== null && porownywany.dane !== undefined,
     bladLat: lata.blad,
+    wczytaneLata: lata.dane !== undefined,
     odswiez,
 
     // base year totals + aggregations

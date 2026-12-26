@@ -12,6 +12,7 @@ export default defineConfig({
     // Manifest utrzymujemy ręcznie w public/site.webmanifest (manifest: false).
     VitePWA({
       registerType: 'autoUpdate',
+      injectRegister: false, // rejestruje src/lib/nowaWersja.js
       manifest: false,
       workbox,
     }),
