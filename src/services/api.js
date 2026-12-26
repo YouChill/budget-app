@@ -4,6 +4,7 @@ import { pozycjaZRekordu, brakMigracji014, brakMigracji } from '../lib/importPoz
 import { fetchAll } from '../lib/fetchAll';
 import { biezacyUzytkownik, sprawdzAutora } from '../lib/wlasciciel';
 import { kanonicznyRachunek } from '../lib/odciski';
+import * as pamiecRoku from '../lib/pamiecRoku';
 
 // ═══════════════════════════════════════════
 // PROFILE & HOUSEHOLD FUNCTIONS
@@ -124,28 +125,6 @@ export function handleAuthError(error) {
 }
 
 // ═══════════════════════════════════════════
-// CACHE HELPERS
-// ═══════════════════════════════════════════
-
-const YEARLY_CACHE_PREFIX = 'yearly_transakcje_';
-
-// Usuwa cały cache roczny (widok „Rok"). Wołane po każdej mutacji transakcji,
-// bo pojedyncza operacja może dotyczyć dowolnego roku (przy delete znamy tylko
-// id), a nieaktualny cache pokazywałby błędne sumy roczne/YoY do wygaśnięcia TTL.
-function invalidateYearlyCache() {
-  try {
-    const keys = [];
-    for (let i = 0; i < sessionStorage.length; i++) {
-      const key = sessionStorage.key(i);
-      if (key && key.startsWith(YEARLY_CACHE_PREFIX)) keys.push(key);
-    }
-    keys.forEach(k => sessionStorage.removeItem(k));
-  } catch {
-    // sessionStorage niedostępny — ignoruj
-  }
-}
-
-// ═══════════════════════════════════════════
 // TRANSAKCJE
 // ═══════════════════════════════════════════
 
@@ -195,13 +174,13 @@ export async function addTransakcja(transakcja, autor) {
     .select('id')
     .single();
 
+  pamiecRoku.uniewaznij(); // także po błędzie: mogła zginąć sama odpowiedź
   if (error) {
     if (error.code === '23505' && transakcja.id) {
       return { success: true, id: transakcja.id, duplicate: true };
     }
     handleAuthError(error);
   }
-  invalidateYearlyCache();
   return { success: true, id: data.id };
 }
 
@@ -221,10 +200,10 @@ export async function updateTransakcja(id, transakcja, autor) {
     .eq('id', id)
     .eq('household_id', householdId);
 
+  pamiecRoku.uniewaznij(); // także po błędzie: mogła zginąć sama odpowiedź
   if (error) {
     handleAuthError(error);
   }
-  invalidateYearlyCache();
   return { success: true };
 }
 
@@ -236,10 +215,10 @@ export async function deleteTransakcja(id, autor) {
     .eq('id', id)
     .eq('household_id', householdId);
 
+  pamiecRoku.uniewaznij(); // także po błędzie: mogła zginąć sama odpowiedź
   if (error) {
     handleAuthError(error);
   }
-  invalidateYearlyCache();
   return { success: true };
 }
 
@@ -265,10 +244,10 @@ export async function addTransakcjeBatch(transakcje) {
     .insert(records)
     .select('id');
 
+  pamiecRoku.uniewaznij(); // także po błędzie: mogła zginąć sama odpowiedź
   if (error) {
     handleAuthError(error);
   }
-  invalidateYearlyCache();
   return { success: true, count: data.length, ids: data.map(d => d.id) };
 }
 
@@ -294,6 +273,7 @@ export async function importujTransakcje(rekordy, autor = biezacyUzytkownik()) {
     const pozycje = rekordy.slice(i, i + IMPORT_CHUNK).map(pozycjaZRekordu);
     const token = await potwierdzAutora(autor);
     const { data, error } = await zTokenem(db.budzet.rpc('importuj_transakcje', { p: { pozycje } }), token);
+    pamiecRoku.uniewaznij(); // po każdej partii, także po błędzie
     if (error) {
       if (brakMigracji014(error)) {
         const err = new Error('Baza nie ma jeszcze migracji 014 (odciski importu)');
@@ -305,7 +285,6 @@ export async function importujTransakcje(rekordy, autor = biezacyUzytkownik()) {
     for (const k of ['dodane', 'pominiete', 'polaczone', 'dolaczone', 'do_weryfikacji']) suma[k] += data[k] || 0;
     suma.wyniki.push(...(data.wyniki || []));
   }
-  invalidateYearlyCache();
   return { success: true, ...suma };
 }
 
@@ -458,11 +437,11 @@ export async function zatwierdzKolejke(pozycje, autor = biezacyUzytkownik()) {
   for (let i = 0; i < pozycje.length; i += KOLEJKA_CHUNK) {
     const token = await potwierdzAutora(autor);
     const { data, error } = await zTokenem(db.budzet.rpc('kolejka_zatwierdz', { p: { pozycje: pozycje.slice(i, i + KOLEJKA_CHUNK) } }), token);
+    pamiecRoku.uniewaznij(); // po każdej partii, także po błędzie
     if (error) bladKolejki(error, 'kolejka_zatwierdz');
     for (const k of ['zatwierdzone', 'dolaczone', 'pominiete', 'polaczone']) suma[k] += data[k] || 0;
     suma.wyniki.push(...(data.wyniki || []));
   }
-  invalidateYearlyCache();
   return suma;
 }
 
@@ -647,8 +626,8 @@ export async function getKategorie() {
 // Zasiewa domyślny zestaw kategorii dla nowego/pustego gospodarstwa.
 // Idempotentne: wstawia rekordy tylko gdy household nie ma jeszcze żadnej
 // kategorii, więc bezpiecznie wywoływać przy każdym ładowaniu danych.
-export async function seedDefaultKategorie() {
-  const householdId = await getHouseholdId();
+export async function seedDefaultKategorie(autor) {
+  const householdId = await getHouseholdId(autor);
 
   const { count, error: countError } = await db.budzet
     .from('kategorie')
@@ -924,19 +903,13 @@ export async function deleteBudget(budget) {
 // YEARLY SUMMARY FUNCTIONS
 // ═══════════════════════════════════════════
 
-const YEARLY_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
-
 export async function getTransakcjeForYear(rok) {
-  // Check sessionStorage cache first (with TTL)
-  // Id osoby: karta może zmienić konto, a sessionStorage przeżywa przeładowanie.
-  const cacheKey = `${YEARLY_CACHE_PREFIX}${biezacyUzytkownik() ?? ''}_${rok}`;
-  const cacheTimestampKey = `${cacheKey}_ts`;
-  const cached = sessionStorage.getItem(cacheKey);
-  const cachedTs = sessionStorage.getItem(cacheTimestampKey);
-  if (cached && cachedTs && Date.now() - parseInt(cachedTs, 10) < YEARLY_CACHE_TTL_MS) {
-    return JSON.parse(cached);
-  }
+  // Osoba z chwili wysłania: w trakcie zapytania karta może zmienić konto.
+  const osoba = biezacyUzytkownik();
+  const zapamietane = pamiecRoku.wczytaj(osoba, rok);
+  if (zapamietane) return zapamietane;
 
+  const wersja = pamiecRoku.wersjaDanych();
   const householdId = await getHouseholdId();
   const { userId } = profileCache;
   // Rok łatwo przekracza 1000 wierszy (limit PostgREST) — stronicujemy.
@@ -954,14 +927,7 @@ export async function getTransakcjeForYear(rok) {
   // Odpowiedź po wylogowaniu: danych poprzedniego użytkownika nie zapisujemy.
   if (profileCache.userId !== userId) return data;
 
-  // Cache in sessionStorage
-  try {
-    sessionStorage.setItem(cacheKey, JSON.stringify(data));
-    sessionStorage.setItem(cacheTimestampKey, String(Date.now()));
-  } catch {
-    // sessionStorage full — ignore
-  }
-
+  pamiecRoku.zapisz(osoba, rok, data, wersja);
   return data;
 }
 
@@ -990,6 +956,10 @@ export async function getAvailableYears() {
 // COMBINED DATA FETCH
 // ═══════════════════════════════════════════
 
+/**
+ * Transakcje miesiąca i słowniki. Błąd samych słowników nie przekreśla
+ * transakcji: `kategorie` albo `osoby` mają wtedy wartość null.
+ */
 export async function getAllData(miesiac, rok) {
   const [txResult, katResult, osobyResult] = await Promise.allSettled([
     getTransakcje(miesiac, rok),
@@ -1000,8 +970,8 @@ export async function getAllData(miesiac, rok) {
   if (txResult.status === 'rejected') throw txResult.reason;
 
   const transakcje = txResult.value;
-  const kategorie = katResult.status === 'fulfilled' ? katResult.value : { Wydatek: {}, Przychód: {} };
-  const osoby = osobyResult.status === 'fulfilled' ? osobyResult.value : [];
+  const kategorie = katResult.status === 'fulfilled' ? katResult.value : null;
+  const osoby = osobyResult.status === 'fulfilled' ? osobyResult.value : null;
 
   return { transakcje, kategorie, osoby };
 }

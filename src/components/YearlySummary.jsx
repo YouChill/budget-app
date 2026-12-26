@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { useOffline } from '../hooks/useOffline';
 import { useYearlyData } from '../hooks/useYearlyData';
+import { NieWczytano, Nieaktualne, Ostrzezenie } from './BladPobrania';
 import { LoaderIcon } from './yearly/primitives';
 import OverviewTab from './yearly/OverviewTab';
 import CompareTab from './yearly/CompareTab';
@@ -14,6 +16,7 @@ const TABS = [
 export default function YearlySummary({ year }) {
   const [activeTab, setActiveTab] = useState('overview');
   const data = useYearlyData(year);
+  const { isOffline } = useOffline();
 
   if (data.isLoading) {
     return (
@@ -26,8 +29,21 @@ export default function YearlySummary({ year }) {
     );
   }
 
+  if (!data.wczytany) return <NieWczytano czego="tego roku" powod={isOffline && 'Brak połączenia z internetem.'} onPonow={data.odswiez} />;
+
   return (
     <div className="space-y-6">
+      {(isOffline || data.blad) && <Nieaktualne isOffline={isOffline} onPonow={data.odswiez} />}
+      {data.bladPoprzedniego && activeTab === 'overview' && (
+        <Ostrzezenie onPonow={data.odswiez}>
+          {data.wczytanyPoprzedni
+            ? `Nie udało się odświeżyć roku ${year - 1} — porównanie z nim może być nieaktualne.`
+            : `Nie udało się wczytać roku ${year - 1} — brak porównania z poprzednim rokiem.`}
+        </Ostrzezenie>
+      )}
+      {data.bladLat && activeTab === 'compare' && (
+        <Ostrzezenie onPonow={data.odswiez}>Nie udało się pobrać listy lat do porównania.</Ostrzezenie>
+      )}
       <div className="flex gap-1 bg-white rounded-2xl shadow-sm border border-gray-100 p-1 overflow-x-auto">
         {TABS.map(tab => (
           <button
@@ -68,6 +84,9 @@ export default function YearlySummary({ year }) {
           compareYear={data.compareYear}
           setCompareYear={data.setCompareYear}
           isLoadingCompare={data.isLoadingCompare}
+          bladPorownania={data.bladPorownania}
+          wczytanePorownanie={data.wczytanePorownanie}
+          onPonow={data.odswiez}
           totalIncome={data.totalIncome}
           totalExpenses={data.totalExpenses}
           compareTotalIncome={data.compareTotalIncome}

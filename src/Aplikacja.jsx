@@ -7,10 +7,12 @@ import SummaryCard from './components/SummaryCard';
 import TransactionForm from './components/TransactionForm';
 import TransactionList from './components/TransactionList';
 import Button from './components/Button';
+import { NieWczytano, Nieaktualne } from './components/BladPobrania';
 import { Icons } from './components/Icons';
 import { useToast } from './contexts/ToastContext';
 import { ileLokalnychRegul } from './lib/lokalneReguly';
 import { getQueuedOperations } from './services/offlineQueue';
+import { uniewaznij as uniewaznijLata } from './lib/pamiecRoku';
 import { useOffline } from './hooks/useOffline';
 import { useBudgets } from './hooks/useBudgets';
 import { useAvailableYears } from './hooks/useAvailableYears';
@@ -141,6 +143,8 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     osoby,
     isLoading,
     zaladowane: slownikiGotowe,
+    wczytany: miesiacWczytany,
+    niepobrany: miesiacNiepobrany,
     error,
     setTransakcje,
     setKategorie,
@@ -191,12 +195,23 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   const { pendingCount, isSyncing, refreshPendingCount } = usePendingOperations({
     isOffline,
     userId: user?.id,
-    onSynced: () => fetchData(!slownikiGotowe),
+    onSynced: () => {
+      uniewaznijLata();
+      return fetchData(!slownikiGotowe);
+    },
     addToast,
   });
 
   // Real-time: zmiany z innych urządzeń/domowników odświeżają bieżący miesiąc
-  useRealtimeSync({ user, isOffline, onChange: () => fetchData(false) });
+  // i otwarty widok Rok
+  useRealtimeSync({
+    user,
+    isOffline,
+    onChange: () => {
+      uniewaznijLata();
+      fetchData(false);
+    },
+  });
 
   const { isSaving, addTransaction, editTransaction, deleteTransaction } = useTransactionActions({
     isOffline,
@@ -283,8 +298,13 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   const minYear = Math.min(...availableYears);
   const maxYear = Math.max(...availableYears);
 
-  const widokMiesiaca = isLoading ? <Wczytywanie /> : (
+  const widokMiesiaca = isLoading ? <Wczytywanie /> : !miesiacWczytany ? (
+    <NieWczytano czego="tego miesiąca" powod={isOffline && 'Brak połączenia z internetem.'} onPonow={fetchData}>
+      <Button variant="secondary" onClick={() => setShowForm(true)}>Dodaj</Button>
+    </NieWczytano>
+  ) : (
     <>
+      {(isOffline || miesiacNiepobrany) && <Nieaktualne isOffline={isOffline} onPonow={fetchData} />}
       {kolejka.wMiesiacu > 0 && (
         <div role="status" className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800 flex flex-wrap items-center justify-between gap-2">
           <span>
@@ -345,10 +365,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   const zeSlownikami = (element) => (
     <TylkoOnline isOffline={isOffline}>
       {slownikiGotowe ? element : isLoading ? <Wczytywanie /> : (
-        <div className="rounded-3xl bg-white/80 border border-gray-100 shadow-sm px-6 py-16 text-center space-y-4">
-          <p className="text-sm text-gray-600">Nie udało się wczytać kategorii i osób.</p>
-          <Button onClick={() => fetchData()}>Spróbuj ponownie</Button>
-        </div>
+        <NieWczytano czego="kategorii i osób" onPonow={fetchData} />
       )}
     </TylkoOnline>
   );
@@ -403,8 +420,8 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
         </div>
 
         <main className="max-w-4xl mx-auto px-4 pt-6 pb-[calc(8rem+env(safe-area-inset-bottom))] lg:pb-6 space-y-6">
-          {/* Komunikat błędu */}
-          {error && (
+          {/* Komunikat błędu; widok Miesiąc sam mówi, że miesiąca nie pobrano */}
+          {error && !(widok?.id === 'miesiac' && miesiacNiepobrany) && (
             <div role="alert" className="rounded-2xl bg-rose-50 border border-rose-200 p-4 text-rose-700 text-sm">
               {error}
               <button
