@@ -9,10 +9,11 @@ vi.mock('../../lib/supabase', async () => {
     auth: { autoRefreshToken: false },
     global: { fetch: (...a) => globalThis.fetch(...a) },
   });
-  return { supabase, db: { budzet: supabase.schema('budzet') } };
+  return { supabase, db: { budzet: supabase.schema('budzet'), energia: supabase.schema('energia') } };
 });
 
 import * as api from '../api';
+import { usunWpis, zapiszWpis } from '../energia';
 import { saveCategoryRule, saveCategoryRulesBatch } from '../categoryAI';
 import { addToQueue, getQueuedOperations, processQueue } from '../offlineQueue';
 import { fetchZKeepalive } from '../../lib/fetchZKeepalive';
@@ -83,6 +84,19 @@ const zmianaKontaWTrakcie = async (zacznij) => {
 };
 
 describe('zmiana konta w trakcie zapisu', () => {
+  it.each([
+    ['dodanie', () => zapiszWpis('taryfy', { taryfa: 'X' }, null, 'A')],
+    ['zmiana', () => zapiszWpis('faktury', { numer: '1' }, 'f1', 'A')],
+    ['usunięcie', () => usunWpis('zmiany', 'z1', 'A')],
+  ])('moduł Prąd, %s: nic A nie idzie do B', async (_, operacja) => {
+    const { e } = await zmianaKontaWTrakcie(operacja);
+    expect(e).toMatchObject({ name: 'ZmianaKonta' });
+    expect(zapisy).toEqual([]);
+    // Autor z chwili kliknięcia, choć wywołanie przyszło już po zmianie konta.
+    await expect(operacja()).rejects.toMatchObject({ name: 'ZmianaKonta' });
+    expect(zapisy).toEqual([]);
+  });
+
   it('kolejka offline: nic A nie idzie do B, a operacje nie są uznane za wysłane', async () => {
     for (const id of ['a1', 'a2']) addToQueue({ action: 'addTransakcja', userId: 'A', payload: { transakcja: { ...transakcja, id } } });
     const { v } = await zmianaKontaWTrakcie(() => processQueue('A'));

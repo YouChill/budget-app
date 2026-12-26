@@ -35,6 +35,7 @@ vi.mock('../services/api', () => ({
 const kolejka = vi.hoisted(() => ({ czySesjaTrwa: null }));
 // Widok kolejki ma własne testy — tu tylko jego wpięcie w App.
 vi.mock('../components/YearlySummary', () => ({ default: ({ year }) => <p>podsumowanie {year}</p> }));
+vi.mock('../components/prad/Prad', () => ({ default: ({ widok }) => <p>widok {widok}</p> }));
 vi.mock('../components/kolejka/Kolejka', () => ({
   default: ({ onDirtyChange, czySesjaTrwa }) => (
     <div ref={() => { kolejka.czySesjaTrwa = czySesjaTrwa; }}>
@@ -159,7 +160,7 @@ describe('App — złożenie po podziale', () => {
     await screen.findByText('Transakcje (3)');
     expect(await screen.findByText(/2 operacji z tego miesiąca czeka na rozliczenie — sumy są niepełne/)).toBeInTheDocument();
     expect(pasek().getByRole('link', { name: 'Do rozliczenia (5)' })).toBeInTheDocument();
-    expect(dolny().getByRole('link', { name: 'Do rozliczenia (5)' })).toBeInTheDocument();
+    expect(dolny().getByRole('button', { name: 'Więcej (do rozliczenia: 5)' })).toBeInTheDocument();
   });
 });
 
@@ -172,7 +173,7 @@ describe('App — adresy i historia', () => {
     api.getLicznikKolejki.mockResolvedValue(0);
   });
 
-  it.each(['/', '/nieznany', '/prad/pulpit', '/wydatki/miesiac', '/wydatki/miesiac/2026-13', '/wydatki/miesiac/abc'])(
+  it.each(['/', '/nieznany', '/prad', '/prad/nieznany', '/wydatki/miesiac', '/wydatki/miesiac/2026-13', '/wydatki/miesiac/abc'])(
     '%s → bieżący miesiąc', async (start) => {
       renderApp(start);
       await screen.findByText('Transakcje (3)');
@@ -186,6 +187,13 @@ describe('App — adresy i historia', () => {
     expect(adres()).toBe('/wydatki/miesiac/2025-03');
     expect(api.getAllData).toHaveBeenCalledWith(3, 2025);
     expect(screen.getByRole('button', { name: /marzec 2025 — wróć do bieżącego miesiąca/ })).toBeInTheDocument();
+  });
+
+  it('/prad/* otwiera moduł Prąd, nieznany widok modułu nie', async () => {
+    renderApp('/prad/pulpit');
+    expect(await screen.findByText('widok prad-pulpit')).toBeInTheDocument();
+    expect(document.title).toBe('Pulpit · Budżet Domowy');
+    expect(dolny().getByRole('link', { name: 'Energia' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('rok z adresu; niepoprawny → bieżący rok', async () => {

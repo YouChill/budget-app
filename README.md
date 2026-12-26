@@ -254,7 +254,7 @@ budget-app/
 ## Nawigacja i adresy
 
 Pozycje obu pasków, menu „Więcej” i trasy powstają z `src/nawigacja/konfiguracja.js`.
-Moduł Prąd i docelowy układ telefonu są tam przygotowane (`prad: false` do czasu #170).
+Widoki modułu Prąd (#170) są w `src/components/prad`, a ich dane w `src/services/energia.js`.
 
 | Adres | Widok |
 |---|---|
@@ -263,6 +263,7 @@ Moduł Prąd i docelowy układ telefonu są tam przygotowane (`prad: false` do c
 | `/wydatki/rok/2026` | Rok |
 | `/wydatki/do-rozliczenia`, `/wydatki/budzety`, `/wydatki/import` | Do rozliczenia, Budżety, Import CSV |
 | `/ustawienia` | kategorie i osoby |
+| `/prad/pulpit`, `/prad/wydajnosc`, `/prad/zuzycie`, `/prad/pompa`, `/prad/dziennik`, `/prad/taryfy` | moduł Prąd |
 
 - Zmiana miesiąca lub roku strzałkami podmienia adres, więc „wstecz” wraca do
   poprzedniego widoku. Otwarty modal „wstecz” zamyka (`src/lib/historiaModali.js`).

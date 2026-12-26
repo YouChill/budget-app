@@ -13,9 +13,17 @@ let doSkonsumowania = 0;
 
 let oczekujace = [];
 
+// Nasłuch trwa też po zamknięciu ostatniego modala, dopóki nie dotrą cofnięcia
+// do skonsumowania. Bez tego dwa modale zamknięte naraz zostawiały licznik,
+// który połykał „wstecz" w następnym oknie.
+function wylaczNasluch() {
+  if (stos.length === 0 && doSkonsumowania === 0) window.removeEventListener('popstate', onPopState);
+}
+
 function onPopState() {
   if (doSkonsumowania > 0) {
     doSkonsumowania--;
+    wylaczNasluch();
     return;
   }
   const szczyt = stos[stos.length - 1];
@@ -57,7 +65,7 @@ export function otworzWpisModala(zamknij) {
 
   return () => {
     stos.splice(stos.indexOf(wpis), 1);
-    if (stos.length === 0) window.removeEventListener('popstate', onPopState);
+    wylaczNasluch();
     // Skok o kilka wpisów mógł już opuścić wpis modala, zanim modal się o tym
     // dowiedział — kolejne back() zmieniłoby cel tego skoku (#204).
     const opuszczony = (window.history.state?.idx ?? 0) < idx;

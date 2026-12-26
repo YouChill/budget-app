@@ -52,6 +52,7 @@ const CSVImport = lazy(() => import('./components/CSVImport'));
 const YearlySummary = lazy(() => import('./components/YearlySummary'));
 const Kolejka = lazy(() => import('./components/kolejka/Kolejka'));
 const SettingsPanel = lazy(() => import('./components/settings/SettingsPanel'));
+const Prad = lazy(() => import('./components/prad/Prad'));
 
 const POZYCJA = Object.fromEntries(POZYCJE.map(p => [p.id, p]));
 const MIESIAC = POZYCJA.miesiac.sciezka;
@@ -487,6 +488,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
                   />
                 )}
               />
+              {modul?.id === 'prad' && <Route path="/prad/*" element={<TylkoOnline isOffline={isOffline}><Prad widok={widok.id} /></TylkoOnline>} />}
               {/* „/" (start PWA, link z e-maila) i nieznane adresy */}
               <Route path="*" element={doMiesiaca} />
             </Routes>
