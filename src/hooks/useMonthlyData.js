@@ -180,8 +180,13 @@ export function useMonthlyData({ month, year, enabled = true }) {
     if (zaladowane) zapiszSlowniki(biezacyUzytkownik(), { kategorie, osoby });
   }, [zaladowane, kategorie, osoby]);
 
+  // `zmien(lista)` dostaje aktualną listę tego miesiąca, dla którego powstał ten
+  // seter: wołany po `await` nie cofa innych zmian ani nie rusza miesiąca, na który
+  // w międzyczasie przeszedł użytkownik.
   const setTransakcje = useCallback(
-    (lista) => setTransakcjeOkresow(p => ({ ...p, [klucz]: { lista, wczytany: !!p[klucz]?.wczytany } })),
+    (zmien) => setTransakcjeOkresow(p => ({
+      ...p, [klucz]: { lista: zmien(p[klucz]?.lista ?? PUSTE), wczytany: !!p[klucz]?.wczytany },
+    })),
     [klucz]
   );
   const ukryjBlad = useCallback(() => setStan(s => ({ ...s, error: null, slowniki: BRAK })), []);

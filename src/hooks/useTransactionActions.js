@@ -45,6 +45,16 @@ const bezTokenu = (err) => czyNieWyszlo(err) || Boolean(err?.brakSesji);
 // może się znaleźć w bazie.
 export function useTransactionActions({ isOffline, userId, transakcje, setTransakcje, refresh, refreshPendingCount, wyslijKolejke, onUsuwana, onZapis, addToast }) {
   const [isSaving, setIsSaving] = useState(false);
+  // Żądania bez odpowiedzi, także czekające na token: „Wyloguj” o nich uprzedza.
+  const [wToku, setWToku] = useState(0);
+  const wyslij = async (zadanie) => {
+    setWToku(n => n + 1);
+    try {
+      return await zadanie();
+    } finally {
+      setWToku(n => n - 1);
+    }
+  };
 
   const brakMiejsca = (err) => {
     logger.error('App', err);
@@ -106,7 +116,7 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
       // transakcji przed synchronizacją trafi w ten sam rekord.
       if (!enqueue('addTransakcja', { transakcja: { ...dane, id } })) return false;
       if (poprawiona) enqueue('updateTransakcja', { id, transakcja: poprawka });
-      setTransakcje([...transakcje.filter(t => t.id !== id), { ...dane, id, _offline: true }]);
+      setTransakcje(lista => [...lista.filter(t => t.id !== id), { ...dane, id, _offline: true }]);
       return true;
     };
     if (isOffline) {
@@ -119,9 +129,9 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
     setIsSaving(true);
     try {
       probyRef.current.set(id, [...wczesniejsze, dane]);
-      const result = await api.addTransakcja({ ...dane, id }, userId);
+      const result = await wyslij(() => api.addTransakcja({ ...dane, id }, userId));
       if (result.success) {
-        if (result.duplicate && poprawiona) await api.updateTransakcja(id, poprawka, userId);
+        if (result.duplicate && poprawiona) await wyslij(() => api.updateTransakcja(id, poprawka, userId));
         probyRef.current.delete(id);
         await refresh();
         addToast('Transakcja została dodana');
@@ -145,7 +155,7 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
   // Edycja czekającej transakcji albo bez sieci (`zawsze`). Zwraca null, gdy ma iść wprost do bazy.
   const edytujWKolejce = async (id, transakcja, podstawa, zawsze) => {
     const przed = transakcje.find(t => t.id === id);
-    const naLiscie = () => setTransakcje(transakcje.map(t => (t.id === id ? { ...poZapisie(t, transakcja), _offline: true } : t)));
+    const naLiscie = () => setTransakcje(lista => lista.map(t => (t.id === id ? { ...poZapisie(t, transakcja), _offline: true } : t)));
     setIsSaving(true);
     try {
       const wynik = await zapiszEdycje({ userId, id, transakcja, podstawa, przed });
@@ -202,7 +212,7 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
     const nieDostal = pilnujTokenu();
     setIsSaving(true);
     try {
-      const result = await api.updateTransakcja(id, transakcja, userId);
+      const result = await wyslij(() => api.updateTransakcja(id, transakcja, userId));
       if (result.success) {
         await refresh();
         addToast('Transakcja została zaktualizowana');
@@ -234,7 +244,7 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
     const doKolejki = (czekajaca) => {
       // Także dla transakcji dodanej offline: kolejka wykona add, potem delete.
       if (!enqueue('deleteTransakcja', { id }, przedUsunieciem(id, czekajaca))) return false;
-      setTransakcje(transakcje.filter(t => t.id !== id));
+      setTransakcje(lista => lista.filter(t => t.id !== id));
       return true;
     };
     if (isOffline || czeka) {
@@ -245,7 +255,7 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
 
     const nieDostal = pilnujTokenu();
     try {
-      const result = await api.deleteTransakcja(id, userId);
+      const result = await wyslij(() => api.deleteTransakcja(id, userId));
       if (result.success !== false) {
         await refresh();
         addToast('Transakcja została usunięta');
@@ -267,7 +277,7 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
     return false;
   };
 
-  return { isSaving, addTransaction, editTransaction, deleteTransaction };
+  return { isSaving, wToku, addTransaction, editTransaction, deleteTransaction };
 }
 
 /**

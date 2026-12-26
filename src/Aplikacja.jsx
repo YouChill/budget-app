@@ -66,9 +66,10 @@ const MIESIAC = POZYCJA.miesiac.sciezka;
 const ROK = POZYCJA.rok.sciezka;
 
 // Co przepadnie przy wylogowaniu: zmiany offline (#200) i reguły z tego
-// urządzenia nieprzeniesione do bazy (#215). Liczone na bieżąco: przy otwartym
+// urządzenia nieprzeniesione do bazy (#215), a także zapisy, które właśnie trwają
+// albo czekają na token (`wToku`, #278). Liczone na bieżąco: przy otwartym
 // pytaniu może wrócić sieć i zmiany zostaną wysłane.
-const ileDoUtraty = (user) => ({ niewyslane: getQueuedOperations(user?.id).length, reguly: ileLokalnychRegul() });
+const ileDoUtraty = (user, wToku) => ({ niewyslane: getQueuedOperations(user?.id).length + wToku, reguly: ileLokalnychRegul() });
 
 const pytanieOWylogowanie = ({ niewyslane, reguly, wysylanie, kolejkaDirty }) => {
   if (niewyslane + reguly === 0) {
@@ -181,7 +182,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   // Usuwa też zmiany offline i stare reguły z tego urządzenia (#200, #215).
   const [pytaOWylogowanie, setPytaOWylogowanie] = useState(false);
   const wyloguj = () => {
-    const { niewyslane, reguly } = ileDoUtraty(user);
+    const { niewyslane, reguly } = ileDoUtraty(user, wToku);
     if (kolejkaDirty || niewyslane + reguly > 0) setPytaOWylogowanie(true);
     else onLogout();
   };
@@ -218,7 +219,8 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   const usunNiewyslana = async (id) => {
     const usuniete = await usun(id);
     if (isOffline && usuniete.length > 0) {
-      setTransakcje(cofnijUsuniete(transakcje, usuniete, getQueuedOperations(user?.id), currentPeriod));
+      const czekaja = getQueuedOperations(user?.id);
+      setTransakcje(lista => cofnijUsuniete(lista, usuniete, czekaja, currentPeriod));
     }
   };
 
@@ -230,7 +232,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   const { zmienionaObok, wlasna, zapisywana, niepewna } = useZmianaObok({
     edytowana: editingTransaction, userId: user?.id, isOffline, transakcje,
   });
-  const { isSaving, addTransaction, editTransaction, deleteTransaction } = useTransactionActions({
+  const { isSaving, wToku, addTransaction, editTransaction, deleteTransaction } = useTransactionActions({
     isOffline,
     userId: user?.id,
     transakcje,
@@ -272,7 +274,10 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     else setConfirmDeleteId(id);
   };
 
+  // Numer otwartego formularza: zapis zamyka tylko ten, z którego wyszedł.
+  const nrFormularzaRef = useRef(0);
   const zamknijFormularz = () => {
+    nrFormularzaRef.current++;
     setShowForm(false);
     setEditingTransaction(null);
   };
@@ -289,10 +294,11 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
       addToast(przeszkoda, 'error');
       return;
     }
+    const nr = nrFormularzaRef.current;
     const ok = editingTransaction
       ? await editTransaction(editingTransaction, transakcja)
       : await addTransaction(transakcja);
-    if (ok) zamknijFormularz();
+    if (ok && nr === nrFormularzaRef.current) zamknijFormularz();
   };
 
   // Zmiana okresu podmienia adres (replace) — „wstecz" wraca do poprzedniego
@@ -455,7 +461,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   const zablokowana = blokada.state === 'blocked';
   const porzucenie = (zablokowana || pytaOWylogowanie) && {
     historia: !zablokowana,
-    ...(!zablokowana && pytanieOWylogowanie({ ...ileDoUtraty(user), wysylanie: isSyncing, kolejkaDirty })),
+    ...(!zablokowana && pytanieOWylogowanie({ ...ileDoUtraty(user, wToku), wysylanie: isSyncing || wToku > 0, kolejkaDirty })),
     onConfirm: () => {
       setPytaOWylogowanie(false);
       if (zablokowana) blokada.proceed();

@@ -19,6 +19,9 @@ import { cofnijUsuniete, useTransactionActions } from '../useTransactionActions'
 const base = [{ id: 'a', kwota: 10, kategoria: 'X' }];
 const otwarta = { ...base[0], podstawa: null, zListy: base[0] };
 
+// Lista po n-tej zmianie stanu, liczona od `lista`.
+const poZmianie = (deps, n = 0, lista = base) => deps.setTransakcje.mock.calls[n][0](lista);
+
 function setup(isOffline) {
   const deps = {
     isOffline,
@@ -156,6 +159,31 @@ describe('zapis, który nie dostał tokenu (#278)', () => {
     expect(addToQueue).not.toHaveBeenCalled();
   });
 
+  it.each([['z tamtej karty', false, 'budzet_wylogowanie', '1'], ['samo zniknięcie klucza', true, 'budzet_wylogowanie', null], ['inny klucz', true, 'inny', '1']])(
+    '„Wyloguj” w innej karcie, zdarzenie: %s', async (_, wKolejce, key, newValue) => {
+      api.updateTransakcja.mockReset().mockImplementation(async () => {
+        window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+        ustawBiezacego(null);
+        throw bledy[1][1];
+      });
+      expect(await wykonajZ(setup(false).result, akcje.edycja[1])).toBe(wKolejce);
+      expect(addToQueue).toHaveBeenCalledTimes(wKolejce ? 1 : 0);
+    });
+
+  it.each(Object.entries(akcje))('%s liczy się jako trwające tylko do odpowiedzi', async (_, [akcja, wykonaj]) => {
+    let zwolnij;
+    let odswiezone;
+    api[akcja].mockReset().mockReturnValue(new Promise(ok => { zwolnij = ok; }));
+    const { result, deps } = setup(false);
+    deps.refresh.mockReturnValue(new Promise(ok => { odswiezone = ok; }));
+    let zapis;
+    act(() => { zapis = wykonaj(result.current); });
+    expect(result.current.wToku).toBe(1);
+    await act(async () => { zwolnij({ success: true, id: 'n' }); });
+    expect(result.current.wToku).toBe(0);
+    await act(async () => { odswiezone(); await zapis; });
+  });
+
   it.each(Object.entries(akcje))('%s bez odpowiedzi serwera: mogło dotrzeć, więc nie trafia do kolejki', async (_, [akcja, wykonaj]) => {
     api[akcja].mockReset().mockRejectedValue({ message: 'Failed to fetch', httpStatus: 0 });
     expect(await wykonajZ(setup(false).result, wykonaj)).toBe(false);
@@ -228,7 +256,7 @@ describe('edycja zapisuje tylko zmienione pola (#255)', () => {
     const { result, deps } = setup(true);
     await zapisz(result, { komentarz: 'x' });
     expect(addToQueue.mock.calls[0][0].payload).toEqual({ action: 'updateTransakcja', id: 'a', transakcja: { ...formularz({ komentarz: 'x' }), zmienione: ['komentarz'] } });
-    expect(deps.setTransakcje).toHaveBeenCalledWith([{ ...base[0], komentarz: 'x', _offline: true }]);
+    expect(poZmianie(deps)).toEqual([{ ...base[0], komentarz: 'x', _offline: true }]);
   });
 });
 
@@ -299,7 +327,7 @@ describe('dodanie ponowione z tego samego formularza (#248)', () => {
     const lista = [...base, { id: 'n', kwota: 5 }];
     const { result } = renderHook(() => useTransactionActions({ ...deps, transakcje: lista }));
     await dodaj(result, { id: 'n', kwota: 7 });
-    expect(deps.setTransakcje).toHaveBeenCalledWith([base[0], { id: 'n', kwota: 7, _offline: true }]);
+    expect(poZmianie(deps, 0, lista)).toEqual([base[0], { id: 'n', kwota: 7, _offline: true }]);
   });
 });
 
@@ -320,7 +348,7 @@ describe('useTransactionActions — offline', () => {
     const { result, deps } = setup(true);
     await act(async () => { await result.current.addTransaction({ kwota: 7 }); });
 
-    const [[next]] = deps.setTransakcje.mock.calls;
+    const next = poZmianie(deps);
     const added = next[1];
     expect(added).toMatchObject({ kwota: 7, _offline: true });
     expect(added.id).toMatch(/^[0-9a-f-]{36}$/);
@@ -338,8 +366,8 @@ describe('useTransactionActions — offline', () => {
     await act(async () => { await result.current.editTransaction(otwarta, { ...base[0], kwota: 11 }); });
     await act(async () => { await result.current.deleteTransaction('a'); });
 
-    expect(deps.setTransakcje.mock.calls[0][0]).toEqual([{ id: 'a', kwota: 11, kategoria: 'X', _offline: true }]);
-    expect(deps.setTransakcje.mock.calls[1][0]).toEqual([]);
+    expect(poZmianie(deps)).toEqual([{ id: 'a', kwota: 11, kategoria: 'X', _offline: true }]);
+    expect(poZmianie(deps, 1)).toEqual([]);
     expect(addToQueue.mock.calls.map(c => [c[0].action, c[0].payload.id])).toEqual([
       ['updateTransakcja', 'a'],
       ['deleteTransakcja', 'a'],

@@ -224,7 +224,7 @@ describe('useMonthlyData', () => {
       api.getAllData.mockRejectedValue(new Error('500'));
       const result = await uruchom();
       expect(result.current).toMatchObject({ wczytany: false, niepobrany: true });
-      act(() => result.current.setTransakcje([{ id: 'offline' }]));
+      act(() => result.current.setTransakcje(() => [{ id: 'offline' }]));
       expect(result.current.wczytany).toBe(false);
       api.getAllData.mockResolvedValue(pelne);
       await act(() => result.current.refresh());
@@ -319,7 +319,7 @@ describe('useMonthlyData', () => {
       expect(result.current.isLoading).toBe(false);
     });
     act(() => {
-      result.current.setTransakcje([{ id: 'x', kwota: 99 }]);
+      result.current.setTransakcje(() => [{ id: 'x', kwota: 99 }]);
     });
     expect(result.current.transakcje).toEqual([{ id: 'x', kwota: 99 }]);
   });
