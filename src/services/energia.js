@@ -129,17 +129,52 @@ const TABELE = {
   faktury: () => db.energia.from('faktury'),
 };
 
-/**
- * Dodaje wpis albo — z `id` — zmienia podane pola istniejącego. `autor` to
- * zalogowany w chwili kliknięcia: po zmianie konta zapis rzuca ZmianaKonta (#200).
- */
-export async function zapiszWpis(tabela, pola, id = null, autor = undefined) {
-  const household_id = await getHouseholdId(autor);
-  const zapisane = wynik(await (id
-    ? TABELE[tabela]().update(pola).eq('id', id).eq('household_id', household_id).select('id')
-    : TABELE[tabela]().insert({ ...pola, household_id }).select('id')));
+// `autor` to zalogowany w chwili kliknięcia: po zmianie konta zapis rzuca ZmianaKonta (#200).
+
+async function zmien(tabela, id, zmiany, warunki, household_id) {
+  let zapytanie = TABELE[tabela]().update(zmiany).eq('id', id).eq('household_id', household_id);
+  for (const [pole, wartosc] of Object.entries(warunki)) {
+    zapytanie = wartosc === null ? zapytanie.is(pole, null) : zapytanie.eq(pole, wartosc);
+  }
   // Zmiana wpisu usuniętego na innym urządzeniu nie jest w bazie błędem.
-  if (!zapisane.length) throw Object.assign(new Error('Wpis już nie istnieje'), { code: 'BRAK_WPISU' });
+  if (wynik(await zapytanie.select('id')).length) return;
+  throw Object.keys(warunki).length
+    ? Object.assign(new Error('Wpis zmieniono albo usunięto'), { code: 'ZMIENIONY_OBOK' })
+    : Object.assign(new Error('Wpis już nie istnieje'), { code: 'BRAK_WPISU' });
+}
+
+/**
+ * Zmienia podane pola wpisu (#233). `warunki`: pola, których nie zmieniamy, ale od
+ * których zależy poprawność zmiany; gdy mają w bazie inną wartość, nic się nie
+ * zapisuje i leci ZMIENIONY_OBOK.
+ */
+export async function zmienWpis(tabela, id, zmiany, { warunki = {}, autor } = {}) {
+  await zmien(tabela, id, zmiany, warunki, await getHouseholdId(autor));
+}
+
+/**
+ * Dodaje wpis pod `id` nadanym przez formularz. `poprawki` podaje się, gdy wynik
+ * którejś wcześniejszej próby z tym samym `id` jest nieznany (#251, #235): to pola
+ * zmienione od tamtych prób, `{}` = żadne. Jeśli tamta próba się zapisała,
+ * zmieniamy tylko je. Sam kod 23505 nie wystarcza: daje go też cudzy numer
+ * faktury, a przy złej wartości baza w ogóle nie dochodzi do sprawdzenia `id`.
+ * `zapisanaWczesniejsza` w błędzie: w bazie jest wpis bez tych poprawek.
+ */
+export async function dodajWpis(tabela, id, pola, { poprawki = null, warunki = {}, autor } = {}) {
+  const household_id = await getHouseholdId(autor);
+  const { error } = await TABELE[tabela]().insert({ ...pola, id, household_id }).select('id');
+  if (!error) return;
+  if (!poprawki || !/^2[23]/.test(error.code ?? '')) handleAuthError(error);
+
+  const zapisany = wynik(await TABELE[tabela]().select('id').eq('id', id).eq('household_id', household_id));
+  if (!zapisany.length) throw error;
+  if (!/^23(505|P01)$/.test(error.code)) throw Object.assign(error, { zapisanaWczesniejsza: true });
+  if (!Object.keys(poprawki).length) return;
+  try {
+    await zmien(tabela, id, poprawki, warunki, household_id);
+  } catch (err) {
+    throw err.code === 'BRAK_WPISU' ? err : Object.assign(err, { zapisanaWczesniejsza: true });
+  }
 }
 
 export async function usunWpis(tabela, id, autor = undefined) {

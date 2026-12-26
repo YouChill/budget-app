@@ -35,23 +35,36 @@ function Pole({ pole, wartosc, onZmiana }) {
 
 // Kody PostgreSQL: 22xxx – wartość spoza zakresu lub formatu, 23514 – warunek tabeli.
 const odrzucone = (err) => err instanceof RangeError || /^(22...|23514)$/.test(err?.code ?? '');
-const nieaktualnaLista = (err) => ['23505', 'BRAK_WPISU', LIMIT_CZASU].includes(err?.code);
+// Zerwane połączenie i odpowiedź bramki nie mają kodu: zapis mógł dotrzeć albo nie.
+const wynikNieznany = (err) => err?.code === LIMIT_CZASU || (!err?.code && !err?.brakSesji && !(err instanceof RangeError));
+const nieaktualnaLista = (err) => wynikNieznany(err) || err.zapisanaWczesniejsza
+  || ['23505', '23514', 'BRAK_WPISU', 'ZMIENIONY_OBOK'].includes(err.code);
 
 const KOMUNIKATY = {
   BRAK_WPISU: 'Tego wpisu już nie ma. Mógł zostać usunięty na innym urządzeniu.',
-  [LIMIT_CZASU]: 'Serwer nie odpowiedział na czas i nie wiadomo, czy zmiana dotarła. Zanim spróbujesz ponownie, sprawdź listę.',
+  ZMIENIONY_OBOK: 'Ten wpis zmieniono albo usunięto na innym urządzeniu. Zamknij okno i otwórz go z listy jeszcze raz.',
+  [LIMIT_CZASU]: 'Serwer nie odpowiedział na czas i nie wiadomo, czy zmiana dotarła. Możesz bezpiecznie spróbować ponownie.',
 };
+
+const naWartosc = ({ typ, cena }, tekst) => (typ === 'liczba' ? liczbaZPola(tekst, { cena }) : tekst.trim() || null);
 
 /**
  * Dodawanie, edycja i usuwanie wpisu. `pola`: [{ nazwa, etykieta, typ, opcje,
  * wymagane, pomoc, ujemna, cena }]; `sprawdz(wartosci)` zwraca komunikat błędu albo null;
- * `doBazy(wartosci)` zamienia wartości na kolumny; `bledy`: kod błędu bazy → komunikat
- * albo funkcja wartości. `onZmiana` odświeża listę, `fokusPoUsunieciu` to ref przycisku.
+ * `doBazy(wartosci)` zamienia wartości na kolumny o tych samych nazwach; `bledy`: kod błędu bazy → komunikat
+ * albo funkcja wartości; `para`: dwa pola, których wspólnej reguły nie pilnuje
+ * baza, więc zmiana jednego zapisze się tylko przy znanej wartości drugiego. `onZmiana` odświeża listę, `fokusPoUsunieciu` to ref przycisku.
  */
-export default function FormularzWpisu({ tabela, tytul, id = null, poczatkowe, pola, sprawdz, doBazy = (w) => w, bledy = {}, onZamknij, onZmiana, fokusPoUsunieciu }) {
+export default function FormularzWpisu({ tabela, tytul, id = null, poczatkowe, pola, sprawdz, doBazy = (w) => w, bledy = {}, para = [], onZamknij, onZmiana, fokusPoUsunieciu }) {
   const { addToast } = useToast();
   const [naStarcie] = useState(() => Object.fromEntries(pola.map(p => [p.nazwa, doPola(poczatkowe[p.nazwa], p.typ)])));
   const [teksty, setTeksty] = useState(naStarcie);
+  // Id nowego wpisu jest stałe, dopóki okno jest otwarte: ponowiony zapis nie doda go drugi raz (#251).
+  const [noweId] = useState(() => (id ? null : crypto.randomUUID()));
+  // Wartości, które mogą być w bazie: z chwili otwarcia i z prób o nieznanym wyniku.
+  // Wysyłamy pola różne od którejkolwiek z nich (#233), także przywrócone po takiej próbie.
+  const mozliweRef = useRef(null);
+  mozliweRef.current ??= id ? [Object.fromEntries(pola.map(p => [p.nazwa, naWartosc(p, naStarcie[p.nazwa])]))] : [];
   const [blad, setBlad] = useState(null);
   const [trwa, setTrwa] = useState(false);
   const [pytaOUsuniecie, setPytaOUsuniecie] = useState(false);
@@ -75,11 +88,19 @@ export default function FormularzWpisu({ tabela, tytul, id = null, poczatkowe, p
     onZamknij();
   };
 
-  const komunikat = (err, wartosci) => {
+  const opisBledu = (err, wartosci) => {
     const wlasny = bledy[err?.code];
     if (wlasny) return typeof wlasny === 'function' ? wlasny(wartosci) : wlasny;
-    if (odrzucone(err)) return 'Baza odrzuciła te wartości. Sprawdź daty i liczby.';
+    if (odrzucone(err)) {
+      return `Baza odrzuciła te wartości. Sprawdź daty i liczby.${id && err.code === '23514'
+        ? ' Wpis mógł się też zmienić na innym urządzeniu: wtedy zamknij okno i otwórz go z listy jeszcze raz.' : ''}`;
+    }
     return KOMUNIKATY[err?.code] ?? `Nie udało się zapisać. ${radaPoBledzie(err)}`;
+  };
+  const komunikat = (err, wartosci) => {
+    // Z zamkniętego okna nie da się ponowić, a nowe miałoby inne id.
+    if (!otwartyRef.current && wynikNieznany(err)) return 'Połączenie zostało przerwane i nie wiadomo, czy zmiana dotarła. Sprawdź listę.';
+    return `${opisBledu(err, wartosci)}${err.zapisanaWczesniejsza ? ' Zapisana jest wcześniejsza wersja tego wpisu, bez ostatnich poprawek.' : ''}`;
   };
 
   const wykonaj = async (operacja, potwierdzenie, wartosci) => {
@@ -90,6 +111,7 @@ export default function FormularzWpisu({ tabela, tytul, id = null, poczatkowe, p
       await operacja(autor);
     } catch (err) {
       logger.warn('Prad', `Nie udało się zapisać: ${tabela}`, err);
+      if (wartosci && wynikNieznany(err)) mozliweRef.current.push(wartosci);
       if (biezacyUzytkownik() !== autor) return; // komunikat zobaczyłby ktoś inny
       if (nieaktualnaLista(err)) onZmiana();
       if (otwartyRef.current) {
@@ -110,22 +132,34 @@ export default function FormularzWpisu({ tabela, tytul, id = null, poczatkowe, p
   const zapisz = (e) => {
     e.preventDefault();
     const wartosci = {};
-    for (const { nazwa, etykieta, typ, ujemna, cena, wymagane } of pola) {
+    for (const pole of pola) {
+      const { nazwa, etykieta, typ, ujemna, wymagane } = pole;
       const tekst = teksty[nazwa].trim();
       // Niedokończona data ma pustą wartość — bez tego zapisałaby się jako brak daty.
       if (e.currentTarget.elements[nazwa].validity.badInput) return setBlad(`Dokończ datę w polu „${etykieta}”.`);
       if (wymagane && tekst === '') return setBlad(`Uzupełnij pole „${etykieta}”.`);
       if (DATY[typ] && tekst && zlyRok(tekst)) return setBlad(`W polu „${etykieta}” podaj datę z lat 2000–2100.`);
-      wartosci[nazwa] = typ === 'liczba' ? liczbaZPola(tekst, { cena }) : tekst || null;
+      wartosci[nazwa] = naWartosc(pole, tekst);
       if (Number.isNaN(wartosci[nazwa])) return setBlad(`W polu „${etykieta}” wpisz liczbę, np. 1234,56.`);
       if (typ === 'liczba' && !ujemna && wartosci[nazwa] < 0) return setBlad(`Pole „${etykieta}” nie może być ujemne.`);
     }
     const problem = sprawdz?.(wartosci);
     if (problem) return setBlad(problem);
-    // Przy edycji nietknięte daty zostają w bazie takie, jakie były (np. z sekundami).
-    const nietkniete = id ? pola.filter(p => DATY[p.typ] && teksty[p.nazwa] === naStarcie[p.nazwa]).map(p => p.nazwa) : [];
-    const rekord = () => Object.fromEntries(Object.entries(doBazy(wartosci)).filter(([nazwa]) => !nietkniete.includes(nazwa)));
-    return wykonaj((autor) => api.zapiszWpis(tabela, rekord(), id, autor), id ? 'Zmiany zapisane' : 'Wpis dodany', wartosci);
+
+    const zmienione = pola.map(p => p.nazwa).filter(n => mozliweRef.current.some(w => w[n] !== wartosci[n]));
+    if (id && !zmienione.length) {
+      addToast('Nic nie zmieniono', 'info');
+      return onZamknij();
+    }
+    const wybierz = (rekord, nazwy) => Object.fromEntries(nazwy.map(n => [n, rekord[n]]));
+    return wykonaj((autor) => {
+      const rekord = doBazy(wartosci);
+      const zmiany = wybierz(rekord, zmienione);
+      const warunki = wybierz(rekord, para.some(n => zmienione.includes(n)) ? para.filter(n => !zmienione.includes(n)) : []);
+      return id
+        ? api.zmienWpis(tabela, id, zmiany, { warunki, autor })
+        : api.dodajWpis(tabela, noweId, rekord, { poprawki: mozliweRef.current.length ? zmiany : null, warunki, autor });
+    }, id ? 'Zmiany zapisane' : 'Wpis dodany', wartosci);
   };
 
   const usun = () => {
