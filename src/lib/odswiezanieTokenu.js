@@ -8,6 +8,11 @@ import { naCzasZapisu } from './niezapisane';
 // Dlatego startowe odświeżenie czeka na serwer tutaj: dla biblioteki to jedno
 // długie żądanie. Aplikacja otwiera się w tym czasie z zapisanej sesji, w stanie
 // „bez tokenu”, który znaczy to samo co brak sieci.
+//
+// Od auth-js zależą tu trzy rzeczy: próg MARGINES_MS, odrzucanie wyniku
+// odświeżenia, gdy zapisana sesja zmieniła się w trakcie (commit guard), oraz
+// ponawianie tylko błędów sieci. Pilnuje ich AuthContext.startBezSieci.test.jsx
+// na prawdziwej bibliotece; po jej aktualizacji to te testy mówią, czy nadal działa.
 
 const S = 1000;
 const MARGINES_MS = 90 * S; // EXPIRY_MARGIN_MS w auth-js: wcześniej odświeża
@@ -16,6 +21,7 @@ const LIMIT_MS = 30 * S;
 const ODSTEP_MS = 2 * S; // 2 s, 4 s, 8 s… najwyżej minuta
 const MAX_ODSTEP_MS = 60 * S;
 const CISZA_MS = 60 * S; // po 429 niczego nie wysyłamy
+const BLOKADA = 'odswiezanie_tokenu';
 
 let klucz = null; // gdzie auth-js trzyma sesję
 let start = false; // startowe odświeżenie jeszcze się nie skończyło
@@ -108,16 +114,62 @@ async function wyslij(adres, opcje, limit) {
   const tresc = await trescOdpowiedzi(odpowiedz);
   if (odpowiedz.ok && tresc?.access_token && tresc.refresh_token) return zWaznosciaUrzadzenia(odpowiedz);
   if (czyOdmowa(odpowiedz.status, tresc)) {
-    if (zapisanaSesja()?.refresh_token === tokenZadania(opcje)) odrzucona = true;
+    if (czyZapisany(tokenZadania(opcje))) odrzucona = true;
     return odpowiedz;
   }
   if (odpowiedz.status === 429) ciszaDo = performance.now() + CISZA_MS;
   throw new Error(`Serwer logowania nie odświeżył tokenu (HTTP ${odpowiedz.status})`);
 }
 
+const czyZapisany = (token) => zapisanaSesja()?.refresh_token === token;
+
+// Wylogowanie albo sesja z innej karty. auth-js odrzuca wynik odświeżenia, gdy
+// zapisana sesja zmieniła się w trakcie (commit guard): nie zapisze tego ani
+// nikogo nie wyloguje. Błąd ponawiałby, blokując w tym czasie signOut().
+const porzucone = () =>
+  json({ access_token: 'porzucone', refresh_token: 'porzucone', token_type: 'bearer', expires_in: 1 });
+
+/**
+ * Jedna karta naraz. Auth przyjmuje zużyty token tylko wtedy, gdy jest rodzicem
+ * aktywnego (ponowienie po zgubionej odpowiedzi, bez limitu czasu); starszy
+ * kończy całą sesję (supabase.com/docs/guides/auth/sessions). Zwraca null, gdy
+ * token odświeżyła już inna karta. Karta uśpiona z blokadą wstrzymuje najwyżej
+ * na `limit`.
+ */
+function pojedynczo(token, limit, sygnal, wykonaj) {
+  if (!navigator.locks) return wykonaj();
+  return new Promise((ok, zle) => {
+    const rezygnacja = new AbortController();
+    let maBlokade = false;
+    let zaDlugo = false;
+    const zegar = setTimeout(() => { zaDlugo = true; rezygnacja.abort(); }, limit);
+    const przerwij = () => rezygnacja.abort();
+    sygnal?.addEventListener('abort', przerwij);
+    navigator.locks.request(BLOKADA, { signal: rezygnacja.signal }, async () => {
+      maBlokade = true;
+      clearTimeout(zegar);
+      if (!czyZapisany(token)) return ok(null);
+      ok(await wykonaj());
+      // auth-js zapisuje sesję dopiero po naszej odpowiedzi: następna karta ma już zobaczyć nową.
+      for (let i = 0; i < 50 && czyZapisany(token); i++) await new Promise(r => setTimeout(r, 20));
+      await new Promise(r => setTimeout(r, 50));
+    }).catch((err) => {
+      if (zaDlugo && !maBlokade) ok(wykonaj());
+      else zle(err);
+    }).finally(() => {
+      clearTimeout(zegar);
+      sygnal?.removeEventListener('abort', przerwij);
+    });
+  });
+}
+
 /** `fetch` dla żądania odświeżenia tokenu (fetchSupabase). */
 export async function odswiezToken(adres, opcje) {
-  if (!start) return wyslij(adres, opcje, LIMIT_MS);
+  if (!start) {
+    const token = tokenZadania(opcje);
+    const wykonaj = () => wyslij(adres, opcje, LIMIT_MS);
+    return czyZapisany(token) ? await pojedynczo(token, LIMIT_MS, null, wykonaj) ?? porzucone() : wykonaj();
+  }
   try {
     return await czekajNaSerwer(adres, opcje);
   } finally {
@@ -127,7 +179,7 @@ export async function odswiezToken(adres, opcje) {
 
 async function czekajNaSerwer(adres, opcje) {
   const token = tokenZadania(opcje);
-  const aktualna = () => zapisanaSesja()?.refresh_token === token;
+  const aktualna = () => czyZapisany(token);
   if (!aktualna()) throw new Error('Sesja zmieniła się przed odświeżeniem tokenu');
 
   let proba = 0;
@@ -182,7 +234,9 @@ async function czekajNaSerwer(adres, opcje) {
         przerwanie = new AbortController();
         ostatnia = performance.now();
         try {
-          return await wyslij(adres, { ...opcje, signal: przerwanie.signal }, LIMIT_PROBY_MS);
+          const { signal } = przerwanie;
+          const odpowiedz = await pojedynczo(token, LIMIT_PROBY_MS, signal, () => wyslij(adres, { ...opcje, signal }, LIMIT_PROBY_MS));
+          if (odpowiedz) return odpowiedz;
         } catch {
           // serwer nie odpowiedział: spróbujemy później
         } finally {
@@ -193,10 +247,7 @@ async function czekajNaSerwer(adres, opcje) {
       await przerwa(odRazu ? 0 : Math.min(ODSTEP_MS * 2 ** proba++, MAX_ODSTEP_MS));
       odRazu = false;
     }
-    // Wylogowanie albo sesja z innej karty. auth-js odrzuca wynik odświeżenia,
-    // gdy zapisana sesja zmieniła się w trakcie (commit guard): nie zapisze tego
-    // ani nikogo nie wyloguje. Błąd ponawiałby, blokując w tym czasie signOut().
-    return json({ access_token: 'porzucone', refresh_token: 'porzucone', token_type: 'bearer', expires_in: 1 });
+    return porzucone();
   } finally {
     nasluch.abort();
     obudz = () => {};

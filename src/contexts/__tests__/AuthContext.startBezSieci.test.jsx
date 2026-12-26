@@ -260,6 +260,130 @@ describe('odpowiedź serwera', () => {
   });
 });
 
+// Reguły ponownego użycia z dokumentacji Supabase (User sessions): zużyty token
+// działa, dopóki jest rodzicem aktywnego; starszy kończy całą sesję.
+describe('ponowne użycie tokenu', () => {
+  const serwerZRotacja = () => {
+    let aktywny = 1;
+    let koniec = false;
+    const stan = { zgub: 0 };
+    serwer.mockImplementation(async (_, { body }) => {
+      const nr = Number(JSON.parse(body).refresh_token.split('-')[2]);
+      if (koniec || nr < aktywny - 1) { koniec = true; return ODMOWA(); }
+      if (nr === aktywny) aktywny++;
+      if (stan.zgub-- > 0) throw new TypeError('Failed to fetch');
+      return odp(200, sesja('A', 3600, aktywny));
+    });
+    return stan;
+  };
+
+  it('odpowiedź zginęła kilka razy, potem tydzień bez sieci: sesja wraca bez logowania', async () => {
+    serwerZRotacja().zgub = 3;
+    await start();
+    await minie(7000);
+    sieci(false);
+    await minie(7 * 86400_000);
+    expect(odswiezen()).toBe(3);
+    sieci(true);
+    await minie(10);
+    widac('A online');
+    expect(zapisana().refresh_token).toBe('r-A-2');
+  });
+
+  it('to samo w działającej aplikacji', async () => {
+    zapisz(sesja('A'));
+    await start();
+    await minie(10);
+    serwerZRotacja().zgub = 1;
+    await minie(3600_000);
+    widac('A online');
+    expect(zapisana().refresh_token).toBe('r-A-2');
+  });
+});
+
+describe('blokada między kartami', () => {
+  let zwolnij, prosby;
+  // Blokadę ma inna karta, dopóki test jej nie zwolni.
+  beforeEach(() => {
+    prosby = 0;
+    const cudza = new Promise(ok => { zwolnij = ok; });
+    navigator.locks = {
+      request: (_, { signal }, fn) => {
+        prosby++;
+        return new Promise((ok, zle) => {
+          signal.addEventListener('abort', () => zle(signal.reason));
+          cudza.then(() => { if (!signal.aborted) ok(fn()); });
+        });
+      },
+    };
+    serwer.mockImplementation(async () => odp(200, sesja('A', 3600, 3)));
+  });
+  afterEach(() => { delete navigator.locks; });
+
+  it('start: token odświeżyła inna karta, ta nie wysyła starego', async () => {
+    await start();
+    await minie(1500);
+    widac('A offline');
+    zapisz(sesja('A', 3600, 2)); // zanim dotrze jakiekolwiek zdarzenie
+    zwolnij();
+    await minie(100);
+    widac('A online');
+    expect(prosby).toBe(1);
+    expect(serwer).not.toHaveBeenCalled();
+    expect(modul.biezacyToken()).toBe('t-A-2');
+  });
+
+  it('działająca aplikacja: tak samo', async () => {
+    zapisz(sesja('A', 300));
+    await start();
+    await minie(170_000);
+    expect(prosby).toBe(0);
+    await minie(20_000); // odświeża w 180. sekundzie
+    expect(prosby).toBe(1);
+    zapisz(sesja('A', 3600, 2));
+    zwolnij();
+    await minie(100);
+    expect(serwer).not.toHaveBeenCalled();
+    expect(await modul.api.potwierdzAutora('A')).toBe('t-A-2');
+    expect(zapisana().refresh_token).toBe('r-A-2');
+  });
+
+  it('karta, która zasnęła z blokadą, wstrzymuje najwyżej na limit próby', async () => {
+    await start();
+    await minie(14_000);
+    expect(serwer).not.toHaveBeenCalled();
+    await minie(2000);
+    widac('A online');
+  });
+
+  it('wylogowanie nie czeka na blokadę', async () => {
+    await start();
+    await minie(1500);
+    await act(() => auth.logout());
+    widac('logowanie');
+    zwolnij();
+    await minie(60_000);
+    expect(localStorage.length).toBe(0);
+  });
+});
+
+it('próg, od którego start czeka na nowy token, jest ten sam co w auth-js', async () => {
+  serwer.mockImplementation(wisi);
+  zapisz(sesja('A', 95));
+  await start();
+  await minie(1);
+  widac('A online'); // biblioteka oddała sesję, my na nic nie czekamy
+  expect(modul.sesjaBezTokenu()).toBeNull();
+
+  cleanup();
+  await modul.supabase.auth.dispose();
+  zapisz(sesja('A', 85));
+  await start();
+  await minie(1);
+  widac('ładowanie');
+  expect(modul.sesjaBezTokenu()).not.toBeNull();
+});
+
 describe('wylogowanie bez sieci', () => {
   it('kończy dostęp od razu i nic nie wysyła, także po powrocie sieci', async () => {
     onLine = false;
