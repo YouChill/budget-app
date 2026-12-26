@@ -1,154 +1,205 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { renderHook, waitFor, act } from '@testing-library/react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { renderHook, act } from '@testing-library/react';
 
-vi.mock('../../services/offlineQueue', () => ({
-  getQueuedOperations: vi.fn(),
-  processQueue: vi.fn(),
-}));
+// Prawdziwa kolejka w localStorage, zamockowane samo API.
+vi.mock('../../services/api', () => ({ processOfflineOperation: vi.fn() }));
 
-import { getQueuedOperations, processQueue } from '../../services/offlineQueue';
+import { processOfflineOperation } from '../../services/api';
+import { addToQueue, getQueuedOperations } from '../../services/offlineQueue';
 import { usePendingOperations } from '../usePendingOperations';
 
-describe('usePendingOperations', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    getQueuedOperations.mockReturnValue([]);
+const blad = (httpStatus) => Object.assign(new Error('x'), { httpStatus });
+const dodaj = (id, userId = 'u1') => addToQueue({ action: 'addTransakcja', userId, payload: { transakcja: { id } } });
+const zmien = (id) => addToQueue({ action: 'updateTransakcja', userId: 'u1', payload: { id, transakcja: {} } });
+const proby = () => processOfflineOperation.mock.calls.length;
+const mija = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+let ukryta;
+const pokazKarte = (widoczna) => act(async () => {
+  ukryta = !widoczna;
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(0);
+});
+
+const uruchom = async (poczatkowe = {}) => {
+  const onSynced = vi.fn().mockResolvedValue();
+  const addToast = vi.fn();
+  const hook = renderHook((p) => usePendingOperations({ onSynced, addToast, ...p }), {
+    initialProps: { isOffline: false, userId: 'u1', ...poczatkowe },
+  });
+  await mija(0);
+  return { ...hook, onSynced, addToast, stan: () => hook.result.current };
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.clearAllMocks();
+  localStorage.clear();
+  ukryta = false;
+  vi.spyOn(document, 'hidden', 'get').mockImplementation(() => ukryta);
+  processOfflineOperation.mockReset().mockResolvedValue({ success: true });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('kiedy rusza wysyłka', () => {
+  it('po zalogowaniu wysyła zaległe zmiany tylko tego użytkownika i odświeża dane', async () => {
+    dodaj('1'); dodaj('2'); dodaj('3', 'u2');
+    const { stan, onSynced, addToast, rerender } = await uruchom();
+    expect(proby()).toBe(2);
+    expect(stan()).toMatchObject({ pendingCount: 0, isSyncing: false });
+    expect(getQueuedOperations('u2')).toHaveLength(1);
+    expect(onSynced).toHaveBeenCalledTimes(1);
+    expect(addToast.mock.calls).toEqual([['Wysłano 2 zmiany']]);
+    rerender({ isOffline: false, userId: 'u1' });
+    await mija(60_000);
+    expect(proby()).toBe(2);
   });
 
-  it('zwraca początkową liczbę oczekujących operacji', () => {
-    getQueuedOperations.mockReturnValue([{}, {}, {}]);
-    const { result } = renderHook(() =>
-      usePendingOperations({ isOffline: false, onSynced: vi.fn(), addToast: vi.fn() })
-    );
-    expect(result.current.pendingCount).toBe(3);
-    expect(result.current.isSyncing).toBe(false);
+  it('offline tylko liczy; po powrocie sieci wysyła', async () => {
+    dodaj('1');
+    const { stan, rerender } = await uruchom({ isOffline: true });
+    await mija(60_000);
+    expect(proby()).toBe(0);
+    expect(stan().pendingCount).toBe(1);
+    rerender({ isOffline: false, userId: 'u1' });
+    await mija(0);
+    expect(proby()).toBe(1);
+    expect(stan().pendingCount).toBe(0);
   });
 
-  it('nie uruchamia sync gdy zawsze online (żadna zmiana offline→online)', async () => {
-    const { result } = renderHook(() =>
-      usePendingOperations({ isOffline: false, onSynced: vi.fn(), addToast: vi.fn() })
-    );
-    await new Promise(r => setTimeout(r, 0));
-    expect(processQueue).not.toHaveBeenCalled();
-    expect(result.current.isSyncing).toBe(false);
+  it('pusta kolejka po powrocie sieci: dane i tak się odświeżają', async () => {
+    const { rerender, onSynced } = await uruchom({ isOffline: true });
+    rerender({ isOffline: false, userId: 'u1' });
+    await mija(0);
+    expect(proby()).toBe(0);
+    expect(onSynced).toHaveBeenCalledTimes(1);
   });
 
-  it('uruchamia processQueue po zmianie offline→online z niepustą kolejką', async () => {
-    getQueuedOperations.mockReturnValue([{ id: 1 }, { id: 2 }]);
-    processQueue.mockImplementation(async () => {
-      getQueuedOperations.mockReturnValue([]); // wysłane znikają z kolejki
-      return { succeeded: 2, failed: 0 };
-    });
-    const onSynced = vi.fn().mockResolvedValue();
-    const addToast = vi.fn();
-
-    const { rerender, result } = renderHook(
-      ({ isOffline }) => usePendingOperations({ isOffline, onSynced, addToast }),
-      { initialProps: { isOffline: true } }
-    );
-
-    rerender({ isOffline: false });
-
-    await waitFor(() => {
-      expect(processQueue).toHaveBeenCalled();
-    });
-    await waitFor(() => {
-      expect(onSynced).toHaveBeenCalled();
-    });
-    expect(addToast).toHaveBeenCalledWith(expect.stringContaining('2'));
-    expect(result.current.pendingCount).toBe(0);
+  it('zmiana dopisana w trakcie wysyłki idzie zaraz po niej', async () => {
+    dodaj('1');
+    processOfflineOperation.mockImplementationOnce(async () => { zmien('1'); });
+    const { stan } = await uruchom();
+    await mija(1000);
+    expect(proby()).toBe(2);
+    expect(stan().pendingCount).toBe(0);
   });
 
-  it('pusta kolejka po powrocie online: bez sync, ale dane do odświeżenia', async () => {
-    const onSynced = vi.fn();
-    getQueuedOperations.mockReturnValue([]);
-    const { rerender } = renderHook(
-      ({ isOffline }) => usePendingOperations({ isOffline, onSynced, addToast: vi.fn() }),
-      { initialProps: { isOffline: true } }
-    );
-    rerender({ isOffline: false });
-    await new Promise(r => setTimeout(r, 10));
-    expect(processQueue).not.toHaveBeenCalled();
-    await waitFor(() => expect(onSynced).toHaveBeenCalledTimes(1));
-  });
-
-  it('wyświetla toast błędu gdy część operacji nie powiodła się', async () => {
-    getQueuedOperations.mockReturnValue([{ id: 1 }, { id: 2 }]);
-    processQueue.mockResolvedValue({ succeeded: 1, failed: 1 });
-    const addToast = vi.fn();
-
-    const { rerender } = renderHook(
-      ({ isOffline }) => usePendingOperations({ isOffline, onSynced: vi.fn(), addToast }),
-      { initialProps: { isOffline: true } }
-    );
-    rerender({ isOffline: false });
-
-    await waitFor(() => {
-      expect(addToast).toHaveBeenCalledWith(expect.stringContaining('1'), 'error');
-    });
-  });
-
-  it('refreshPendingCount aktualizuje licznik z aktualnego stanu kolejki', () => {
-    getQueuedOperations.mockReturnValue([]);
-    const { result } = renderHook(() =>
-      usePendingOperations({ isOffline: false, onSynced: vi.fn(), addToast: vi.fn() })
-    );
-    expect(result.current.pendingCount).toBe(0);
-    getQueuedOperations.mockReturnValue([{}, {}]);
-    act(() => {
-      result.current.refreshPendingCount();
-    });
-    expect(result.current.pendingCount).toBe(2);
-  });
-
-  it('po zalogowaniu (online) synchronizuje zaległe operacje tego użytkownika', async () => {
-    getQueuedOperations.mockReturnValue([{ id: 1 }]);
-    processQueue.mockResolvedValue({ succeeded: 1, failed: 0 });
-    const onSynced = vi.fn().mockResolvedValue();
-
-    const { rerender } = renderHook(
-      ({ userId }) => usePendingOperations({ isOffline: false, userId, onSynced, addToast: vi.fn() }),
-      { initialProps: { userId: undefined } }
-    );
-    expect(processQueue).not.toHaveBeenCalled();
-
-    rerender({ userId: 'user-1' });
-    await waitFor(() => expect(processQueue).toHaveBeenCalledWith('user-1', expect.anything()));
-    expect(getQueuedOperations).toHaveBeenCalledWith('user-1');
-    await waitFor(() => expect(onSynced).toHaveBeenCalled());
-
-    // ponowny render z tym samym użytkownikiem nie synchronizuje drugi raz
-    rerender({ userId: 'user-1' });
-    await new Promise(r => setTimeout(r, 10));
-    expect(processQueue).toHaveBeenCalledTimes(1);
-  });
-
-  it('licznik po wysyłce liczy to, co naprawdę zostało, także niewysłane przez brak sesji', async () => {
-    getQueuedOperations.mockReturnValue([{ id: 1 }, { id: 2 }, { id: 3 }]);
-    processQueue.mockImplementation(async () => {
-      getQueuedOperations.mockReturnValue([{ id: 2 }, { id: 3 }]); // przerwane po pierwszej
-      return { succeeded: 1, failed: 0, dropped: 0 };
-    });
-    const { result } = renderHook(() =>
-      usePendingOperations({ isOffline: false, userId: 'user-1', onSynced: vi.fn(), addToast: vi.fn() }));
-    await waitFor(() => expect(result.current.isSyncing).toBe(false));
-    await waitFor(() => expect(processQueue).toHaveBeenCalled());
-    await waitFor(() => expect(result.current.pendingCount).toBe(2));
-  });
-
-  it('po odmontowaniu (wylogowanie) każe przerwać wysyłkę i nie odświeża danych (#200)', async () => {
-    getQueuedOperations.mockReturnValue([{ id: 1 }]);
+  it('po odmontowaniu (wylogowanie) przerywa, nie odświeża i nie ponawia (#200)', async () => {
+    dodaj('1'); dodaj('2');
     let zwolnij;
-    processQueue.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
-    const onSynced = vi.fn();
-    const { unmount } = renderHook(() =>
-      usePendingOperations({ isOffline: false, userId: 'user-1', onSynced, addToast: vi.fn() }));
-    await waitFor(() => expect(processQueue).toHaveBeenCalled());
-    const { przerwij } = processQueue.mock.lastCall[1];
-    expect(przerwij()).toBe(false);
+    processOfflineOperation.mockReturnValueOnce(new Promise(ok => { zwolnij = ok; }));
+    const { unmount, onSynced } = await uruchom();
     unmount();
-    expect(przerwij()).toBe(true);
-    await act(async () => { zwolnij({ succeeded: 1, failed: 0 }); });
+    zwolnij();
+    await mija(600_000);
+    expect(proby()).toBe(1);
     expect(onSynced).not.toHaveBeenCalled();
+  });
+});
+
+describe('ponawianie', () => {
+  it('błąd przejściowy: 15 s, 30 s, 1 min… najwyżej co 5 min, bez powiadomień', async () => {
+    dodaj('1');
+    processOfflineOperation.mockRejectedValue(blad(503));
+    const { stan, addToast, onSynced } = await uruchom();
+    expect(proby()).toBe(1);
+    let ile = 1;
+    for (const s of [15, 30, 60, 120, 240, 300, 300]) {
+      await mija(s * 1000 - 1);
+      expect(proby()).toBe(ile);
+      await mija(1);
+      expect(proby()).toBe(++ile);
+    }
+    expect(stan().pendingCount).toBe(1);
+    expect(addToast).not.toHaveBeenCalled();
+    expect(onSynced).not.toHaveBeenCalled();
+
+    processOfflineOperation.mockResolvedValue({ success: true });
+    await mija(300_000);
+    expect(stan().pendingCount).toBe(0);
+    expect(onSynced).toHaveBeenCalledTimes(1);
+  });
+
+  it('odrzucona czeka na użytkownika; „Wyślij ponownie" próbuje też jej', async () => {
+    dodaj('1');
+    processOfflineOperation.mockRejectedValue(blad(400));
+    const { stan, addToast } = await uruchom();
+    await mija(3_600_000);
+    expect(proby()).toBe(1);
+    expect(stan().operacje).toEqual([expect.objectContaining({ blad: 'dane' })]);
+    expect(addToast).not.toHaveBeenCalled();
+    await act(async () => { await stan().wyslij({ reczna: true }); });
+    expect(proby()).toBe(2);
+    expect(addToast).toHaveBeenCalledWith(expect.stringContaining('Nie udało się wysłać zmiany (1)'), 'error');
+  });
+
+  it('w ukrytej karcie nie ponawia; rusza po powrocie do niej', async () => {
+    dodaj('1');
+    processOfflineOperation.mockRejectedValue(blad(0));
+    await uruchom();
+    await pokazKarte(false);
+    await mija(3_600_000);
+    expect(proby()).toBe(1);
+    await pokazKarte(true);
+    expect(proby()).toBe(2);
+  });
+
+  it('utrata sieci odwołuje ponowienie', async () => {
+    dodaj('1');
+    processOfflineOperation.mockRejectedValue(blad(0));
+    const { rerender } = await uruchom();
+    rerender({ isOffline: true, userId: 'u1' });
+    await mija(3_600_000);
+    expect(proby()).toBe(1);
+  });
+
+  it('wysyłka w toku: „Wyślij ponownie" nie zaczyna drugiej', async () => {
+    dodaj('1');
+    let zwolnij;
+    processOfflineOperation.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
+    const { stan } = await uruchom();
+    expect(stan().isSyncing).toBe(true);
+    await act(async () => { await stan().wyslij({ reczna: true }); });
+    expect(proby()).toBe(1);
+    await act(async () => { zwolnij(); });
+    expect(stan().isSyncing).toBe(false);
+  });
+
+  it('kolejka zmieniona w innej karcie: licznik od razu, wysyłka po odstępie', async () => {
+    const { stan } = await uruchom();
+    dodaj('1');
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'budget_offline_queue' })); });
+    expect(stan().pendingCount).toBe(1);
+    expect(proby()).toBe(0);
+    await mija(15_000);
+    expect(proby()).toBe(1);
+  });
+});
+
+describe('usuwanie z listy', () => {
+  it('usuwa, odświeża dane i wysyła to, co czekało za usuniętą', async () => {
+    zmien('1');
+    processOfflineOperation.mockRejectedValueOnce(blad(400));
+    const { stan, onSynced } = await uruchom();
+    zmien('1');
+    act(() => stan().refreshPendingCount());
+    expect(stan().pendingCount).toBe(2);
+    await act(async () => { await stan().usun(stan().operacje[0].id); });
+    await mija(0);
+    expect(proby()).toBe(2);
+    expect(stan().pendingCount).toBe(0);
+    expect(onSynced).toHaveBeenCalled();
+  });
+
+  it('w trakcie wysyłki odmawia', async () => {
+    dodaj('1');
+    processOfflineOperation.mockReturnValue(new Promise(() => {}));
+    const { stan, addToast } = await uruchom();
+    await act(async () => { expect(await stan().usun(stan().operacje[0].id)).toEqual([]); });
+    expect(stan().pendingCount).toBe(1);
+    expect(addToast).toHaveBeenCalledWith('Trwa wysyłanie. Spróbuj usunąć za chwilę.', 'error');
   });
 });

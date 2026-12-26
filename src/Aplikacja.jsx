@@ -2,6 +2,7 @@ import { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, laz
 import { Navigate, Route, Routes, useBlocker, useLocation, useMatch, useNavigate, useNavigationType } from 'react-router';
 import ConfirmDialog from './components/ConfirmDialog';
 import OfflineBanner from './components/OfflineBanner';
+import NiewyslaneZmiany from './components/NiewyslaneZmiany';
 import AppHeader from './components/AppHeader';
 import SummaryCard from './components/SummaryCard';
 import TransactionForm from './components/TransactionForm';
@@ -17,7 +18,7 @@ import { useAvailableYears } from './hooks/useAvailableYears';
 import { usePendingOperations } from './hooks/usePendingOperations';
 import { useMonthlyData } from './hooks/useMonthlyData';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
-import { useTransactionActions } from './hooks/useTransactionActions';
+import { cofnijUsuniete, useTransactionActions } from './hooks/useTransactionActions';
 import { useTransactionFilters } from './hooks/useTransactionFilters';
 import { useKolejkaLicznik } from './hooks/useKolejkaLicznik';
 import {
@@ -187,13 +188,25 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
 
   const availableYears = useAvailableYears({ enabled: !isOffline });
 
-  // Offline queue: licznik + auto-sync przy powrocie online
-  const { pendingCount, isSyncing, refreshPendingCount } = usePendingOperations({
+  // Niewysłane zmiany: pasek, lista i wysyłka (sama po powrocie sieci).
+  // Po wysyłce widok Rok montuje się od nowa, bo sam nie pobiera danych ponownie.
+  const [pokazNiewyslane, setPokazNiewyslane] = useState(false);
+  const [wersjaRoku, setWersjaRoku] = useState(0);
+  const { operacje: niewyslane, pendingCount, isSyncing, refreshPendingCount, wyslij, usun } = usePendingOperations({
     isOffline,
     userId: user?.id,
-    onSynced: () => fetchData(!slownikiGotowe),
+    onSynced: () => {
+      setWersjaRoku(w => w + 1);
+      return fetchData(!slownikiGotowe);
+    },
     addToast,
   });
+  const usunNiewyslana = async (id) => {
+    const usuniete = await usun(id);
+    if (isOffline && usuniete.length > 0) {
+      setTransakcje(cofnijUsuniete(transakcje, usuniete, getQueuedOperations(user?.id), currentPeriod));
+    }
+  };
 
   // Real-time: zmiany z innych urządzeń/domowników odświeżają bieżący miesiąc
   useRealtimeSync({ user, isOffline, onChange: () => fetchData(false) });
@@ -205,6 +218,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     setTransakcje,
     refresh: fetchData,
     refreshPendingCount,
+    wyslijKolejke: wyslij,
     addToast,
   });
 
@@ -382,13 +396,19 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
         {/* Baner i nagłówek przyklejone razem — bezpieczny obszar u góry
             (wcięcie iPhone'a) należy do tego, co jest najwyżej. */}
         <div className="sticky top-0 z-30">
-          <OfflineBanner isOffline={isOffline} pendingCount={pendingCount} isSyncing={isSyncing} />
+          <OfflineBanner
+            isOffline={isOffline}
+            pendingCount={pendingCount}
+            isSyncing={isSyncing}
+            onPokaz={() => setPokazNiewyslane(true)}
+            onWyslij={() => wyslij({ reczna: true })}
+          />
           <AppHeader
             tytul={tytul}
             modul={modul?.etykieta}
             widok={widok?.id}
             tytulRef={tytulRef}
-            podBanerem={isOffline || isSyncing}
+            podBanerem={isOffline || pendingCount > 0}
             currentPeriod={currentPeriod}
             isCurrentMonth={isCurrentMonth}
             onChangeMonth={przesunMiesiac}
@@ -422,7 +442,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
               <Route
                 path={`${ROK}/:okres?`}
                 element={rokZAdresu
-                  ? <YearlySummary year={selectedYear} />
+                  ? <YearlySummary key={wersjaRoku} year={selectedYear} />
                   : <Navigate to={adresPozycji(POZYCJA.rok, okresy)} replace />}
               />
               <Route
@@ -504,6 +524,17 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
             deleteTransaction(id);
           }}
           onCancel={() => setConfirmDeleteId(null)}
+        />
+      )}
+
+      {pokazNiewyslane && (
+        <NiewyslaneZmiany
+          operacje={niewyslane}
+          isOffline={isOffline}
+          isSyncing={isSyncing}
+          onWyslij={() => wyslij({ reczna: true })}
+          onUsun={usunNiewyslana}
+          onClose={() => setPokazNiewyslane(false)}
         />
       )}
 

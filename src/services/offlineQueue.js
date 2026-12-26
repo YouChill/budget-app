@@ -1,20 +1,37 @@
 import { processOfflineOperation } from './api';
+import { czyOdrzucona, przyczynaBledu } from '../lib/bledyWysylki';
 import { logger } from '../utils/logger';
 
-const QUEUE_KEY = 'budget_offline_queue';
+export const QUEUE_KEY = 'budget_offline_queue';
 const VALID_ACTIONS = ['addTransakcja', 'updateTransakcja', 'deleteTransakcja'];
 
+// Czego nie dało się zapisać w localStorage po wysyłce: co już dotarło i nowe
+// pola wpisów. Kolejka na dysku zostaje nietknięta, a do końca tej sesji strony
+// nie wysyłamy tego samego drugi raz.
+const wyslane = new Set();
+const poprawki = new Map();
+
 function getQueue() {
+  let queue;
   try {
-    return JSON.parse(localStorage.getItem(QUEUE_KEY)) || [];
+    queue = JSON.parse(localStorage.getItem(QUEUE_KEY)) || [];
   } catch {
     return [];
   }
+  if (wyslane.size === 0 && poprawki.size === 0) return queue;
+  return queue
+    .filter(op => !wyslane.has(op.id))
+    .map(op => (poprawki.has(op.id) ? { ...op, ...poprawki.get(op.id) } : op));
 }
 
+// `queue` pochodzi zawsze z getQueue(), więc udany zapis obejmuje też to, co
+// dotąd było tylko w pamięci.
 function saveQueue(queue) {
   try {
-    localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+    if (queue.length > 0) localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+    else localStorage.removeItem(QUEUE_KEY);
+    wyslane.clear();
+    poprawki.clear();
   } catch (err) {
     if (err?.name === 'QuotaExceededError' || err?.code === 22) {
       logger.error('OfflineQueue', 'localStorage pełne — nie można zapisać kolejki offline', err);
@@ -55,93 +72,153 @@ export function getQueuedOperations(userId) {
   return getQueue().filter(op => belongsTo(op, userId));
 }
 
-export function clearQueue() {
-  localStorage.removeItem(QUEUE_KEY);
-}
-
 /** Usuwa niewysłane operacje użytkownika (wylogowanie); wpisy innych kont zostają. */
 export function usunOperacjeUzytkownika(userId) {
-  const reszta = getQueue().filter(op => !belongsTo(op, userId));
-  if (reszta.length > 0) saveQueue(reszta);
-  else clearQueue();
+  saveQueue(getQueue().filter(op => !belongsTo(op, userId)));
 }
 
-export function removeFromQueue(operationId) {
-  const queue = getQueue().filter(op => op.id !== operationId);
-  saveQueue(queue);
-  return queue;
+/** Transakcja, której dotyczy operacja (stare dodania bez id są same dla siebie). */
+export const kluczTransakcji = (op) => op.payload?.id ?? op.payload?.transakcja?.id ?? op.id;
+
+/** Czy na wysłanie czeka już jakaś zmiana tej transakcji. */
+export function czekaZmiana(userId, idTransakcji) {
+  return getQueuedOperations(userId).some(op => kluczTransakcji(op) === idTransakcji);
 }
 
-// Maksymalna liczba prób synchronizacji jednej operacji. Po jej przekroczeniu
-// operacja jest porzucana, aby trwale błędny wpis nie blokował kolejki w
-// nieskończoność.
-const MAX_ATTEMPTS = 3;
+function usunWyslana(id) {
+  try {
+    saveQueue(getQueue().filter(op => op.id !== id));
+  } catch {
+    wyslane.add(id);
+  }
+}
+
+function popraw(id, pola) {
+  try {
+    saveQueue(getQueue().map(op => (op.id === id ? { ...op, ...pola } : op)));
+  } catch {
+    poprawki.set(id, { ...poprawki.get(id), ...pola });
+  }
+}
+
+// Jedna wysyłka naraz, także między kartami (Web Locks). Blokada przeglądarki
+// znika razem z kartą, więc zamknięta w trakcie nie zatrzyma pozostałych.
+export const ZAJETA = Symbol('kolejka zajęta');
+let wToku = false;
+async function zBlokada(fn) {
+  if (wToku) return ZAJETA;
+  wToku = true;
+  try {
+    if (!navigator.locks) return await fn();
+    return await navigator.locks.request(QUEUE_KEY, { ifAvailable: true }, blokada => (blokada ? fn() : ZAJETA));
+  } finally {
+    wToku = false;
+  }
+}
 
 /**
- * Process all queued operations of `userId` sequentially via Supabase API.
- *
- * Operacje zakończone sukcesem są usuwane z kolejki. Operacje, które się nie
- * powiodły (np. chwilowy błąd sieci), pozostają w kolejce z inkrementowanym
- * licznikiem prób i zostaną ponowione przy następnej synchronizacji — dzięki
- * temu nie tracimy danych użytkownika po nieudanym flushu. Dopiero po
- * MAX_ATTEMPTS nieudanych prób wpis jest porzucany.
+ * Usuwa zmianę na życzenie użytkownika. Dodanie zabiera ze sobą późniejsze
+ * zmiany tej samej transakcji: bez niej nie mają czego zmieniać. Zwraca usunięte
+ * operacje albo ZAJETA, gdy trwa wysyłka (zmiana mogłaby właśnie docierać).
+ */
+export function usunZmiane(operationId, userId) {
+  return zBlokada(async () => {
+    const queue = getQueue();
+    const cel = queue.find(op => op.id === operationId && belongsTo(op, userId));
+    if (!cel) return [];
+    const taSama = queue.filter(op => belongsTo(op, userId) && kluczTransakcji(op) === kluczTransakcji(cel));
+    const usuwane = cel.action === 'addTransakcja' ? taSama : [cel];
+    // Następna zmiana liczyła stan „przed" od usuwanej.
+    const nastepna = taSama[taSama.indexOf(cel) + 1];
+    saveQueue(queue
+      .filter(op => !usuwane.includes(op))
+      .map(op => (op === nastepna && cel.przed ? { ...op, przed: cel.przed } : op)));
+    return usuwane;
+  });
+}
+
+// Zmiany pogrupowane po transakcji: w grupie idą po kolei, a błąd zatrzymuje
+// tylko ją. Najpierw te, które najrzadziej zawodziły, żeby jedna wadliwa nie
+// zabierała miejsca pozostałym, gdy wysyłka kończy się wcześniej.
+function grupyDoWyslania(userId, wszystkie) {
+  const grupy = new Map();
+  for (const op of getQueuedOperations(userId)) {
+    const klucz = kluczTransakcji(op);
+    if (!grupy.has(klucz)) grupy.set(klucz, []);
+    grupy.get(klucz).push(op);
+  }
+  return [...grupy.values()]
+    .filter(([pierwsza]) => wszystkie || !czyOdrzucona(pierwsza))
+    .sort(([a], [b]) => (a.attempts || 0) - (b.attempts || 0));
+}
+
+/** Czy jest co wysyłać. Bez `wszystkie` odrzucone (i czekające za nimi) się nie liczą. */
+export const saDoWyslania = (userId, { wszystkie = false } = {}) =>
+  grupyDoWyslania(userId, wszystkie).length > 0;
+
+// Tyle błędów serwera pod rząd kończy wysyłkę — reszta spróbuje następnym razem.
+const LIMIT_BLEDOW_SERWERA = 3;
+
+/**
+ * Wysyła po kolei operacje użytkownika. Udane znikają z kolejki od razu, po
+ * jednej. Nieudane zostają z przyczyną (`blad`): kolejka nigdy nie usuwa zmiany,
+ * która nie dotarła (#240). Odrzucone przez serwer próbuje ponownie tylko
+ * z `wszystkie` („Wyślij ponownie").
  *
  * `przerwij()` sprawdzane jest przed każdą operacją: po wylogowaniu household_id
  * wyznaczałoby już inne konto, więc pozostałych nie wysyłamy (#200).
  *
- * Returns { succeeded: number, failed: number, dropped: number, errors: string[] }
+ * Zwraca { succeeded, failed, ponowic, zajeta }; `ponowic` = coś zawiodło
+ * przejściowo i trzeba odczekać, `zajeta` = wysyła inna karta.
  */
-export async function processQueue(userId, { przerwij = () => false } = {}) {
-  const queue = getQueue();
-  if (queue.length === 0) return { succeeded: 0, failed: 0, dropped: 0, errors: [] };
+export async function processQueue(userId, { przerwij = () => false, wszystkie = false, poKazdej } = {}) {
+  const wynik = { succeeded: 0, failed: 0, ponowic: false, zajeta: false };
 
-  let succeeded = 0;
-  let failed = 0;
-  let dropped = 0;
-  const errors = [];
-  const wyslane = new Set(); // udane i porzucone — do usunięcia z kolejki
-  const proby = new Map();
-
-  for (const op of queue) {
-    // Operacje innego konta zostają nietknięte — household_id wyznaczany jest
-    // z zalogowanego użytkownika, więc wysłanie ich teraz zapisałoby cudze
-    // transakcje do bieżącego gospodarstwa.
-    if (!belongsTo(op, userId)) continue;
-    if (przerwij()) break;
-    try {
-      await processOfflineOperation(op, op.userId || userId);
-      succeeded++;
-      wyslane.add(op.id);
-    } catch (err) {
-      // Autor nie jest zalogowany (wylogowanie, inne konto, wygasła sesja): to
-      // nie wina operacji, więc czeka na jego powrót bez zużytej próby.
-      if (err.brakSesji) break;
-      failed++;
-      errors.push(err.message || `Operacja ${op.action} nie powiodla sie`);
-      const attempts = (op.attempts || 0) + 1;
-      if (attempts < MAX_ATTEMPTS) {
-        proby.set(op.id, attempts);
-      } else {
-        wyslane.add(op.id);
-        dropped++;
+  const wyslijGrupe = async (grupa) => {
+    for (const { id } of grupa) {
+      if (przerwij()) return 'koniec';
+      // Świeży odczyt: wpis mógł w międzyczasie zniknąć (wylogowanie, inna karta).
+      let op = getQueue().find(o => o.id === id);
+      if (!op) continue;
+      // Stare dodanie bez id: nadane przed wysłaniem, żeby ponowienie po
+      // zgubionej odpowiedzi nie dodało transakcji drugi raz.
+      if (op.action === 'addTransakcja' && op.payload.transakcja && !op.payload.transakcja.id) {
+        const payload = { ...op.payload, transakcja: { ...op.payload.transakcja, id: crypto.randomUUID() } };
+        popraw(id, { payload });
+        op = { ...op, payload };
+      }
+      try {
+        await processOfflineOperation(op, op.userId || userId);
+        usunWyslana(id);
+        wynik.succeeded++;
+        poKazdej?.();
+      } catch (err) {
+        // Autor nie jest już zalogowany — o samej zmianie nic to nie mówi.
+        if (err.name === 'ZmianaKonta') {
+          wynik.ponowic = true;
+          return 'koniec';
+        }
+        const blad = przyczynaBledu(err);
+        logger.error('OfflineQueue', `${op.action}: ${blad}`, err);
+        // 401 nie jest winą zmiany, więc nie liczy się jako próba (#222).
+        popraw(id, blad === 'sesja' ? { blad } : { blad, attempts: (op.attempts || 0) + 1 });
+        poKazdej?.();
+        if (blad !== 'sesja') wynik.failed++;
+        if (czyOdrzucona({ blad })) return 'odrzucona';
+        wynik.ponowic = true;
+        return blad === 'serwer' ? 'serwer' : 'koniec';
       }
     }
-  }
+    return 'ok';
+  };
 
-  // Zmieniamy bieżącą kolejkę, nie tę sprzed wysyłki: w trakcie mogły dojść nowe
-  // operacje (połączenie znów zerwane) albo wylogowanie mogło usunąć swoje.
-  // Jeśli zapis się nie uda (np. quota), w ostateczności wyczyść, by nie
-  // zablokować aplikacji.
-  const remaining = getQueue()
-    .filter(op => !wyslane.has(op.id))
-    .map(op => (proby.has(op.id) ? { ...op, attempts: proby.get(op.id) } : op));
-
-  try {
-    if (remaining.length > 0) saveQueue(remaining);
-    else clearQueue();
-  } catch {
-    clearQueue();
-  }
-
-  return { succeeded, failed, dropped, errors };
+  const wysylka = await zBlokada(async () => {
+    let bledySerwera = 0;
+    for (const grupa of grupyDoWyslania(userId, wszystkie)) {
+      const stan = await wyslijGrupe(grupa);
+      bledySerwera = stan === 'serwer' ? bledySerwera + 1 : 0;
+      if (stan === 'koniec' || bledySerwera === LIMIT_BLEDOW_SERWERA) break;
+    }
+  });
+  return { ...wynik, zajeta: wysylka === ZAJETA };
 }

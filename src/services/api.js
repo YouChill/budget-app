@@ -22,13 +22,13 @@ export function clearProfileCache() {
 }
 
 async function fetchProfile(userId) {
-  const { data: profile, error: profileError } = await supabase
+  const { data: profile, error: profileError, status } = await supabase
     .from('profiles')
     .select('id, email, display_name, household_id')
     .eq('id', userId)
     .single();
 
-  if (profileError) handleAuthError(profileError);
+  if (profileError) handleAuthError(profileError, status);
 
   if (!profile.household_id) {
     throw new Error('Profil użytkownika nie ma przypisanego gospodarstwa (household)');
@@ -113,8 +113,11 @@ function isSessionError(error) {
 
 /**
  * Obsługuje błędy autoryzacji — powiadamia AuthContext o wygaśnięciu sesji.
+ * Status odpowiedzi (0 = brak połączenia) trafia do `httpStatus` dla kolejki
+ * offline. Nie do `status`: po nim isSessionError wylogowałoby przy każdym 403.
  */
-export function handleAuthError(error) {
+export function handleAuthError(error, httpStatus) {
+  if (httpStatus !== undefined) error.httpStatus = httpStatus;
   if (isSessionError(error)) {
     // Notify AuthContext to handle logout with session-expired reason
     window.dispatchEvent(new CustomEvent('auth:session-expired'));
@@ -179,7 +182,7 @@ export async function getTransakcje(miesiac, rok) {
  */
 export async function addTransakcja(transakcja, autor) {
   const householdId = await getHouseholdId(autor);
-  const { data, error } = await db.budzet
+  const { data, error, status } = await db.budzet
     .from('transakcje')
     .insert({
       ...(transakcja.id ? { id: transakcja.id } : {}),
@@ -197,9 +200,10 @@ export async function addTransakcja(transakcja, autor) {
 
   if (error) {
     if (error.code === '23505' && transakcja.id) {
+      invalidateYearlyCache(); // zapis przeszedł wcześniej, zginęła odpowiedź
       return { success: true, id: transakcja.id, duplicate: true };
     }
-    handleAuthError(error);
+    handleAuthError(error, status);
   }
   invalidateYearlyCache();
   return { success: true, id: data.id };
@@ -207,7 +211,7 @@ export async function addTransakcja(transakcja, autor) {
 
 export async function updateTransakcja(id, transakcja, autor) {
   const householdId = await getHouseholdId(autor);
-  const { error } = await db.budzet
+  const { error, status } = await db.budzet
     .from('transakcje')
     .update({
       data: transakcja.data,
@@ -222,7 +226,7 @@ export async function updateTransakcja(id, transakcja, autor) {
     .eq('household_id', householdId);
 
   if (error) {
-    handleAuthError(error);
+    handleAuthError(error, status);
   }
   invalidateYearlyCache();
   return { success: true };
@@ -230,14 +234,14 @@ export async function updateTransakcja(id, transakcja, autor) {
 
 export async function deleteTransakcja(id, autor) {
   const householdId = await getHouseholdId(autor);
-  const { error } = await db.budzet
+  const { error, status } = await db.budzet
     .from('transakcje')
     .delete()
     .eq('id', id)
     .eq('household_id', householdId);
 
   if (error) {
-    handleAuthError(error);
+    handleAuthError(error, status);
   }
   invalidateYearlyCache();
   return { success: true };

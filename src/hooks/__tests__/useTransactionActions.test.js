@@ -6,11 +6,11 @@ vi.mock('../../services/api', () => ({
   updateTransakcja: vi.fn(),
   deleteTransakcja: vi.fn(),
 }));
-vi.mock('../../services/offlineQueue', () => ({ addToQueue: vi.fn() }));
+vi.mock('../../services/offlineQueue', () => ({ addToQueue: vi.fn(), czekaZmiana: vi.fn(() => false) }));
 
 import * as api from '../../services/api';
-import { addToQueue } from '../../services/offlineQueue';
-import { useTransactionActions } from '../useTransactionActions';
+import { addToQueue, czekaZmiana } from '../../services/offlineQueue';
+import { cofnijUsuniete, useTransactionActions } from '../useTransactionActions';
 
 const base = [{ id: 'a', kwota: 10, kategoria: 'X' }];
 
@@ -22,6 +22,7 @@ function setup(isOffline) {
     setTransakcje: vi.fn(),
     refresh: vi.fn().mockResolvedValue(),
     refreshPendingCount: vi.fn(),
+    wyslijKolejke: vi.fn(),
     addToast: vi.fn(),
   };
   const { result } = renderHook(() => useTransactionActions(deps));
@@ -85,5 +86,56 @@ describe('useTransactionActions — offline', () => {
       ['updateTransakcja', 'a'],
       ['deleteTransakcja', 'a'],
     ]);
+  });
+});
+
+describe('useTransactionActions — online, gdy czeka wcześniejsza zmiana tej transakcji', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('edycja i usunięcie idą za nią do kolejki, a nie wprost do bazy', async () => {
+    czekaZmiana.mockReturnValue(true);
+    const { result, deps } = setup(false);
+    await act(async () => { await result.current.editTransaction('a', { kwota: 11 }); });
+    await act(async () => { await result.current.deleteTransaction('a'); });
+    czekaZmiana.mockReturnValue(false);
+    expect(czekaZmiana).toHaveBeenCalledWith('u1', 'a');
+    expect(api.updateTransakcja).not.toHaveBeenCalled();
+    expect(api.deleteTransakcja).not.toHaveBeenCalled();
+    expect(addToQueue.mock.calls.map(([op]) => [op.action, op.userId, op.przed])).toEqual([
+      ['updateTransakcja', 'u1', base[0]], ['deleteTransakcja', 'u1', base[0]],
+    ]);
+    expect(deps.wyslijKolejke).toHaveBeenCalledTimes(2);
+  });
+});
+
+it('pełna pamięć przeglądarki: błąd, a formularz i lista zostają bez zmian', async () => {
+  addToQueue.mockImplementationOnce(() => { throw new Error('quota'); });
+  const { result, deps } = setup(true);
+  let ok;
+  await act(async () => { ok = await result.current.addTransaction({ kwota: 7 }); });
+  expect(ok).toBe(false);
+  expect(deps.setTransakcje).not.toHaveBeenCalled();
+  expect(deps.addToast).toHaveBeenCalledWith(expect.stringContaining('Nie udało się zapisać'), 'error');
+});
+
+describe('cofnijUsuniete — lista miesiąca po usunięciu zmian bez sieci', () => {
+  const okres = { month: 12, year: 2026 };
+  const przed = { id: 'a', data: '2026-12-02', kwota: 10 };
+  const op = (action, timestamp, payload = { id: 'a' }) => ({ action, timestamp, payload, przed });
+
+  it('dodanie znika z listy', () => {
+    const usuniete = [{ action: 'addTransakcja', payload: { transakcja: { id: 'n' } } }];
+    expect(cofnijUsuniete([przed, { id: 'n' }], usuniete, [], okres)).toEqual([przed]);
+  });
+
+  it('edycja wraca do stanu sprzed niej, chyba że czeka następna', () => {
+    const lista = [{ id: 'a', data: '2026-12-02', kwota: 99 }];
+    expect(cofnijUsuniete(lista, [op('updateTransakcja', 1)], [], okres)).toEqual([przed]);
+    expect(cofnijUsuniete(lista, [op('updateTransakcja', 1)], [op('updateTransakcja', 2)], okres)).toEqual(lista);
+  });
+
+  it('usunięta transakcja wraca tylko na listę swojego miesiąca', () => {
+    expect(cofnijUsuniete([], [op('deleteTransakcja', 1)], [], okres)).toEqual([przed]);
+    expect(cofnijUsuniete([], [op('deleteTransakcja', 1)], [], { month: 11, year: 2026 })).toEqual([]);
   });
 });
