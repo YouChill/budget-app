@@ -2,6 +2,7 @@
 -- kolejki i importu działa przez warstwę zgodności (jak u starej aplikacji).
 \set ON_ERROR_STOP on
 DO $$ BEGIN
+  ASSERT test_164.zmienione_dane() = '', 'rollback zmienił dane: ' || test_164.zmienione_dane();
   ASSERT test_164.roznice('test_164.przed') = '', E'katalog inny niż przed migracją:\n' || test_164.roznice('test_164.przed');
 END $$;
 \set sciezka 'public'

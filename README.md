@@ -504,10 +504,16 @@ Przenosiny szły w trybie expand → contract:
    Skrypty `migration/001–016` i `migration/rollback_*.sql` opisują stan sprzed
    #162, więc na obecnej bazie ich nie uruchamiaj.
 
-Cofnięcie #164: `supabase/rollbacks/20261230120000_schemat_budzet_contract.sql`
-w SQL Editorze, potem `npx supabase migration repair --status reverted 20261230120000`
-i od razu revert PR-a. Dopóki plik migracji jest w `main`, każdy merge wdroży ją
-ponownie. Rollbacków `db push` nie czyta.
+Cofnięcie #164 (rollbacków `db push` nie czyta, uruchamia się je ręcznie):
+
+1. Przygotuj PR z revertem, jeszcze bez merge'a. Jego dry-run będzie czerwony aż do
+   kroku 4, bo historia bazy zna migrację, której w tej gałęzi nie ma.
+2. W SQL Editorze uruchom `supabase/rollbacks/20261230120000_schemat_budzet_contract.sql`.
+3. `npx supabase@2.120.0 link --project-ref <ref projektu>`
+4. `npx supabase@2.120.0 migration repair --status reverted 20261230120000`
+5. Uruchom ponownie dry-run w PR z revertem i scal go. **Między krokiem 4 a tym
+   merge'em nie scalaj nic innego**: plik migracji jest jeszcze w `main`, więc
+   każdy inny merge usunąłby widoki ponownie.
 
 **Krok ręczny na produkcji (CLI go nie robi):** Supabase → Project Settings →
 Data API → **Exposed schemas**. `public` musi na niej zostać, i to jako pierwszy:

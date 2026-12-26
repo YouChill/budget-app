@@ -29,57 +29,15 @@ BEGIN
   ASSERT v IS NULL, E'migracja usunęła coś spoza listy:\n' || v;
 END $$;
 
+DO $$ BEGIN
+  ASSERT test_164.zmienione_dane() = '', 'migracja zmieniła dane: ' || test_164.zmienione_dane();
+END $$;
+
 -- ── 2. budzet i energia dla zalogowanej osoby, bez cudzego gospodarstwa ─────
 \set sciezka 'budzet, public'
 \ir 20261209120000_schemat_budzet.scenariusz.sql
 
 BEGIN;
--- Każda tabela obu schematów ma mieć wiersz A i wiersz B.
-INSERT INTO budzet.transakcje_dowody (household_id, zrodlo, zrodlo_id, data, kwota_pelna)
-  SELECT id, 'csv', 'c164-' || name, '2026-11-01', -1 FROM public.households WHERE name IN ('A', 'B');
-INSERT INTO budzet.zobowiazania (household_id, kontrahent, dokument)
-  SELECT id, 'c164', name FROM public.households WHERE name IN ('A', 'B');
-INSERT INTO budzet.kontrahenci_aliasy (household_id, wzorzec, typ_wzorca, kontrahent)
-  SELECT id, 'C164', 'opis', 'c164' FROM public.households WHERE name IN ('A', 'B');
-INSERT INTO budzet.reguly_rozpoznawania (household_id, keyword, kategoria)
-  SELECT id, 'c164', 'Inne' FROM public.households WHERE name IN ('A', 'B');
-INSERT INTO budzet.budzety (household_id, kategoria, rok)
-  SELECT id, 'C164', 2026 FROM public.households WHERE name IN ('A', 'B');
-INSERT INTO budzet.osoby (household_id, nazwa)
-  SELECT id, 'c164' FROM public.households WHERE name IN ('A', 'B');
-INSERT INTO budzet.category_rules (household_id, description, kategoria)
-  SELECT id, 'c164', 'Inne' FROM public.households WHERE name IN ('A', 'B');
-INSERT INTO energia.licznik_godzinowy (household_id, od, pobor_kwh, oddanie_kwh, pobor_bil_kwh, oddanie_bil_kwh, zrodlo)
-  SELECT id, '2031-01-01 00:00+01', 1, 0, 1, 0, 'elicznik_csv'
-  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
-INSERT INTO energia.pompa_dzienna (household_id, data, ogrzewanie_kwh, cwu_kwh, chlodzenie_kwh, temp_zewn_c)
-  SELECT id, '2031-01-01', 10, 2, 0, -1.5
-  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
-INSERT INTO energia.pogoda_dzienna (household_id, data, temp_sr_c, temp_min_c, temp_max_c, naslonecznienie_kwh_m2)
-  SELECT id, '2031-01-01', 0, -5, 5, 1
-  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
-INSERT INTO energia.taryfy (household_id, od, "do", taryfa, cena_kwh_brutto)
-  SELECT id, '2031-01-01', '2031-12-31', 'G11', 1
-  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
-INSERT INTO energia.faktury (household_id, numer, data_wystawienia, okres_od, okres_do, kwota_brutto, zuzycie_kwh, typ)
-  SELECT id, 'TEST/C164', '2031-02-01', '2031-01-01', '2031-01-31', 100, 100, 'rozliczeniowa'
-  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
-INSERT INTO energia.inwestycja (household_id, koszt_netto, rok_bazowy)
-  SELECT id, 1, 2030
-  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
-INSERT INTO energia.ceny_wegla (household_id, rok, cena_t_brutto, zrodlo)
-  SELECT id, 2031, 1, 'prognoza'
-  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
-INSERT INTO energia.instalacja (household_id, od, typ, moc_kw, opis)
-  SELECT id, '2031-01-01', 'pv', 1, 'test'
-  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
-INSERT INTO energia.zmiany_ustawien (household_id, od, kategoria, opis, parametry)
-  SELECT id, '2031-01-01 12:00+01', 'obnizenie', 'test', '{"obnizenie_k":1}'
-  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
-INSERT INTO energia.odczyty_miesieczne (household_id, miesiac, pobor_kwh)
-  SELECT id, '2031-01-01', 1
-  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
-
 CREATE FUNCTION pg_temp.sprawdz(moje uuid, cudze uuid) RETURNS int LANGUAGE plpgsql AS $$
 DECLARE r record; n_moje bigint; n_cudze bigint; n bigint; ile int := 0;
 BEGIN
@@ -151,8 +109,48 @@ ROLLBACK;
 -- ── 4. migracja → rollback → migracja ───────────────────────────────────────
 \ir :cofniecie
 DO $$ BEGIN
+  ASSERT test_164.zmienione_dane() = '', 'rollback zmienił dane: ' || test_164.zmienione_dane();
   ASSERT test_164.roznice('test_164.przed') = '', E'rollback: katalog inny niż przed migracją:\n' || test_164.roznice('test_164.przed');
 END $$;
+
+-- Produkcja: właściciel obiektów nie jest superuserem. Uruchamia ktoś inny, też
+-- bez superusera, a właściciel ma po rollbacku zostać ten sam.
+BEGIN;
+CREATE ROLE test_164_wlasciciel;
+CREATE ROLE test_164_wykonawca IN ROLE test_164_wlasciciel;
+GRANT USAGE, CREATE ON SCHEMA public, budzet TO test_164_wlasciciel;
+GRANT USAGE ON SCHEMA extensions TO test_164_wlasciciel;
+SELECT format('ALTER TABLE %s OWNER TO test_164_wlasciciel', oid::regclass) FROM pg_class
+ WHERE relnamespace IN ('public'::regnamespace, 'budzet'::regnamespace) AND relkind IN ('r', 'v') \gexec
+SELECT format('ALTER FUNCTION %s OWNER TO test_164_wlasciciel', oid::regprocedure) FROM pg_proc
+ WHERE pronamespace IN ('public'::regnamespace, 'budzet'::regnamespace) \gexec
+CREATE TABLE test_164.inny_wlasciciel AS SELECT * FROM test_164.obraz();
+SET LOCAL ROLE test_164_wykonawca;
+\ir :migracja
+\ir :cofniecie
+RESET ROLE;
+DO $$ BEGIN
+  ASSERT test_164.roznice('test_164.inny_wlasciciel') = '',
+    E'rollback bez superusera: katalog inny niż przed migracją:\n' || test_164.roznice('test_164.inny_wlasciciel');
+END $$;
+ROLLBACK;
+
+-- Migracja nie czeka na blokadę bez końca (ustawienie żyje do końca transakcji).
+BEGIN;
+SET LOCAL lock_timeout = 0;
+\ir :migracja
+DO $$ BEGIN
+  ASSERT current_setting('lock_timeout') = '5s', 'migracja: lock_timeout ' || current_setting('lock_timeout');
+END $$;
+ROLLBACK;
+BEGIN;
+\ir :migracja
+SET LOCAL lock_timeout = 0;
+\ir :cofniecie
+DO $$ BEGIN
+  ASSERT current_setting('lock_timeout') = '5s', 'rollback: lock_timeout ' || current_setting('lock_timeout');
+END $$;
+ROLLBACK;
 
 -- ── 5. Nieznana zależność zatrzymuje migrację i nic nie znika ───────────────
 -- Każdy przypadek w transakcji wycofywanej na końcu; \ir z błędem przerwałby
@@ -195,6 +193,7 @@ END $$;
 
 \ir :migracja
 DO $$ BEGIN
+  ASSERT test_164.zmienione_dane() = '', 'druga migracja zmieniła dane: ' || test_164.zmienione_dane();
   ASSERT test_164.roznice('test_164.po') = '', E'druga migracja: inny wynik niż pierwsza:\n' || test_164.roznice('test_164.po');
 END $$;
 \echo 'OK: warstwa zgodności usunięta, budzet i energia działają'

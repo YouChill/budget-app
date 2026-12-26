@@ -1,12 +1,77 @@
--- Przed migracją #164: usuwa atrapę, której nie ma na produkcji, i zapisuje
--- obraz katalogu. Porównują się z nim …contract.test.sql i …rollback.test.sql.
+-- Przed migracją #164: usuwa atrapę, której nie ma na produkcji, dodaje dane A i B
+-- do każdej tabeli i zapisuje obraz katalogu oraz odcisk danych. Porównują się
+-- z nimi …contract.test.sql i …contract.rollback.test.sql.
 \set ON_ERROR_STOP on
 
 -- Jednoargumentowa match_category_rules z 016_revoke.test.sql (tylko CI).
 DROP FUNCTION public.match_category_rules(uuid);
 DROP FUNCTION budzet.match_category_rules(uuid);
 
+-- Każda tabela obu schematów ma mieć wiersz A i wiersz B.
+INSERT INTO budzet.transakcje_dowody (household_id, zrodlo, zrodlo_id, data, kwota_pelna)
+  SELECT id, 'csv', 'c164-' || name, '2026-11-01', -1 FROM public.households WHERE name IN ('A', 'B');
+INSERT INTO budzet.zobowiazania (household_id, kontrahent, dokument)
+  SELECT id, 'c164', name FROM public.households WHERE name IN ('A', 'B');
+INSERT INTO budzet.kontrahenci_aliasy (household_id, wzorzec, typ_wzorca, kontrahent)
+  SELECT id, 'C164', 'opis', 'c164' FROM public.households WHERE name IN ('A', 'B');
+INSERT INTO budzet.reguly_rozpoznawania (household_id, keyword, kategoria)
+  SELECT id, 'c164', 'Inne' FROM public.households WHERE name IN ('A', 'B');
+INSERT INTO budzet.budzety (household_id, kategoria, rok)
+  SELECT id, 'C164', 2026 FROM public.households WHERE name IN ('A', 'B');
+INSERT INTO budzet.osoby (household_id, nazwa)
+  SELECT id, 'c164' FROM public.households WHERE name IN ('A', 'B');
+INSERT INTO budzet.category_rules (household_id, description, kategoria)
+  SELECT id, 'c164', 'Inne' FROM public.households WHERE name IN ('A', 'B');
+INSERT INTO energia.licznik_godzinowy (household_id, od, pobor_kwh, oddanie_kwh, pobor_bil_kwh, oddanie_bil_kwh, zrodlo)
+  SELECT id, '2031-01-01 00:00+01', 1, 0, 1, 0, 'elicznik_csv'
+  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
+INSERT INTO energia.pompa_dzienna (household_id, data, ogrzewanie_kwh, cwu_kwh, chlodzenie_kwh, temp_zewn_c)
+  SELECT id, '2031-01-01', 10, 2, 0, -1.5
+  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
+INSERT INTO energia.pogoda_dzienna (household_id, data, temp_sr_c, temp_min_c, temp_max_c, naslonecznienie_kwh_m2)
+  SELECT id, '2031-01-01', 0, -5, 5, 1
+  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
+INSERT INTO energia.taryfy (household_id, od, "do", taryfa, cena_kwh_brutto)
+  SELECT id, '2031-01-01', '2031-12-31', 'G11', 1
+  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
+INSERT INTO energia.faktury (household_id, numer, data_wystawienia, okres_od, okres_do, kwota_brutto, zuzycie_kwh, typ)
+  SELECT id, 'TEST/C164', '2031-02-01', '2031-01-01', '2031-01-31', 100, 100, 'rozliczeniowa'
+  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
+INSERT INTO energia.inwestycja (household_id, koszt_netto, rok_bazowy)
+  SELECT id, 1, 2030
+  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
+INSERT INTO energia.ceny_wegla (household_id, rok, cena_t_brutto, zrodlo)
+  SELECT id, 2031, 1, 'prognoza'
+  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
+INSERT INTO energia.instalacja (household_id, od, typ, moc_kw, opis)
+  SELECT id, '2031-01-01', 'pv', 1, 'test'
+  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
+INSERT INTO energia.zmiany_ustawien (household_id, od, kategoria, opis, parametry)
+  SELECT id, '2031-01-01 12:00+01', 'obnizenie', 'test', '{"obnizenie_k":1}'
+  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
+INSERT INTO energia.odczyty_miesieczne (household_id, miesiac, pobor_kwh)
+  SELECT id, '2031-01-01', 1
+  FROM public.households WHERE name IN ('A', 'B') ON CONFLICT DO NOTHING;
+
 CREATE SCHEMA test_164;
+
+-- Odcisk danych każdej tabeli wszystkich trzech schematów.
+CREATE FUNCTION test_164.odciski() RETURNS TABLE (tabela text, wierszy bigint, md5 text) LANGUAGE plpgsql AS $$
+BEGIN
+  FOR tabela IN SELECT oid::regclass::text FROM pg_class
+                 WHERE relkind = 'r' AND relnamespace::regnamespace::text IN ('public', 'budzet', 'energia') LOOP
+    EXECUTE format('SELECT count(*), md5(string_agg(t::text, E''\n'' ORDER BY t::text)) FROM %s t', tabela) INTO wierszy, md5;
+    RETURN NEXT;
+  END LOOP;
+END $$;
+CREATE TABLE test_164.dane AS SELECT * FROM test_164.odciski();
+CREATE FUNCTION test_164.zmienione_dane() RETURNS text LANGUAGE sql AS $$
+  SELECT COALESCE(string_agg(DISTINCT COALESCE(a.tabela, b.tabela), ', '), '')
+    FROM test_164.dane a FULL JOIN test_164.odciski() b USING (tabela, wierszy, md5)
+   WHERE a.md5 IS NULL OR b.md5 IS NULL $$;
+DO $$ BEGIN
+  ASSERT (SELECT count(*) FROM test_164.dane WHERE wierszy < 2) = 0, 'każda tabela ma dane, inaczej ich utrata przeszłaby niezauważona';
+END $$;
 
 -- Wszystko, co katalog wie o public, budzet i energia, tekstem zamiast OID-ów.
 CREATE VIEW test_164.katalog AS
