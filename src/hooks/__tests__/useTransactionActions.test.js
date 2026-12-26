@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 
 vi.mock('../../services/api', () => ({
@@ -6,10 +6,12 @@ vi.mock('../../services/api', () => ({
   updateTransakcja: vi.fn(),
   deleteTransakcja: vi.fn(),
 }));
-vi.mock('../../services/offlineQueue', () => ({ addToQueue: vi.fn(), czekaZmiana: vi.fn(() => false) }));
+vi.mock('../../services/offlineQueue', () => ({
+  addToQueue: vi.fn(), czekajacaWersja: vi.fn(() => null), zapiszEdycje: vi.fn(async () => 'brak'),
+}));
 
 import * as api from '../../services/api';
-import { addToQueue, czekaZmiana } from '../../services/offlineQueue';
+import { addToQueue, czekajacaWersja, zapiszEdycje } from '../../services/offlineQueue';
 import { cofnijUsuniete, useTransactionActions } from '../useTransactionActions';
 
 const base = [{ id: 'a', kwota: 10, kategoria: 'X' }];
@@ -23,6 +25,7 @@ function setup(isOffline) {
     refresh: vi.fn().mockResolvedValue(),
     refreshPendingCount: vi.fn(),
     wyslijKolejke: vi.fn(),
+    onUsuwana: vi.fn(),
     addToast: vi.fn(),
   };
   const { result } = renderHook(() => useTransactionActions(deps));
@@ -162,22 +165,62 @@ describe('useTransactionActions — offline', () => {
   });
 });
 
-describe('useTransactionActions — online, gdy czeka wcześniejsza zmiana tej transakcji', () => {
-  beforeEach(() => vi.clearAllMocks());
+describe('useTransactionActions — gdy czeka wcześniejsza zmiana tej transakcji (#249)', () => {
+  const czekajaca = { kategoria: 'Dom', kwota: 10 };
+  const edytuj = async (result, podstawa = czekajaca) => {
+    let ok;
+    await act(async () => { ok = await result.current.editTransaction('a', { kwota: 11 }, podstawa); });
+    return ok;
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    czekajacaWersja.mockReturnValue({ wersja: czekajaca });
+    zapiszEdycje.mockResolvedValue('zapisana');
+    api.updateTransakcja.mockReset().mockResolvedValue({ success: true });
+  });
+  afterEach(() => { czekajacaWersja.mockReset().mockReturnValue(null); });
 
-  it('edycja i usunięcie idą za nią do kolejki, a nie wprost do bazy', async () => {
-    czekaZmiana.mockReturnValue(true);
+  it('edycja online idzie przez kolejkę z wersją, z którą otwarto formularz', async () => {
     const { result, deps } = setup(false);
-    await act(async () => { await result.current.editTransaction('a', { kwota: 11 }); });
-    await act(async () => { await result.current.deleteTransaction('a'); });
-    czekaZmiana.mockReturnValue(false);
-    expect(czekaZmiana).toHaveBeenCalledWith('u1', 'a');
+    expect(await edytuj(result)).toBe(true);
+    expect(zapiszEdycje).toHaveBeenCalledWith({ userId: 'u1', id: 'a', transakcja: { kwota: 11 }, podstawa: czekajaca, przed: base[0] });
     expect(api.updateTransakcja).not.toHaveBeenCalled();
+    expect(deps.wyslijKolejke).toHaveBeenCalledTimes(1);
+    expect(result.current.isSaving).toBe(false);
+  });
+
+  it('wysłała się przy otwartym formularzu: online wprost do bazy, offline do kolejki', async () => {
+    zapiszEdycje.mockResolvedValue('brak');
+    expect(await edytuj(setup(false).result)).toBe(true);
+    expect(api.updateTransakcja).toHaveBeenCalledWith('a', { kwota: 11 });
+    expect(await edytuj(setup(true).result)).toBe(true);
+    expect(addToQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['inna', 'w innej karcie'], ['usuwana', null]])('%s: nic nie zapisuje, formularz zostaje', async (wynik, tekst) => {
+    zapiszEdycje.mockResolvedValue(wynik);
+    const { result, deps } = setup(false);
+    expect(await edytuj(result)).toBe(false);
+    expect(api.updateTransakcja).not.toHaveBeenCalled();
+    expect(deps.setTransakcje).not.toHaveBeenCalled();
+    if (tekst) expect(deps.addToast).toHaveBeenCalledWith(expect.stringContaining(tekst), 'error');
+    else expect(deps.onUsuwana).toHaveBeenCalledWith('a');
+  });
+
+  it('usunięcie staje za czekającą zmianą i pamięta jej treść', async () => {
+    const { result, deps } = setup(false);
+    await act(async () => { await result.current.deleteTransaction('a'); });
     expect(api.deleteTransakcja).not.toHaveBeenCalled();
-    expect(addToQueue.mock.calls.map(([op]) => [op.action, op.userId, op.przed])).toEqual([
-      ['updateTransakcja', 'u1', base[0]], ['deleteTransakcja', 'u1', base[0]],
-    ]);
-    expect(deps.wyslijKolejke).toHaveBeenCalledTimes(2);
+    expect(addToQueue).toHaveBeenCalledWith(expect.objectContaining({ action: 'deleteTransakcja', przed: { id: 'a', kwota: 10, kategoria: 'Dom' } }));
+    expect(deps.wyslijKolejke).toHaveBeenCalledTimes(1);
+  });
+
+  it('drugie usunięcie tej samej transakcji nie trafia do kolejki', async () => {
+    czekajacaWersja.mockReturnValue({ usuwana: true });
+    const { result, deps } = setup(true);
+    await act(async () => { await result.current.deleteTransaction('a'); });
+    expect(addToQueue).not.toHaveBeenCalled();
+    expect(deps.onUsuwana).toHaveBeenCalledWith('a');
   });
 });
 

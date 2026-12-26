@@ -3,7 +3,7 @@ import ModalShell from './ModalShell';
 import { Icons } from './Icons';
 
 // Komponent formularza transakcji
-export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, isLoading, editData }) {
+export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, isLoading, editData, niewyslana }) {
   const isEditMode = !!editData;
   
   const [formData, setFormData] = useState(() => {
@@ -108,6 +108,10 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
       </div>
 
       <form onSubmit={handleSubmit} className="p-6 space-y-5 overflow-y-auto flex-1">
+          {niewyslana && (
+            <p className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900">{niewyslana}</p>
+          )}
+
           {/* Typ transakcji */}
           <div className="flex gap-2">
             {['Wydatek', 'Przychód'].map(typ => (

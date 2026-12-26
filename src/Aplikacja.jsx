@@ -12,7 +12,7 @@ import { NieWczytano, Nieaktualne } from './components/BladPobrania';
 import { Icons } from './components/Icons';
 import { useToast } from './contexts/ToastContext';
 import { ileLokalnychRegul } from './lib/lokalneReguly';
-import { getQueuedOperations } from './services/offlineQueue';
+import { czekajacaWersja, getQueuedOperations, kluczTransakcji } from './services/offlineQueue';
 import { uniewaznij as uniewaznijLata } from './lib/pamiecRoku';
 import { useOffline } from './hooks/useOffline';
 import { useBudgets } from './hooks/useBudgets';
@@ -193,7 +193,10 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   const availableYears = useAvailableYears({ enabled: !isOffline });
 
   // Niewysłane zmiany: pasek, lista i wysyłka (sama po powrocie sieci).
-  const [pokazNiewyslane, setPokazNiewyslane] = useState(false);
+  // null = lista zamknięta; `usuwanaId` = otwarta, bo ta transakcja czeka na usunięcie.
+  const [listaNiewyslanych, setListaNiewyslanych] = useState(null);
+  const pokazNiewyslane = listaNiewyslanych !== null;
+  const pokazUsuwana = (usuwanaId) => setListaNiewyslanych({ usuwanaId });
   const { operacje: niewyslane, pendingCount, isSyncing, refreshPendingCount, wyslij, usun } = usePendingOperations({
     isOffline,
     userId: user?.id,
@@ -229,16 +232,34 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     refresh: fetchData,
     refreshPendingCount,
     wyslijKolejke: wyslij,
+    onUsuwana: pokazUsuwana,
     addToast,
   });
 
   const filters = useTransactionFilters(transakcje);
   const { selectedCategory, toggleCategory, clearFilters } = filters;
 
-  // Otwórz formularz edycji
+  // Otwórz formularz edycji — z ostatnią czekającą wersją, jeśli jest. Zapis
+  // niesie wszystkie pola, więc start z wersji serwera cofnąłby ją (#249).
   const handleOpenEdit = (transaction) => {
-    setEditingTransaction(transaction);
+    const czeka = czekajacaWersja(user?.id, transaction.id);
+    if (czeka?.usuwana) {
+      pokazUsuwana(transaction.id);
+      return;
+    }
+    setEditingTransaction({ ...transaction, ...czeka?.wersja, id: transaction.id, podstawa: czeka?.wersja ?? null });
     setShowForm(true);
+  };
+  // Na bieżąco: zmiana może się wysłać przy otwartym formularzu.
+  const czekajaceEdytowanej = editingTransaction
+    ? niewyslane.filter(op => kluczTransakcji(op) === editingTransaction.id) : [];
+  const oNiewyslanej = czekajaceEdytowanej.length === 0 ? null
+    : czekajaceEdytowanej.at(-1).action === 'addTransakcja'
+      ? 'Ta transakcja nie jest jeszcze wysłana.'
+      : 'Wcześniejsza zmiana tej transakcji nie jest jeszcze wysłana. Formularz już ją zawiera.';
+  const handleDelete = (id) => {
+    if (czekajacaWersja(user?.id, id)?.usuwana) pokazUsuwana(id);
+    else setConfirmDeleteId(id);
   };
 
   // Zamknij formularz (reset trybu edycji)
@@ -249,7 +270,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
 
   const handleSubmitForm = async (transakcja) => {
     const ok = editingTransaction
-      ? await editTransaction(editingTransaction.id, transakcja)
+      ? await editTransaction(editingTransaction.id, transakcja, editingTransaction.podstawa)
       : await addTransaction(transakcja);
     if (ok) handleCloseForm();
   };
@@ -371,7 +392,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
         {...filters}
         onAdd={() => setShowForm(true)}
         onEdit={handleOpenEdit}
-        onDelete={setConfirmDeleteId}
+        onDelete={handleDelete}
       />
     </>
   );
@@ -420,7 +441,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
             isOffline={isOffline}
             pendingCount={pendingCount}
             isSyncing={isSyncing}
-            onPokaz={() => setPokazNiewyslane(true)}
+            onPokaz={() => setListaNiewyslanych({})}
             onWyslij={() => wyslij({ reczna: true })}
           />
           <AppHeader
@@ -530,6 +551,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
           osoby={osoby}
           isLoading={isSaving}
           editData={editingTransaction}
+          niewyslana={oNiewyslanej}
         />
       )}
 
@@ -550,11 +572,12 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
       {pokazNiewyslane && (
         <NiewyslaneZmiany
           operacje={niewyslane}
+          usuwanaId={listaNiewyslanych.usuwanaId}
           isOffline={isOffline}
           isSyncing={isSyncing}
           onWyslij={() => wyslij({ reczna: true })}
           onUsun={usunNiewyslana}
-          onClose={() => setPokazNiewyslane(false)}
+          onClose={() => setListaNiewyslanych(null)}
         />
       )}
 

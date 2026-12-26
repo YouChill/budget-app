@@ -397,8 +397,58 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
     api.processOfflineOperation.mockResolvedValue({ success: true });
     await user.click(screen.getByRole('button', { name: /^Edytuj transakcję Jedzenie/ }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Zapisz/ }));
-    expect(await screen.findByText('Wysłano 2 zmiany')).toBeInTheDocument();
+    expect(await screen.findByText('Wysłano 1 zmianę')).toBeInTheDocument();
     expect(api.updateTransakcja).not.toHaveBeenCalled();
+  });
+
+  it('formularz startuje z czekającej wersji i mówi o niej; po wysłaniu w trakcie edycji informacja znika (#249)', async () => {
+    api.processOfflineOperation.mockRejectedValueOnce(blad(503));
+    niewyslana('updateTransakcja', { id: 't1', transakcja: { ...nowa, id: 't1', kategoria: 'Transport' } });
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByText('Transakcje (3)');
+    await screen.findByRole('button', { name: 'Wyślij ponownie' });
+    await user.click(screen.getByRole('button', { name: /^Edytuj transakcję Jedzenie/ }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByLabelText('Kategoria')).toHaveValue('Transport');
+    const informacja = () => dialog.queryByText(/Wcześniejsza zmiana tej transakcji nie jest jeszcze wysłana/);
+    expect(informacja()).toBeInTheDocument();
+    api.processOfflineOperation.mockResolvedValue({ success: true });
+    await user.click(screen.getByText('Wyślij ponownie'));
+    await waitFor(() => expect(informacja()).not.toBeInTheDocument());
+    expect(dialog.getByLabelText('Kategoria')).toHaveValue('Transport');
+
+    api.updateTransakcja.mockResolvedValue({ success: true });
+    await user.clear(dialog.getByLabelText('Kwota (PLN)'));
+    await user.type(dialog.getByLabelText('Kwota (PLN)'), '99');
+    await user.click(dialog.getByRole('button', { name: /Zapisz/ }));
+    await waitFor(() => expect(api.updateTransakcja).toHaveBeenCalledWith('t1', expect.objectContaining({ kategoria: 'Transport', kwota: 99 })));
+  });
+
+  it('czekające zmiany innej osoby są niewidoczne w formularzu', async () => {
+    addToQueue({ action: 'updateTransakcja', userId: 'u2', payload: { id: 't1', transakcja: { ...nowa, kategoria: 'Transport' } } });
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByText('Transakcje (3)');
+    await user.click(screen.getByRole('button', { name: /^Edytuj transakcję Jedzenie/ }));
+    expect(screen.getByLabelText('Kategoria')).toHaveValue('Jedzenie');
+    expect(screen.queryByText(/nie jest jeszcze wysłana/)).not.toBeInTheDocument();
+  });
+
+  it.each(['Edytuj', 'Usuń'])('czeka usunięcie: „%s" otwiera listę z wyjaśnieniem (#249)', async (akcja) => {
+    api.processOfflineOperation.mockRejectedValueOnce(blad(503));
+    niewyslana('deleteTransakcja', { id: 't1' });
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByText('Transakcje (3)');
+    await screen.findByRole('button', { name: 'Wyślij ponownie' });
+    await user.click(screen.getByRole('button', { name: new RegExp(`^${akcja} transakcję Jedzenie`) }));
+    expect(within(lista()).getByRole('alert')).toHaveTextContent('Ta transakcja czeka na usunięcie');
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    await user.click(within(lista()).getByRole('button', { name: /^Usuń: Usunięcie/ }));
+    await user.click(screen.getByRole('button', { name: 'Usuń' }));
+    await waitFor(() => expect(within(lista()).queryByRole('alert')).not.toBeInTheDocument());
+    expect(getQueuedOperations('u1')).toEqual([]);
   });
 
   it('pasek zniknął przy otwartej liście: po zamknięciu focus trafia na tytuł widoku', async () => {

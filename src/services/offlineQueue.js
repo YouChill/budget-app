@@ -80,9 +80,14 @@ export function usunOperacjeUzytkownika(userId) {
 /** Transakcja, której dotyczy operacja (stare dodania bez id są same dla siebie). */
 export const kluczTransakcji = (op) => op.payload?.id ?? op.payload?.transakcja?.id ?? op.id;
 
-/** Czy na wysłanie czeka już jakaś zmiana tej transakcji. */
-export function czekaZmiana(userId, idTransakcji) {
-  return getQueuedOperations(userId).some(op => kluczTransakcji(op) === idTransakcji);
+/**
+ * Co czeka na wysłanie dla tej transakcji: `usuwana` albo `wersja` — jej treść
+ * po ostatniej czekającej zmianie. null, gdy nie czeka nic.
+ */
+export function czekajacaWersja(userId, idTransakcji) {
+  const ostatnia = getQueuedOperations(userId).findLast(op => kluczTransakcji(op) === idTransakcji);
+  if (!ostatnia) return null;
+  return ostatnia.action === 'deleteTransakcja' ? { usuwana: true } : { wersja: ostatnia.payload.transakcja };
 }
 
 function usunWyslana(id) {
@@ -135,6 +140,44 @@ export function usunZmiane(operationId, userId) {
       .map(op => (op === nastepna && cel.przed ? { ...op, przed: cel.przed } : op)));
     return usuwane;
   });
+}
+
+/**
+ * Edycja transakcji, która może mieć czekające zmiany (#249). `podstawa` to
+ * czekająca wersja, z którą otwarto formularz (null = żadna). Zwraca:
+ *  'brak'       — nic nie czeka (np. wysłało się w trakcie edycji), nic nie zapisano;
+ *  'usuwana'    — czeka usunięcie, nic nie zapisano;
+ *  'inna'       — inna karta zmieniła czekającą wersję, więc zapis cofnąłby tamtą
+ *                 zmianę; nic nie zapisano;
+ *  'zapisana'   — zastąpiła ostatnią czekającą edycję (formularz niósł jej treść)
+ *                 albo stanęła za nią, gdy trwa wysyłka lub czeka dodanie. Dodania
+ *                 nie podmieniamy: mogło już dotrzeć, a wtedy ponowione znaczy
+ *                 „już zapisane" i nowa treść by przepadła.
+ */
+export async function zapiszEdycje({ userId, id, transakcja, podstawa, przed }) {
+  const zapisz = (wolnoZastapic) => {
+    const czeka = czekajacaWersja(userId, id);
+    if (!czeka) return 'brak';
+    if (czeka.usuwana) return 'usuwana';
+    if (JSON.stringify(czeka.wersja) !== JSON.stringify(podstawa)) return 'inna';
+    const queue = getQueue();
+    const ostatnia = queue.findLast(op => belongsTo(op, userId) && kluczTransakcji(op) === id);
+    if (!wolnoZastapic || ostatnia.action !== 'updateTransakcja') {
+      addToQueue({
+        action: 'updateTransakcja', userId,
+        payload: { action: 'updateTransakcja', id, transakcja },
+        przed: { ...przed, ...czeka.wersja, id },
+      });
+      return 'zapisana';
+    }
+    // Nowa treść: przyczyna i próby poprzedniej już jej nie dotyczą.
+    const { blad: _blad, attempts: _attempts, ...reszta } = ostatnia;
+    const nowa = { ...reszta, userId, payload: { ...ostatnia.payload, transakcja } };
+    saveQueue(queue.map(op => (op === ostatnia ? nowa : op)));
+    return 'zapisana';
+  };
+  const wynik = await zBlokada(async () => zapisz(true));
+  return wynik === ZAJETA ? zapisz(false) : wynik;
 }
 
 // Zmiany pogrupowane po transakcji: w grupie idą po kolei, a błąd zatrzymuje

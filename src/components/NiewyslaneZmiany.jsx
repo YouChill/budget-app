@@ -69,8 +69,10 @@ function pytanieOUsuniecie({ op, zalezne, pozniejsza, czekaDodanie }) {
 
 // Lista niewysłanych zmian zalogowanego użytkownika (#236, #240). Tylko tutaj
 // (i przy wylogowaniu) można usunąć zmianę, która nie dotarła na serwer.
-export default function NiewyslaneZmiany({ operacje, isOffline, isSyncing, onWyslij, onUsun, onClose }) {
+export default function NiewyslaneZmiany({ operacje, usuwanaId, isOffline, isSyncing, onWyslij, onUsun, onClose }) {
   const [usuwaneId, setUsuwaneId] = useState(null);
+  // Listę otworzyła próba zmiany transakcji, która czeka na usunięcie (#249).
+  const czekaUsuniecie = Boolean(usuwanaId) && operacje.some(op => op.action === 'deleteTransakcja' && op.payload.id === usuwanaId);
   const zmiany = opiszZmiany(operacje);
   // Zmiana mogła się wysłać przy otwartym pytaniu — wtedy pytanie znika.
   const usuwana = zmiany.find(z => z.op.id === usuwaneId);
@@ -101,6 +103,12 @@ export default function NiewyslaneZmiany({ operacje, isOffline, isSyncing, onWys
             <Icons.X />
           </button>
         </div>
+
+        {czekaUsuniecie && (
+          <p role="alert" className="mx-5 mb-3 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900">
+            Ta transakcja czeka na usunięcie. Żeby ją zachować albo zmienić, usuń z tej listy jej „Usunięcie”.
+          </p>
+        )}
 
         {zmiany.length === 0 ? (
           <p className="px-5 py-8 text-center text-sm text-gray-600">Nic nie czeka na wysłanie.</p>
