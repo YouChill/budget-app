@@ -5,21 +5,22 @@ import { logger } from '../../utils/logger';
 
 // Przebieg AI po załadowaniu kolejki: wiersze bez dopasowanej kategorii
 // (Inne/Nieprzewidziane) dostają propozycję z embeddingów, zweryfikowaną
-// względem słownika kategorii. Uruchamiany raz na każde załadowanie listy
-// (`uruchom` — licznik załadowań; 0 = jeszcze nie). Propozycje nie trafiają
-// do bazy — tylko do stanu widoku.
-export function useAiCategorization({ uruchom, aiEnabled, transactions, setTransactions, kategorie }) {
+// względem słownika kategorii. Uruchamiany raz na każde `doAi` (null = jeszcze
+// nie): po załadowaniu listy dla wszystkich wierszy (`ids: null`), po „Pokaż"
+// tylko dla tych, które doszły — pozostałych nie ruszamy. Propozycje nie
+// trafiają do bazy — tylko do stanu widoku.
+export function useAiCategorization({ doAi, aiEnabled, transactions, setTransactions, kategorie }) {
   const [aiLoading, setAiLoading] = useState(false);
   const [aiMatchCount, setAiMatchCount] = useState(0);
 
   useEffect(() => {
-    if (!uruchom || !aiEnabled) return;
+    if (!doAi || !aiEnabled) return;
 
-    const uncategorizedIndices = transactions
-      .map((tx, i) => ({ tx, i }))
-      .filter(({ tx }) => tx.kategoria === 'Inne' && tx.podkategoria === 'Nieprzewidziane');
-
-    if (uncategorizedIndices.length === 0) return;
+    const sprawdzane = doAi.ids ? transactions.filter(tx => doAi.ids.has(tx.dowodId)) : transactions;
+    if (!sprawdzane.some(tx => tx.kategoria === 'Inne' && tx.podkategoria === 'Nieprzewidziane')) {
+      setAiLoading(false); // poprzedni przebieg został przerwany
+      return;
+    }
 
     setAiLoading(true);
     setAiMatchCount(0);
@@ -27,13 +28,13 @@ export function useAiCategorization({ uruchom, aiEnabled, transactions, setTrans
     let cancelled = false;
     const run = async () => {
       try {
-        const descriptions = transactions.map(tx => tx.opis || '');
+        const descriptions = sprawdzane.map(tx => tx.opis || '');
         const aiResults = await categoryAI.categorizeWithAI(descriptions);
         if (cancelled) return;
         // Po dowodId, nie po indeksie — lista mogła się zmienić w trakcie
         // (wykluczenie wiersza, zatwierdzenie partii).
         const propozycje = new Map();
-        transactions.forEach((tx, i) => {
+        sprawdzane.forEach((tx, i) => {
           if (!aiResults[i] || tx.kategoria !== 'Inne' || tx.podkategoria !== 'Nieprzewidziane') return;
           const validated = validateCategoryExists(aiResults[i].kategoria, aiResults[i].podkategoria, kategorie, tx.typ, tx.opis);
           if (validated.kategoria !== 'Inne') propozycje.set(tx.dowodId, validated);
@@ -61,7 +62,7 @@ export function useAiCategorization({ uruchom, aiEnabled, transactions, setTrans
     run();
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uruchom]);
+  }, [doAi]);
 
   return { aiLoading, aiMatchCount };
 }

@@ -166,3 +166,25 @@ describe('TransactionForm — osoba usunięta ze słownika', () => {
     expect(screen.queryByText('spoza listy')).not.toBeInTheDocument();
   });
 });
+
+// Słowniki odświeżają się przy otwartym formularzu (#188).
+describe('TransactionForm — słownik zmieniony na innym urządzeniu', () => {
+  it.each([
+    ['nowa', undefined, /Dodaj transakcję/],
+    ['edytowana', { id: 't', data: '2026-12-01', typ: 'Wydatek', kwota: 7, kategoria: 'Transport', podkategoria: '', osoba: 'Ala', komentarz: '' }, /Zapisz zmiany/],
+  ])('%s: wybrana kategoria, podkategoria i osoba nie znikają', async (_, editData, przycisk) => {
+    const user = userEvent.setup();
+    const { onSubmit, zmien } = otworz({ editData, kategorie: { Wydatek: { Transport: [], Dom: ['Remont'] }, Przychód: {} } });
+    await user.clear(screen.getByLabelText('Kwota (PLN)'));
+    await user.type(screen.getByLabelText('Kwota (PLN)'), '12');
+    await user.selectOptions(screen.getByLabelText('Kategoria'), 'Dom');
+    await user.selectOptions(screen.getByLabelText('Podkategoria'), 'Remont');
+    await user.click(screen.getByRole('button', { name: 'Ola' }));
+    zmien({ editData, osoby: ['Ala'], kategorie: { Wydatek: { Transport: [] }, Przychód: {} } });
+    expect(screen.getByLabelText('Kategoria')).toHaveValue('Dom');
+    expect(screen.getByLabelText('Podkategoria')).toHaveValue('Remont');
+    zaznaczona('Ola spoza listy');
+    await wyslij(user, przycisk);
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ kwota: 12, kategoria: 'Dom', podkategoria: 'Remont', osoba: 'Ola' }));
+  });
+});

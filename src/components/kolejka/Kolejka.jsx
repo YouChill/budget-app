@@ -20,20 +20,44 @@ import {
 import { MIN_KEYWORD } from '../../lib/lokalneReguly';
 import { useRecognitionRules } from './useRecognitionRules';
 import { useAiCategorization } from './useAiCategorization';
+import { useZmianaDanych } from '../../hooks/useZmianaDanych';
+import { trescTransakcji } from '../../hooks/useZmianaObok';
+import { TRESC_NIEZNANA, polaczKarty } from './wyslaneObok';
 import LocalRulesMigrationDialog from './LocalRulesMigrationDialog';
 import KolejkaLista from './KolejkaLista';
+import PaskiZmian from './PaskiZmian';
 
 const formatZl = (n) =>
   `${Number(n).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł`;
 
 // Reguła na bieżącej liście: trafione wiersze są zmienione i zaznaczone.
-// Wiersza w trakcie zapisu nie rusza — do bazy idzie jego poprzednia treść.
+// Wiersza w trakcie zapisu nie rusza (do bazy idzie jego poprzednia treść),
+// rozliczonego gdzie indziej też nie.
 const nalozRegule = (regula, lista) => {
   const { updated } = zastosujRegule(regula, lista);
-  return updated.map((tx, i) => (tx === lista[i] || lista[i]._zapis
+  return updated.map((tx, i) => (tx === lista[i] || lista[i]._zapis || lista[i]._rozliczony
     ? lista[i]
     : { ...tx, _zmieniony: true, _dedup: { ...tx._dedup, wybrana: true } }));
 };
+
+// Treść pozycji do porównania z tym, co jest w bazie. „Dołącz" nie niesie treści.
+const trescPozycji = (p) => (p.transakcja ? trescTransakcji(p.transakcja) : `dołącz ${p.transakcja_id}`);
+
+// Ile operacji zapisała wcześniejsza próba w innej wersji niż ostatnio wysłana.
+// Pytamy bazę tylko o te, które między próbami się zmieniły.
+async function zapisaneInaczej(wyniki, pozycje, wyslanePrzedtem) {
+  const roznice = await Promise.all(wyniki.map(async ({ dowod_id: id, transakcja_id: transakcjaId }) => {
+    const teraz = trescPozycji(pozycje.find(p => p.dowod_id === id));
+    if (!transakcjaId || wyslanePrzedtem.get(id).every(t => t === teraz || t === TRESC_NIEZNANA)) return false;
+    try {
+      return trescTransakcji(await api.getTransakcja(transakcjaId)) !== teraz;
+    } catch (err) {
+      logger.warn('Kolejka', 'nie udało się porównać zapisanej operacji:', err);
+      return false;
+    }
+  }));
+  return roznice.filter(Boolean).length;
+}
 
 const wgDaty = (a, b) => a.data.localeCompare(b.data);
 
@@ -65,7 +89,12 @@ const FILTRY_POCZATKOWE = { status: 'wszystkie', miesiac: '', zrodlo: '' };
  * Odpowiedź serwera może przyjść, gdy lista jest już inna niż przy wysłaniu
  * (#203), więc po każdym `await` zmieniamy bieżącą listę (`setLista(prev => …)`),
  * nigdy tę sprzed zapisu. Stan wiersza jest w nim samym: `_zmieniony` — ma
- * niezatwierdzone zmiany (#194), `_zapis` — trwa jego zapis, zablokowany.
+ * niezatwierdzone zmiany (#194), `_zapis` — trwa jego zapis, zablokowany,
+ * `_rozliczony` — nie ma go już w kolejce, choć nie rozliczyła go ta lista.
+ *
+ * Zmiany z innych urządzeń (#188) nie przesuwają wierszy: rozliczony gdzie
+ * indziej zostaje wyszarzony na swoim miejscu, a nowe operacje czekają na
+ * „Pokaż". Propozycji w widocznych wierszach nie przeliczamy.
  */
 export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, czySesjaTrwa = zawsze, onZmiana, onDirtyChange }) {
   const { addToast } = useToast();
@@ -82,21 +111,45 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState(null);
   const [filtry, setFiltry] = useState(FILTRY_POCZATKOWE);
-  const saZmiany = lista.some(tx => tx._zmieniony);
+  // Poprawek w rozliczonym gdzie indziej nie da się już zapisać.
+  const saZmiany = lista.some(tx => tx._zmieniony && !tx._rozliczony);
+  // Operacje, które doszły do kolejki po wczytaniu listy.
+  const [doszly, setDoszly] = useState([]);
+  const [pokazywanie, setPokazywanie] = useState(false);
   // Id operacji, których przywrócenie jest w toku.
   const [przywracane, setPrzywracane] = useState(() => new Set());
   // Każda zmiana ponawia pobranie wykluczonych i unieważnia trwające.
   const [wersjaWykluczonych, setWersjaWykluczonych] = useState(0);
-  const [ladowania, setLadowania] = useState(0);
+  const [doAi, setDoAi] = useState(null); // { ids }: wiersze, które właśnie doszły na listę
   const [ruleNotification, setRuleNotification] = useState(null);
   // Kontekst parowania z ostatniego załadowania — dla przywróconych wierszy.
   const kontekstRef = useRef(null);
-  // Trwające pobrania kolejki: każde zbiera operacje przywrócone po jego
-  // starcie, bo jego odpowiedź może ich jeszcze nie zawierać.
+  // Trwające pobrania kolejki: każde zbiera operacje przywrócone i rozliczone
+  // stąd po jego starcie, bo jego odpowiedź może mieć jeszcze stan sprzed.
   const pobraniaRef = useRef(new Set());
+  const pobierzKolejke = async () => {
+    const pobranie = { przywrocone: new Map(), rozliczone: new Set() };
+    pobraniaRef.current.add(pobranie);
+    try {
+      return { dowody: await api.getKolejka(), ...pobranie };
+    } finally {
+      pobraniaRef.current.delete(pobranie);
+    }
+  };
+  // Co wysłano stąd (zatwierdzenie, wykluczenie), także bez odpowiedzi: id →
+  // wysłane treści. Takiej operacji nie przypisujemy innemu urządzeniu (#254).
+  const wyslaneRef = useRef(new Map());
+  const zapamietajWyslane = (id, tresc) =>
+    wyslaneRef.current.set(id, [...(wyslaneRef.current.get(id) ?? []), tresc]);
+  const kartyRef = useRef(null);
+  useEffect(() => {
+    const karty = polaczKarty(ids => ids.forEach(id => zapamietajWyslane(id, TRESC_NIEZNANA)));
+    kartyRef.current = karty;
+    return () => karty.zamknij();
+  }, []);
 
   const { aiLoading, aiMatchCount } = useAiCategorization({
-    uruchom: ladowania, aiEnabled, transactions: lista, setTransactions: setLista, kategorie,
+    doAi, aiEnabled, transactions: lista, setTransactions: setLista, kategorie,
   });
 
   // Komunikat jest nad listą, a „Zatwierdź" pod nią — na telefonie przy długiej
@@ -127,41 +180,45 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
   useLayoutEffect(() => { propozycjeRef.current = zPropozycjami; }, [zPropozycjami]);
   useLayoutEffect(() => { listaRef.current = lista; }, [lista]);
 
+  const pobierzKontekst = async (wszystkieDaty) => {
+    const daty = [...wszystkieDaty].sort();
+    kontekstRef.current = await api.getKontekstParowania(
+      przesunDate(daty[0], -2), przesunDate(daty[daty.length - 1], 2), { hmacAliasow: true }
+    );
+  };
+
+  const wczytanaRef = useRef(false);
   const zaladuj = useCallback(async () => {
     const przywrocone = new Map();
-    pobraniaRef.current.add(przywrocone);
+    const pobranie = { przywrocone, rozliczone: new Set() };
+    pobraniaRef.current.add(pobranie);
     try {
       const dowody = await api.getKolejka();
       kontekstRef.current = null;
-      if (dowody.length > 0) {
-        const daty = dowody.map(d => d.data).sort();
-        kontekstRef.current = await api.getKontekstParowania(
-          przesunDate(daty[0], -2), przesunDate(daty[daty.length - 1], 2), { hmacAliasow: true }
-        );
-      }
+      if (dowody.length > 0) await pobierzKontekst(dowody.map(d => d.data));
       const wczytane = new Set(dowody.map(d => d.id));
       const brakujace = [...przywrocone.values()].filter(d => !wczytane.has(d.id));
       setLista(propozycjeRef.current([...dowody, ...brakujace].sort(wgDaty)));
       setError(null);
-      setLadowania(n => n + 1);
+      setDoAi({ ids: null });
+      wczytanaRef.current = true;
     } catch (err) {
       logger.error('Kolejka', 'ładowanie kolejki nie powiodło się:', err);
       setError(err.brakMigracji
         ? 'Baza nie ma migracji kolejki importu.'
         : BLAD_KOLEJKI);
     } finally {
-      pobraniaRef.current.delete(przywrocone);
+      pobraniaRef.current.delete(pobranie);
       setIsLoading(false);
     }
   }, []);
 
   // Propozycje liczymy raz, po wczytaniu reguł — późniejsza zmiana reguł
   // nie przelicza listy (nadpisałaby ręczne edycje).
-  const pierwszeLadowanie = useRef(false);
+  const ladowanieRef = useRef(null); // obietnica ostatniego ładowania całej listy
   useEffect(() => {
-    if (!regulyGotowe || pierwszeLadowanie.current) return;
-    pierwszeLadowanie.current = true;
-    zaladuj();
+    if (!regulyGotowe || ladowanieRef.current) return;
+    ladowanieRef.current = zaladuj();
   }, [regulyGotowe, zaladuj]);
 
   useEffect(() => {
@@ -201,7 +258,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
   // ── Edycja (tylko w pamięci) ─────────────────────────────────────────────────
 
   const zmien = (id, fn) => setLista(prev => prev.map(tx =>
-    (tx.dowodId === id && !tx._zapis ? { ...fn(tx), _zmieniony: true } : tx)));
+    (tx.dowodId === id && !tx._zapis && !tx._rozliczony ? { ...fn(tx), _zmieniony: true } : tx)));
 
   // Blokada wierszy na czas zapisu ('zatwierdzanie' | 'wykluczanie'; null zdejmuje).
   const ustawZapis = (ids, zapis) => {
@@ -263,29 +320,89 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
   // ── Zatwierdzanie i wykluczanie ─────────────────────────────────────────────
 
   const widoczne = useMemo(() => lista.filter(tx => pasujeDoFiltrow(tx, filtry)), [lista, filtry]);
-  const doZatwierdzenia = widoczne.filter(tx => tx._dedup?.wybrana !== false && !tx._zapis);
+  const doZatwierdzenia = widoczne.filter(tx => tx._dedup?.wybrana !== false && !tx._zapis && !tx._rozliczony);
 
   const usunZListy = (ids) => {
     const usuniete = new Set(ids);
+    pobraniaRef.current.forEach(p => ids.forEach(id => p.rozliczone.add(id)));
     setLista(prev => prev.filter(tx => !usuniete.has(tx.dowodId)));
   };
 
-  // Usuwa wiersze, których nie ma już w kolejce (zatwierdzone/wykluczone na
-  // innym urządzeniu) — bez gubienia edycji reszty. Zwraca id z bazy albo null.
-  const odswiez = async () => {
-    const przywrocone = new Map();
-    pobraniaRef.current.add(przywrocone);
+  // Dostawia operacje, które doszły, z propozycjami liczonymi na świeżych danych.
+  const pokazDoszle = async (nowe) => {
+    const uzgodnione = uzgodnioneRef.current;
+    setPokazywanie(true);
     try {
-      const wBazie = new Set((await api.getKolejka()).map(d => d.id));
-      setLista(prev => prev.filter(tx => wBazie.has(tx.dowodId) || przywrocone.has(tx.dowodId)));
-      return wBazie;
+      await pobierzKontekst([...listaRef.current, ...nowe].map(w => w.data));
+      const wiersze = propozycjeRef.current(nowe);
+      const dodane = new Set(wiersze.map(tx => tx.dowodId));
+      setLista(prev => [
+        ...prev, ...wiersze.filter(w => !prev.some(tx => tx.dowodId === w.dowodId)),
+      ].sort(wgDaty));
+      setDoszly(prev => prev.filter(d => !dodane.has(d.id)));
+      setDoAi({ ids: dodane });
+      // W trakcie przyszedł nowszy stan kolejki, a tych wierszy jeszcze nie było.
+      if (uzgodnioneRef.current !== uzgodnione) odswiezRef.current();
+    } catch (err) {
+      logger.error('Kolejka', 'wczytanie nowych operacji nie powiodło się:', err);
+      setDoszly(nowe);
+      setError('Nie udało się wczytać nowych operacji. Spróbuj ponownie.');
+    } finally {
+      setPokazywanie(false);
+    }
+  };
+
+  const nrOdswiezeniaRef = useRef(0);
+  const uzgodnioneRef = useRef(0);
+  const odswiezRef = useRef(null);
+  // Uzgadnia listę z bazą bez gubienia edycji i bez przesuwania wierszy.
+  // `wlasne`: operacje z zapisu, na którego wynik czeka użytkownik — te, których
+  // nie ma już w kolejce, znikają. Wiersze w trakcie innego zapisu zostają.
+  // Zwraca id z bazy albo null.
+  const odswiez = async (wlasne = []) => {
+    const nr = ++nrOdswiezeniaRef.current;
+    let pobrane;
+    try {
+      pobrane = await pobierzKolejke();
     } catch (err) {
       logger.error('Kolejka', 'odświeżenie kolejki nie powiodło się:', err);
       return null;
-    } finally {
-      pobraniaRef.current.delete(przywrocone);
     }
+    const { dowody, przywrocone, rozliczone } = pobrane;
+    const wBazie = new Set(dowody.map(d => d.id));
+    const jest = (id) => wBazie.has(id) || przywrocone.has(id);
+    const zniknie = new Set(wlasne);
+    // Starsza odpowiedź nie cofa nowszej; własny zapis i tak trzeba domknąć.
+    const nieaktualna = nr < uzgodnioneRef.current;
+    if (!nieaktualna) uzgodnioneRef.current = nr;
+    setLista(prev => prev.flatMap(tx => {
+      if (zniknie.has(tx.dowodId)) return jest(tx.dowodId) ? [tx] : [];
+      if (nieaktualna || tx._zapis) return [tx];
+      const rozliczony = jest(tx.dowodId) ? null : wyslaneRef.current.has(tx.dowodId) ? 'niepewne' : 'obok';
+      return [(tx._rozliczony ?? null) === rozliczony ? tx : { ...tx, _rozliczony: rozliczony }];
+    }));
+    if (!nieaktualna) {
+      const naLiscie = new Set(listaRef.current.map(tx => tx.dowodId));
+      const nowe = dowody.filter(d => !naLiscie.has(d.id) && !rozliczone.has(d.id));
+      // Na pustej liście nie ma czego przesunąć.
+      if (nowe.length > 0 && naLiscie.size === 0) await pokazDoszle(nowe);
+      else setDoszly(nowe);
+    }
+    return wBazie;
   };
+  useLayoutEffect(() => { odswiezRef.current = odswiez; });
+
+  // Zmiana na innym urządzeniu albo powrót do aplikacji.
+  useZmianaDanych(['transakcje_dowody'], async () => {
+    if (!ladowanieRef.current) return; // kolejka dopiero się wczyta
+    await ladowanieRef.current;
+    if (wczytanaRef.current) odswiez();
+    else ladowanieRef.current = zaladuj();
+  });
+
+  // Po kliknięciu przycisk znika razem z paskiem.
+  const tytulRef = useRef(null);
+  const naTytul = () => tytulRef.current?.focus({ preventScroll: true });
 
   // Operacje z nieudanego zapisu, o których nie wiadomo, czy dotarły.
   const niepewneRef = useRef([]);
@@ -296,7 +413,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
   useLayoutEffect(() => {
     poPowrocieRef.current = async () => {
       setError(null);
-      const wBazie = await odswiez();
+      const wBazie = await odswiez(niepewneRef.current);
       const zostaly = niepewneRef.current.filter(id => !wBazie || wBazie.has(id));
       if (wBazie) niepewneRef.current = [];
       if (zostaly.length === 0) return;
@@ -318,20 +435,24 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     if (doZatwierdzenia.some(tx => !tx.kategoria)) { setError('Każda zatwierdzana operacja musi mieć kategorię'); return; }
 
     const ids = doZatwierdzenia.map(tx => tx.dowodId);
+    const pozycje = pozycjeZatwierdzenia(doZatwierdzenia);
+    const wyslanePrzedtem = new Map(wyslaneRef.current);
+    pozycje.forEach(p => zapamietajWyslane(p.dowod_id, trescPozycji(p)));
+    kartyRef.current?.powiadom(ids);
     nowaProba();
     const autor = biezacyUzytkownik();
     setIsSaving(true);
     ustawZapis(ids, 'zatwierdzanie');
     let wynik;
     try {
-      wynik = await api.zatwierdzKolejke(pozycjeZatwierdzenia(doZatwierdzenia), autor);
+      wynik = await api.zatwierdzKolejke(pozycje, autor);
     } catch (err) {
       logger.error('Kolejka', 'zatwierdzanie nie powiodło się:', err);
       setError(opisBledu(err));
       niepewneRef.current = ids;
       // Błąd nie znaczy, że nic nie zapisano: odpowiedź mogła zginąć albo padła
       // dopiero kolejna partia. Wiersze odblokujemy, gdy znikną już zapisane.
-      const wBazie = await odswiez();
+      const wBazie = await odswiez(ids);
       if (wBazie) niepewneRef.current = [];
       const zapisane = wBazie ? ids.filter(id => !wBazie.has(id)).length : 0;
       if (zapisane > 0) {
@@ -358,7 +479,15 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     const zapisane = wynik.zatwierdzone + wynik.dolaczone;
     if (zapisane > 0) addToast(`Zatwierdzono ${zapisane} ${odmiana(zapisane, 'operację', 'operacje', 'operacji')}`);
     if (wynik.pominiete > 0) {
-      addToast(`${wynik.pominiete} ${odmiana(wynik.pominiete, 'operacja była już rozliczona', 'operacje były już rozliczone', 'operacji było już rozliczonych')} na innym urządzeniu — lista odświeżona`, 'info');
+      const pominiete = wynik.wyniki.filter(w => w.status === 'pominieta');
+      // Po limicie czasu mogła je rozliczyć poprzednia próba stąd (#254).
+      const stad = pominiete.filter(w => wyslanePrzedtem.has(w.dowod_id));
+      addToast(`${wynik.pominiete} ${odmiana(wynik.pominiete, 'operacja była już rozliczona', 'operacje były już rozliczone', 'operacji było już rozliczonych')}${stad.length > 0 ? '' : ' na innym urządzeniu'} — lista odświeżona`, 'info');
+      const inaczej = await zapisaneInaczej(stad, pozycje, wyslanePrzedtem);
+      if (!czySesjaTrwa()) return;
+      if (inaczej > 0) {
+        addToast(`${inaczej} ${odmiana(inaczej, 'operacja zapisała się', 'operacje zapisały się', 'operacji zapisało się')} wcześniej, bez Twoich ostatnich poprawek. Popraw ${odmiana(inaczej, 'ją', 'je', 'je')} na liście transakcji miesiąca.`, 'error');
+      }
     }
     if (aiEnabled) {
       categoryAI.saveCategoryRulesBatch(doZatwierdzenia.filter(tx => tx._dedup?.akcja !== 'dolacz'), autor)
@@ -369,6 +498,9 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
   };
 
   const handleWyklucz = async (id) => {
+    const wyslanaPrzedtem = wyslaneRef.current.has(id);
+    zapamietajWyslane(id, 'wykluczenie');
+    kartyRef.current?.powiadom([id]);
     nowaProba();
     ustawZapis([id], 'wykluczanie');
     let n;
@@ -378,7 +510,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       logger.error('Kolejka', 'wykluczenie nie powiodło się:', err);
       const blad = 'Nie udało się wykluczyć operacji';
       setError(blad);
-      const wBazie = await odswiez();
+      const wBazie = await odswiez([id]);
       if (wBazie && !wBazie.has(id)) { // zapisane, zginęła tylko odpowiedź
         setError(prev => (prev === blad ? null : prev));
         setWersjaWykluczonych(v => v + 1);
@@ -391,7 +523,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     usunZListy([id]);
     setWersjaWykluczonych(v => v + 1);
     if (!czySesjaTrwa()) return;
-    if (n === 0) addToast('Operacja była już rozliczona na innym urządzeniu — lista odświeżona', 'info');
+    if (n === 0) addToast(`Operacja była już rozliczona${wyslanaPrzedtem ? '' : ' na innym urządzeniu'} — lista odświeżona`, 'info');
     await odswiez();
     if (czySesjaTrwa()) onZmiana?.();
   };
@@ -405,9 +537,16 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       setWykluczone(prev => (prev ?? []).filter(d => d.id !== dowod.id));
       setWersjaWykluczonych(v => v + 1);
       if (n > 0) {
-        pobraniaRef.current.forEach(przywrocone => przywrocone.set(dowod.id, nowy));
+        pobraniaRef.current.forEach(p => {
+          p.przywrocone.set(dowod.id, nowy);
+          p.rozliczone.delete(dowod.id);
+        });
+        wyslaneRef.current.delete(dowod.id);
         const [wiersz] = propozycjeRef.current([nowy]);
-        setLista(prev => (prev.some(tx => tx.dowodId === dowod.id) ? prev : [...prev, wiersz].sort(wgDaty)));
+        setDoszly(prev => prev.filter(d => d.id !== dowod.id));
+        setLista(prev => (prev.some(tx => tx.dowodId === dowod.id)
+          ? prev.map(tx => (tx.dowodId === dowod.id ? { ...tx, _rozliczony: null } : tx))
+          : [...prev, wiersz].sort(wgDaty)));
       }
       if (czySesjaTrwa()) onZmiana?.();
     } catch (err) {
@@ -420,13 +559,16 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
 
   // ── Render ───────────────────────────────────────────────────────────────────
 
+  const czekajace = lista.filter(tx => !tx._rozliczony);
+  const rozliczone = lista.filter(tx => tx._rozliczony);
+
   return (
     <section className="space-y-4 min-w-0" aria-labelledby="kolejka-title">
       <div className="rounded-3xl bg-white/80 border border-gray-100 shadow-sm p-4 sm:p-6 space-y-4 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="kolejka-title" className="text-lg font-semibold text-gray-800">
+          <h2 id="kolejka-title" ref={tytulRef} tabIndex={-1} className="text-lg font-semibold text-gray-800 outline-none">
             Do rozliczenia
-            <span className="ml-2 text-sm font-normal text-gray-400">({lista.length})</span>
+            <span className="ml-2 text-sm font-normal text-gray-400">({czekajace.length})</span>
           </h2>
           <div className="flex gap-1 bg-gray-50 rounded-2xl border border-gray-100 p-1" role="tablist" aria-label="Kolejka">
             {[['nowy', 'Do rozliczenia'], ['wykluczony', 'Wykluczone']].map(([id, label]) => (
@@ -456,19 +598,28 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
           <p className="text-sm text-gray-500 text-center py-10">Ładowanie kolejki…</p>
         ) : (
           <KolejkaLista
+            paski={(
+              <PaskiZmian
+                rozliczone={rozliczone}
+                doszlo={doszly.length}
+                pokazywanie={pokazywanie}
+                onUsun={() => { usunZListy(rozliczone.map(tx => tx.dowodId)); naTytul(); }}
+                onPokaz={() => { pokazDoszle(doszly); naTytul(); }}
+              />
+            )}
             widoczne={widoczne}
             liczbaWszystkich={lista.length}
             kategorie={kategorie}
             osoby={osoby}
             filtry={filtry}
             setFiltry={setFiltry}
-            liczbyStatusow={liczStatusy(lista)}
+            liczbyStatusow={liczStatusy(czekajace)}
             miesiace={miesiaceKolejki(lista)}
             zrodla={zrodlaKolejki(lista)}
             aiEnabled={aiEnabled}
             aiLoading={aiLoading}
             aiMatchCount={aiMatchCount}
-            unmappedCount={lista.filter(bezKategorii).length}
+            unmappedCount={czekajace.filter(bezKategorii).length}
             ruleNotification={ruleNotification}
             onDismissRuleNotification={() => setRuleNotification(null)}
             rules={rules}

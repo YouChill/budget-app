@@ -235,7 +235,8 @@ describe('Kolejka — ostrzeżenie o niezatwierdzonych zmianach', () => {
     zmienOsobe(/XYZ/);
     wBazie = [D.play]; // Biedronkę rozliczono gdzie indziej
     fireEvent.click(screen.getByRole('button', { name: 'Wyklucz operację z 2026-10-05' }));
-    await waitFor(() => expect(screen.queryByDisplayValue('BIEDRONKA 123')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByDisplayValue(/XYZ/)).not.toBeInTheDocument());
+    expect(await screen.findByText('Rozliczono na innym urządzeniu')).toBeInTheDocument();
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
   });
 
