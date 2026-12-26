@@ -127,20 +127,11 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
   // Trwające pobrania kolejki: każde zbiera operacje przywrócone i rozliczone
   // stąd po jego starcie, bo jego odpowiedź może mieć jeszcze stan sprzed.
   const pobraniaRef = useRef(new Set());
-  const pobierzKolejke = async (wlasne) => {
+  const pobierzKolejke = async () => {
     const pobranie = { przywrocone: new Map(), rozliczone: new Set() };
     pobraniaRef.current.add(pobranie);
     try {
-      const dowody = await api.getKolejka();
-      // O zniknięte nie stąd pytamy osobno: rozliczone czy wykluczone.
-      const znane = new Set([...dowody.map(d => d.id), ...wyslaneRef.current.keys(), ...wlasne]);
-      const zniknely = listaRef.current.map(tx => tx.dowodId).filter(id => !znane.has(id));
-      const wykluczoneObok = zniknely.length === 0 ? new Set()
-        : await api.getWykluczoneSposrod(zniknely).catch(err => {
-          logger.warn('Kolejka', 'nie udało się sprawdzić wykluczonych:', err);
-          return new Set();
-        });
-      return { dowody, wykluczoneObok, ...pobranie };
+      return { dowody: await api.getKolejka(), ...pobranie };
     } finally {
       pobraniaRef.current.delete(pobranie);
     }
@@ -364,6 +355,22 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
   const nrOdswiezeniaRef = useRef(0);
   const uzgodnioneRef = useRef(0);
   const odswiezRef = useRef(null);
+  // Rozliczone czy wykluczone? Wiersz jest już wyszarzony, więc nic na to nie czeka.
+  const doprecyzujPodpisy = async (nr, ids) => {
+    if (ids.length === 0) return;
+    try {
+      const wykluczone = await api.getWykluczoneSposrod(ids);
+      if (nr !== uzgodnioneRef.current) return; // zapyta nowsze odświeżenie
+      const sprawdzone = new Set(ids);
+      setLista(prev => prev.map(tx => {
+        if (!sprawdzone.has(tx.dowodId) || !['obok', 'wykluczony'].includes(tx._rozliczony)) return tx;
+        const podpis = wykluczone.has(tx.dowodId) ? 'wykluczony' : 'obok';
+        return podpis === tx._rozliczony ? tx : { ...tx, _rozliczony: podpis };
+      }));
+    } catch (err) {
+      logger.warn('Kolejka', 'nie udało się sprawdzić wykluczonych:', err);
+    }
+  };
   // Uzgadnia listę z bazą bez gubienia edycji i bez przesuwania wierszy.
   // `wlasne`: operacje z zapisu, na którego wynik czeka użytkownik — te, których
   // nie ma już w kolejce, znikają. Wiersze w trakcie innego zapisu zostają.
@@ -372,12 +379,12 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     const nr = ++nrOdswiezeniaRef.current;
     let pobrane;
     try {
-      pobrane = await pobierzKolejke(wlasne);
+      pobrane = await pobierzKolejke();
     } catch (err) {
       logger.error('Kolejka', 'odświeżenie kolejki nie powiodło się:', err);
       return null;
     }
-    const { dowody, wykluczoneObok, przywrocone, rozliczone } = pobrane;
+    const { dowody, przywrocone, rozliczone } = pobrane;
     const wBazie = new Set(dowody.map(d => d.id));
     const jest = (id) => wBazie.has(id) || przywrocone.has(id);
     const zniknie = new Set(wlasne);
@@ -389,10 +396,12 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       if (nieaktualna || tx._zapis) return [tx];
       const rozliczony = jest(tx.dowodId) ? null
         : wyslaneRef.current.has(tx.dowodId) ? 'niepewne'
-          : wykluczoneObok.has(tx.dowodId) ? 'wykluczony' : 'obok';
+          : tx._rozliczony === 'wykluczony' ? 'wykluczony' : 'obok';
       return [(tx._rozliczony ?? null) === rozliczony ? tx : { ...tx, _rozliczony: rozliczony }];
     }));
     if (!nieaktualna) {
+      doprecyzujPodpisy(nr, listaRef.current.map(tx => tx.dowodId)
+        .filter(id => !jest(id) && !zniknie.has(id) && !wyslaneRef.current.has(id)));
       const naLiscie = new Set(listaRef.current.map(tx => tx.dowodId));
       const nowe = dowody.filter(d => !naLiscie.has(d.id) && !rozliczone.has(d.id));
       // Na pustej liście nie ma czego przesunąć.

@@ -125,6 +125,18 @@ describe('operacja rozliczona na innym urządzeniu', () => {
     api.getWykluczoneSposrod.mockRejectedValue(new Error('sieć'));
     await obok([]);
     expect(wiersz('XYZ').getByText('Rozliczono na innym urządzeniu')).toBeInTheDocument();
+    expect(wiersz('BIEDRONKA').getByText('Wykluczono na innym urządzeniu')).toBeInTheDocument();
+  });
+
+  it('szarzeje od razu, a podpis „Wykluczono" dochodzi po odpowiedzi', async () => {
+    await otworz();
+    let oddaj;
+    api.getWykluczoneSposrod.mockReturnValue(new Promise(ok => { oddaj = ok; }));
+    await obok([ORL, XYZ]);
+    expect(wiersz('BIEDRONKA').getByText('Rozliczono na innym urządzeniu')).toBeInTheDocument();
+    expect(wiersz('BIEDRONKA').getByLabelText('Kategoria')).toBeDisabled();
+    await act(async () => oddaj(new Set(['bie'])));
+    expect(wiersz('BIEDRONKA').getByText('Wykluczono na innym urządzeniu')).toBeInTheDocument();
   });
 
   it('wiersza w trakcie zatwierdzania nie rusza', async () => {
@@ -185,6 +197,14 @@ describe('nowe operacje', () => {
     await klik('Usuń z listy');
     expect(opisy()).toEqual(['ABC']);
     expect(paski()).toBe('');
+  });
+
+  it('„Usuń z listy" przy pozostałych wierszach: nowe dalej czekają na „Pokaż"', async () => {
+    await otworz();
+    await obok([ABC, ORL, XYZ]);
+    await klik('Usuń z listy');
+    expect(opisy()).toEqual(['ORLEN', 'XYZ']);
+    expect(paski()).toBe('Doszła 1 operacja.Pokaż');
   });
 
   it('rozliczone tam w trakcie „Pokaż" są po dostawieniu oznaczone', async () => {

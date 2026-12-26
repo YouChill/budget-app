@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { Component, createRef } from 'react';
 import { odmiana } from '../../utils/format';
 
 const Pasek = ({ children, przycisk, onClick, disabled }) => (
@@ -17,65 +17,43 @@ const coZrobiono = (rozliczone) => {
 };
 
 /**
- * Tabela pod paskami stoi na ekranie w miejscu, gdy zmienia się ich wysokość:
- * o tyle samo przewijamy stronę. Za krótką stronę wydłuża `dol`, pas w kolorze,
- * którym kończy się tło aplikacji.
- * Gdy nie ma już dokąd przewinąć w górę, brakujące miejsce zostaje puste
- * (minHeight) — chyba że paski zniknęły po kliknięciu, bo wtedy lista i tak się
- * zmienia.
+ * O ile zmienia się wysokość pasków, o tyle przewijamy stronę, żeby tabela pod
+ * nimi stała na ekranie w miejscu (gdy jest dokąd przewinąć). Klasa, bo tylko
+ * getSnapshotBeforeUpdate czyta przewinięcie sprzed zmiany: gdy pasek znika na
+ * dole strony, przeglądarka sama je przycina i korekta liczyłaby się dwa razy.
  */
-function useStalaTabela() {
-  const pudlo = useRef(null);
-  const dol = useRef(null);
-  const wysokosc = useRef(null);
-  const klik = useRef(false);
-  useLayoutEffect(() => {
-    const { style } = pudlo.current;
-    const zmierz = () => pudlo.current.getBoundingClientRect().height;
-    const przewiniecie = window.scrollY;
-    style.minHeight = '';
-    const teraz = zmierz();
-    const cel = przewiniecie + teraz - (wysokosc.current ?? teraz);
-    wysokosc.current = teraz;
-    if (cel === przewiniecie) return;
-    if (cel < 0 && !klik.current) {
-      wysokosc.current = teraz - cel;
-      style.minHeight = `${teraz - cel}px`;
-    }
-    klik.current = false;
-    dol.current.style.display = 'none';
-    const potrzeba = Math.max(cel, 0) + window.innerHeight;
-    const { scrollHeight: koniec, clientWidth } = document.documentElement;
-    if (koniec < potrzeba) {
-      const ramka = pudlo.current.getBoundingClientRect();
-      Object.assign(dol.current.style, {
-        display: 'block',
-        top: `${koniec - ramka.top - window.scrollY}px`,
-        height: `${potrzeba - koniec}px`,
-        left: `${-ramka.left}px`,
-        width: `${clientWidth}px`,
-      });
-    }
-    window.scrollTo(0, Math.max(cel, 0));
-  });
-  return { pudlo, dol, poKliknieciu: () => { klik.current = true; } };
+class BezPrzesuwania extends Component {
+  pudlo = createRef();
+
+  wysokosc() { return this.pudlo.current.getBoundingClientRect().height; }
+
+  getSnapshotBeforeUpdate() { return { przewiniecie: window.scrollY, wysokosc: this.wysokosc() }; }
+
+  componentDidUpdate(_props, _stan, przed) {
+    const roznica = this.wysokosc() - przed.wysokosc;
+    if (roznica !== 0) window.scrollTo(0, przed.przewiniecie + roznica);
+  }
+
+  render() {
+    return (
+      <div ref={this.pudlo} role="status" aria-label="Zmiany w kolejce" className="mb-0! [overflow-anchor:none]">
+        {this.props.children}
+      </div>
+    );
+  }
 }
 
 /** Co zmieniło się w kolejce poza tą listą (#188). */
 export default function PaskiZmian({ rozliczone, doszlo, pokazywanie, onUsun, onPokaz }) {
-  const { pudlo, dol, poKliknieciu } = useStalaTabela();
-  const kliknij = (fn) => () => { poKliknieciu(); fn(); };
-
   const n = rozliczone.length;
   const obok = rozliczone.every(tx => tx._rozliczony !== 'niepewne');
   const zPoprawkami = rozliczone.filter(tx => tx._zmieniony).length;
   // Odstęp (pb zamiast marginesu) jest w środku, żeby wchodził w mierzoną wysokość.
   return (
-    <div ref={pudlo} role="status" aria-label="Zmiany w kolejce" className="relative mb-0! [overflow-anchor:none]">
-      <div ref={dol} aria-hidden="true" className="absolute bg-indigo-50" style={{ display: 'none' }} />
+    <BezPrzesuwania>
       {n > 0 && (
         <div className="pb-4">
-          <Pasek przycisk="Usuń z listy" onClick={kliknij(onUsun)}>
+          <Pasek przycisk="Usuń z listy" onClick={onUsun}>
             {n} {obok
               ? `${odmiana(n, 'operację', 'operacje', 'operacji')} ${coZrobiono(rozliczone)} na innym urządzeniu.`
               : odmiana(n, 'operacja jest już rozliczona.', 'operacje są już rozliczone.', 'operacji jest już rozliczonych.')}
@@ -85,11 +63,11 @@ export default function PaskiZmian({ rozliczone, doszlo, pokazywanie, onUsun, on
       )}
       {doszlo > 0 && (
         <div className="pb-4">
-          <Pasek przycisk={pokazywanie ? 'Wczytywanie…' : 'Pokaż'} onClick={kliknij(onPokaz)} disabled={pokazywanie}>
+          <Pasek przycisk={pokazywanie ? 'Wczytywanie…' : 'Pokaż'} onClick={onPokaz} disabled={pokazywanie}>
             {odmiana(doszlo, 'Doszła', 'Doszły', 'Doszło')} {doszlo} {odmiana(doszlo, 'operacja', 'operacje', 'operacji')}.
           </Pasek>
         </div>
       )}
-    </div>
+    </BezPrzesuwania>
   );
 }
