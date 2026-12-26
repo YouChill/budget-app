@@ -1,4 +1,6 @@
 import Button from './Button';
+import { brakPolaczenia } from '../lib/bladPobrania';
+import { brakTylkoTokenu } from '../lib/odswiezanieTokenu';
 
 /** Zamiast danych okresu, których nie udało się wczytać — zera udawałyby prawdziwe sumy (#219). */
 export function NieWczytano({ czego, powod, onPonow, children }) {
@@ -27,7 +29,17 @@ export function Ostrzezenie({ children, onPonow }) {
   );
 }
 
-/** Dane okresu z pamięci: bez sieci albo po nieudanym odświeżeniu. */
-export const Nieaktualne = ({ isOffline, powod, onPonow }) => (isOffline
-  ? <Ostrzezenie>Brak połączenia — dane mogą być nieaktualne.</Ostrzezenie>
-  : <Ostrzezenie onPonow={onPonow}>Nie udało się odświeżyć danych — mogą być nieaktualne.{powod && ` ${powod}`}</Ostrzezenie>);
+/**
+ * Dane okresu z pamięci: bez sieci albo po nieudanym odświeżeniu. Gdy sieć jest,
+ * a nie odpowiada samo logowanie, ponowienie ma sens. `braki`: czego brakuje.
+ */
+export function Nieaktualne({ isOffline, powod, braki, onPonow }) {
+  const samoLogowanie = isOffline && brakTylkoTokenu();
+  if (isOffline && !samoLogowanie) return <Ostrzezenie>Brak połączenia — dane mogą być nieaktualne{braki}.</Ostrzezenie>;
+  const dlaczego = samoLogowanie ? brakPolaczenia() : powod;
+  return (
+    <Ostrzezenie onPonow={onPonow}>
+      Nie udało się odświeżyć danych — mogą być nieaktualne{braki}.{dlaczego && ` ${dlaczego}`}
+    </Ostrzezenie>
+  );
+}

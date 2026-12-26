@@ -1,5 +1,6 @@
 import { fetchZLimitem } from './limitCzasu';
 import { naCzasZapisu } from './niezapisane';
+import { biezacyUzytkownik } from './wlasciciel';
 
 // Odświeżanie tokenu i start bez sieci po jego wygaśnięciu (#258).
 //
@@ -8,6 +9,10 @@ import { naCzasZapisu } from './niezapisane';
 // Dlatego startowe odświeżenie czeka na serwer tutaj: dla biblioteki to jedno
 // długie żądanie. Aplikacja otwiera się w tym czasie z zapisanej sesji, w stanie
 // „bez tokenu”, który znaczy to samo co brak sieci.
+//
+// Tak samo czeka odświeżenie w otwartej aplikacji (#271). Nieudane auth-js
+// ponawiałby własnym rytmem, a potem przez minutę oddawał zapamiętany błąd, więc
+// powrót sieci nie mógłby go obudzić.
 //
 // Od auth-js zależą tu: próg MARGINES_MS, odrzucanie wyniku odświeżenia, gdy
 // zapisana sesja zmieniła się w trakcie (commit guard), ponawianie tylko błędów
@@ -46,8 +51,15 @@ const linkZMaila = () => /[#?&](access_token|error|error_code|error_description)
 export function przygotujStart(klientAuth) {
   auth = klientAuth;
   const sesja = zapisanaSesja();
-  start = Boolean(sesja?.expires_at) && sesja.expires_at * S - Date.now() < MARGINES_MS && !linkZMaila();
+  start = Boolean(sesja) && czyWygasa(sesja) && !linkZMaila();
+
+  // Czekać na token może też żądanie w drodze: supabase-js pyta o sesję tuż przed
+  // wysłaniem. Bez tego zapis wyszedłby sam po godzinach, gdy wróci sieć.
+  const getSession = klientAuth.getSession.bind(klientAuth);
+  klientAuth.getSession = () => (start ? getSession() : dopokiJestToken(getSession()));
 }
+
+const czyWygasa = (sesja) => Boolean(sesja.expires_at) && sesja.expires_at * S - Date.now() < MARGINES_MS;
 
 /** Zapisana sesja, która od startu czeka na nowy token; null, gdy nie ma na co czekać. */
 export const sesjaBezTokenu = () => (start ? zapisanaSesja() : null);
@@ -72,6 +84,24 @@ export function poZmianieTokenu(fn) {
   sluchacze.add(fn);
   return () => { sluchacze.delete(fn); };
 }
+
+const BEZ_TOKENU = 'BezTokenu';
+export const bladBezTokenu = () => Object.assign(new Error('Sesja czeka na nowy token'), { brakSesji: true, name: BEZ_TOKENU });
+/** Żądanie na pewno nie wyszło. postgrest-js z rzuconego błędu zostawia tekst „nazwa: treść”. */
+export const czyNieWyszlo = (err) => err?.name === BEZ_TOKENU || Boolean(err?.message?.startsWith(`${BEZ_TOKENU}: `));
+
+/** Wynik `obietnicy` albo błąd, gdy zacznie się stan „bez tokenu”. */
+function dopokiJestToken(obietnica) {
+  return new Promise((ok, zle) => {
+    const sprawdz = () => { if (bezTokenu) zle(bladBezTokenu()); };
+    const wypisz = poZmianieTokenu(sprawdz);
+    obietnica.then(ok, zle).finally(wypisz);
+    sprawdz();
+  });
+}
+
+/** Sieć jest, brakuje tylko nowego tokenu: nie odpowiada serwer logowania. */
+export const brakTylkoTokenu = () => navigator.onLine && bezTokenu;
 
 /** Czy wolno pytać serwer o dane. */
 export const jestPolaczenie = () => navigator.onLine && !bezTokenu;
@@ -173,7 +203,10 @@ export async function odswiezToken(adres, opcje) {
   if (!start) {
     const token = tokenZadania(opcje);
     const wykonaj = () => wyslij(adres, opcje, LIMIT_MS);
-    return czyZapisany(token) ? await pojedynczo(token, LIMIT_MS, null, wykonaj) ?? porzucone() : wykonaj();
+    if (!czyZapisany(token)) return wykonaj();
+    // Dopóki token działa, a sieć jest, wystarczą ponowienia auth-js.
+    if (biezacyUzytkownik() && (!navigator.onLine || czyWygasa(zapisanaSesja()))) return czekajWOtwartej(adres, opcje);
+    return await pojedynczo(token, LIMIT_MS, null, wykonaj) ?? porzucone();
   }
   try {
     return await czekajNaSerwer(adres, opcje);
@@ -182,12 +215,26 @@ export async function odswiezToken(adres, opcje) {
   }
 }
 
-async function czekajNaSerwer(adres, opcje) {
+async function czekajWOtwartej(adres, opcje) {
+  const osoba = biezacyUzytkownik();
+  try {
+    return await czekajNaSerwer(adres, opcje, () => ustawBezTokenu(true));
+  } finally {
+    // O nowym tokenie i końcu sesji powie zdarzenie auth-js (AuthContext). Nie ma
+    // go, gdy token odświeżyła inna karta albo odmowa przyszła przed wygaśnięciem.
+    const sesja = zapisanaSesja();
+    if (sesja?.user.id === osoba && sesja.expires_at * S > Date.now()) ustawBezTokenu(false);
+  }
+}
+
+/** `bezPolaczenia()`: nie ma sieci albo serwer nie odpowiedział drugi raz. */
+async function czekajNaSerwer(adres, opcje, bezPolaczenia = () => {}) {
   const token = tokenZadania(opcje);
   const aktualna = () => czyZapisany(token);
   if (!aktualna()) throw new Error('Sesja zmieniła się przed odświeżeniem tokenu');
 
   let proba = 0;
+  let nieudane = 0;
   let ostatnia = -Infinity; // początek ostatniej próby
   let przerwanie = null; // trwa próba
   let ustawZegar = null; // trwa przerwa między próbami
@@ -232,6 +279,7 @@ async function czekajNaSerwer(adres, opcje) {
     window.addEventListener(zdarzenie, wybudzaj, { signal: nasluch.signal });
   }
   document.addEventListener('visibilitychange', wybudzaj, { signal: nasluch.signal });
+  window.addEventListener('offline', bezPolaczenia, { signal: nasluch.signal });
 
   try {
     while (aktualna()) {
@@ -244,11 +292,13 @@ async function czekajNaSerwer(adres, opcje) {
           if (odpowiedz) return odpowiedz;
         } catch {
           // serwer nie odpowiedział: spróbujemy później
+          if (!odRazu) nieudane++;
         } finally {
           przerwanie = null;
         }
       }
       if (!aktualna()) break;
+      if (!navigator.onLine || nieudane > 1) bezPolaczenia();
       await przerwa(odRazu ? 0 : Math.min(ODSTEP_MS * 2 ** proba++, MAX_ODSTEP_MS));
       odRazu = false;
     }

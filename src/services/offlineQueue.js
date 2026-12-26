@@ -90,11 +90,11 @@ export function czekajacaWersja(userId, idTransakcji, queue = getQueue()) {
   return ostatnia.action === 'deleteTransakcja' ? { usuwana: true } : { wersja: ostatnia.payload.transakcja };
 }
 
-function usunWyslana(id) {
+function usunZalatwione(ids) {
   try {
-    saveQueue(getQueue().filter(op => op.id !== id));
+    saveQueue(getQueue().filter(op => !ids.includes(op.id)));
   } catch {
-    wyslane.add(id);
+    ids.forEach(id => wyslane.add(id));
   }
 }
 
@@ -198,6 +198,20 @@ export async function zapiszEdycje({ userId, id, transakcja, podstawa, przed }) 
   return wynik === ZAJETA ? zapisz(false) : wynik;
 }
 
+/**
+ * Edycja odrzucona, bo transakcji już nie ma, a za nią czeka jej usunięcie: cel
+ * jest osiągnięty, więc edycja go nie wstrzymuje i znika razem z nim (#253).
+ * `grupa` to zmiany jednej transakcji, po kolei.
+ */
+const ustepujeUsunieciu = (op, grupa) => op.action === 'updateTransakcja' && op.blad === 'usunieta'
+  && grupa.slice(grupa.findIndex(o => o.id === op.id) + 1).some(o => o.action === 'deleteTransakcja');
+
+/** Grupa stoi na zmianie, którą odrzucił serwer; decyduje użytkownik. */
+function czyWstrzymana(grupa) {
+  const pierwsza = grupa.find(op => !ustepujeUsunieciu(op, grupa));
+  return Boolean(pierwsza) && czyOdrzucona(pierwsza);
+}
+
 // Zmiany pogrupowane po transakcji: w grupie idą po kolei, a błąd zatrzymuje
 // tylko ją. Najpierw te, które najrzadziej zawodziły, żeby jedna wadliwa nie
 // zabierała miejsca pozostałym, gdy wysyłka kończy się wcześniej.
@@ -209,7 +223,7 @@ function grupyDoWyslania(userId, wszystkie) {
     grupy.get(klucz).push(op);
   }
   return [...grupy.values()]
-    .filter(([pierwsza]) => wszystkie || !czyOdrzucona(pierwsza))
+    .filter(grupa => wszystkie || !czyWstrzymana(grupa))
     .sort(([a], [b]) => (a.attempts || 0) - (b.attempts || 0));
 }
 
@@ -224,7 +238,7 @@ const LIMIT_BLEDOW_SERWERA = 3;
  * Wysyła po kolei operacje użytkownika. Udane znikają z kolejki od razu, po
  * jednej. Nieudane zostają z przyczyną (`blad`): kolejka nigdy nie usuwa zmiany,
  * która nie dotarła (#240). Odrzucone przez serwer próbuje ponownie tylko
- * z `wszystkie` („Wyślij ponownie").
+ * z `wszystkie` („Wyślij ponownie"). Wyjątek: ustepujeUsunieciu().
  *
  * `przerwij()` sprawdzane jest przed każdą operacją: po wylogowaniu household_id
  * wyznaczałoby już inne konto, więc pozostałych nie wysyłamy (#200).
@@ -236,6 +250,7 @@ export async function processQueue(userId, { przerwij = () => false, wszystkie =
   const wynik = { succeeded: 0, failed: 0, ponowic: false, zajeta: false };
 
   const wyslijGrupe = async (grupa) => {
+    const ustepujace = []; // edycje, które znikną po udanym usunięciu
     for (const { id } of grupa) {
       if (przerwij()) return 'koniec';
       // Świeży odczyt: wpis mógł w międzyczasie zniknąć (wylogowanie, inna karta).
@@ -250,7 +265,7 @@ export async function processQueue(userId, { przerwij = () => false, wszystkie =
       }
       try {
         await processOfflineOperation(op, op.userId || userId);
-        usunWyslana(id);
+        usunZalatwione(op.action === 'deleteTransakcja' ? [...ustepujace, id] : [id]);
         wynik.succeeded++;
         poKazdej?.();
       } catch (err) {
@@ -264,6 +279,10 @@ export async function processQueue(userId, { przerwij = () => false, wszystkie =
         // 401 nie jest winą zmiany, więc nie liczy się jako próba (#222).
         popraw(id, blad === 'sesja' ? { blad } : { blad, attempts: (op.attempts || 0) + 1 });
         poKazdej?.();
+        if (ustepujeUsunieciu({ ...op, blad }, grupa)) {
+          ustepujace.push(id);
+          continue;
+        }
         if (blad !== 'sesja') wynik.failed++;
         if (czyOdrzucona({ blad })) return 'odrzucona';
         wynik.ponowic = true;

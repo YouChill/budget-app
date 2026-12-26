@@ -18,6 +18,8 @@ vi.mock('../services/api', () => ({
   getBudgets: vi.fn().mockResolvedValue([]),
   getAvailableYears: vi.fn().mockResolvedValue([2026, 2025, 2024]),
   getTransakcjeForYear: vi.fn(),
+  getTransakcja: vi.fn(),
+  updateTransakcja: vi.fn(),
   getUserProfile: vi.fn().mockResolvedValue({ household_id: 'h1' }),
   getLicznikKolejki: vi.fn().mockResolvedValue(0),
 }));
@@ -58,6 +60,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   api.getAllData.mockResolvedValue(miesiac);
   api.getAvailableYears.mockResolvedValue([2026, 2025, 2024]);
+  api.getLicznikKolejki.mockReset().mockResolvedValue(0);
   lata();
 });
 afterEach(() => {
@@ -131,6 +134,49 @@ describe('Miesiąc: błąd obok wczytanych transakcji (#237, #239)', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     await klik('Spróbuj ponownie');
     await waitFor(() => expect(screen.queryByText(/Nie udało się/)).not.toBeInTheDocument());
+  });
+
+  it('„sumy są niepełne” wraca razem z miesiącem, także bez sieci (#261)', async () => {
+    api.getLicznikKolejki.mockImplementation(async ({ od } = {}) => (od === '2026-10-01' ? 3 : 0));
+    otworz('/wydatki/miesiac/2026-10');
+    await screen.findByText(/3 operacji z tego miesiąca/);
+    await klik('Następny miesiąc');
+    await waitFor(() => expect(api.getLicznikKolejki).toHaveBeenCalledWith({ od: '2026-11-01', do: '2026-11-30' }));
+    await screen.findByText('Transakcje (1)');
+    expect(screen.queryByText(/sumy są niepełne/)).not.toBeInTheDocument();
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    await klik('Poprzedni miesiąc');
+    expect(await screen.findByText(/3 operacji z tego miesiąca czeka na rozliczenie — sumy są niepełne/)).toBeInTheDocument();
+    await klik('Następny miesiąc');
+    await screen.findByText('Transakcje (1)');
+    expect(screen.queryByText(/sumy są niepełne/)).not.toBeInTheDocument();
+  });
+
+  it('własna edycja po limicie czasu nie wygląda na cudzą (#257)', async () => {
+    const [stara] = miesiac.transakcje;
+    api.getTransakcja.mockResolvedValue(stara);
+    api.updateTransakcja.mockRejectedValue(Object.assign(new Error('x'), { code: 'LIMIT_CZASU', httpStatus: 408 }));
+    otworz('/wydatki/miesiac/2026-11');
+    const edytuj = async () => userEvent.click((await screen.findAllByRole('button', { name: /^Edytuj/ }))[0]);
+    await edytuj();
+    await userEvent.clear(screen.getByLabelText(/Kwota/));
+    await userEvent.type(screen.getByLabelText(/Kwota/), '55');
+    await klik(/Zapisz/);
+    await screen.findByText(/nie wiadomo, czy zmiana dotarła/);
+    api.getTransakcja.mockResolvedValue({ ...stara, kwota: 55 }); // jednak dotarła
+    const pobran = api.getAllData.mock.calls.length;
+    await klik('Zamknij formularz'); // lista się odświeża, tu jeszcze ze starą treścią
+    await waitFor(() => expect(api.getAllData).toHaveBeenCalledTimes(pobran + 1));
+    await edytuj();
+    expect(await screen.findByText(/Twoja poprzednia zmiana tej transakcji jest już zapisana/)).toBeInTheDocument();
+    expect(screen.queryByText(/na innym urządzeniu/)).not.toBeInTheDocument();
+    api.getAllData.mockResolvedValue({ ...miesiac, transakcje: [{ ...stara, kwota: 55 }] });
+    await klik('Zamknij formularz');
+    await screen.findByText('Transakcje (1)');
+    await edytuj();
+    expect(screen.getByLabelText(/Kwota/)).toHaveValue(55);
+    expect(screen.queryByText(/Twoja poprzednia zmiana/)).not.toBeInTheDocument();
   });
 
   it('401 bez wylogowania: przyczyna w Miesiącu (#242)', async () => {
@@ -294,5 +340,18 @@ describe('sieć jest, brakuje tylko nowego tokenu (#258)', () => {
     sprawdzOdswiezanie.mockClear();
     await klik('Spróbuj ponownie');
     expect(sprawdzOdswiezanie).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['/wydatki/miesiac/2026-11', 'Transakcje (1)'], ['/wydatki/rok/2026', 'wydatki roku: 26']])('%s z danymi: tak samo', async (adres, dane) => {
+    ustawBezTokenu(false);
+    otworz(adres);
+    await screen.findByText(dane);
+    act(() => ustawBezTokenu(true));
+    expect(screen.getByText('Nie udało się odświeżyć danych — mogą być nieaktualne. Serwer logowania nie odpowiada.')).toBeInTheDocument();
+    expect(screen.queryByText(/Brak połączenia/)).not.toBeInTheDocument();
+    sprawdzOdswiezanie.mockClear();
+    await klik('Spróbuj ponownie');
+    expect(sprawdzOdswiezanie).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(dane)).toBeInTheDocument();
   });
 });

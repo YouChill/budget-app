@@ -42,11 +42,12 @@ export default function YearlySummary({ year }) {
     <div className="space-y-6">
       {/* Bez sieci jedno zdanie, także o tym, czego brakuje. */}
       {isOffline && (
-        <Ostrzezenie>
-          Brak połączenia — dane mogą być nieaktualne
-          {activeTab === 'overview' && data.bladPoprzedniego && !data.wczytanyPoprzedni && `, brakuje porównania z rokiem ${year - 1}`}
-          {activeTab === 'compare' && data.bladLat && !data.wczytaneLata && ', brakuje listy lat do porównania'}.
-        </Ostrzezenie>
+        <Nieaktualne
+          isOffline
+          onPonow={onPonow}
+          braki={activeTab === 'overview' && data.bladPoprzedniego && !data.wczytanyPoprzedni ? `, brakuje porównania z rokiem ${year - 1}`
+            : activeTab === 'compare' && data.bladLat && !data.wczytaneLata ? ', brakuje listy lat do porównania' : null}
+        />
       )}
       {!isOffline && data.blad && <Nieaktualne onPonow={onPonow} />}
       {!isOffline && data.bladPoprzedniego && activeTab === 'overview' && (

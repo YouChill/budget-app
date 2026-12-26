@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { addToQueue, czekajacaWersja, zapiszEdycje } from '../services/offlineQueue';
 import * as api from '../services/api';
 import { POWODY } from '../lib/bledyWysylki';
+import { czyNieWyszlo } from '../lib/odswiezanieTokenu';
 import { czyLimitCzasu } from '../lib/limitCzasu';
 import { logger } from '../utils/logger';
 
@@ -13,6 +14,7 @@ const opisBledu = (err, zwykly, dalej) => {
   return zwykly;
 };
 export const ZMIENIONO_OBOK = 'Tę transakcję zmieniono lub usunięto w innej karcie albo na innym urządzeniu. Otwórz edycję jeszcze raz.';
+export const ZAPISANO_WCZESNIEJSZA = 'Twoja poprzednia zmiana tej transakcji jest już zapisana, ale ten formularz jej nie zawiera. Otwórz edycję jeszcze raz.';
 const PONOW = 'Spróbuj ponownie, nic nie zapisze się dwa razy.';
 
 // Dodawanie, edycja i usuwanie transakcji — online przez API, offline
@@ -62,7 +64,7 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
     const wczesniejsze = probyRef.current.get(id) ?? [];
     // Pod tym id mogła się zapisać inna treść niż teraz w formularzu.
     const poprawiona = wczesniejsze.some(t => t !== tresc);
-    if (isOffline) {
+    const doKolejki = () => {
       // Optimistic update + queue. Docelowe UUID jest już teraz: ponowienie
       // po zgubionej odpowiedzi nie zrobi duplikatu, a edycja/usunięcie tej
       // transakcji przed synchronizacją trafi w ten sam rekord.
@@ -71,7 +73,8 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
       setTransakcje([...transakcje.filter(t => t.id !== id), { ...dane, id, _offline: true }]);
       addToast('Transakcja zapisana offline — zsynchronizuje się po połączeniu');
       return true;
-    }
+    };
+    if (isOffline) return doKolejki();
 
     setIsSaving(true);
     try {
@@ -86,6 +89,8 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
       }
       addToast('Nie udało się dodać transakcji', 'error');
     } catch (err) {
+      // Czekało na token i go nie dostało: aplikacja działa już jak bez sieci.
+      if (czyNieWyszlo(err)) return doKolejki();
       logger.error('App', err);
       addToast(opisBledu(err, 'Błąd podczas zapisywania', PONOW), 'error');
     } finally {

@@ -24,7 +24,7 @@ import { useMonthlyData } from './hooks/useMonthlyData';
 import { useSynchronizacja } from './hooks/useSynchronizacja';
 import { useZmianaDanych } from './hooks/useZmianaDanych';
 import { useZmianaObok } from './hooks/useZmianaObok';
-import { ZMIENIONO_OBOK, cofnijUsuniete, useTransactionActions } from './hooks/useTransactionActions';
+import { ZAPISANO_WCZESNIEJSZA, ZMIENIONO_OBOK, cofnijUsuniete, useTransactionActions } from './hooks/useTransactionActions';
 import { useTransactionFilters } from './hooks/useTransactionFilters';
 import { useKolejkaLicznik } from './hooks/useKolejkaLicznik';
 import {
@@ -255,7 +255,10 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     });
     setShowForm(true);
   };
-  const { zmienionaObok, zapisywana } = useZmianaObok({ edytowana: editingTransaction, userId: user?.id, isOffline });
+  const { zmienionaObok, wlasna, zapisywana, niepewna } = useZmianaObok({
+    edytowana: editingTransaction, userId: user?.id, isOffline, transakcje,
+  });
+  const przeszkoda = !zmienionaObok ? null : wlasna ? ZAPISANO_WCZESNIEJSZA : ZMIENIONO_OBOK;
   // Na bieżąco: zmiana może się wysłać przy otwartym formularzu.
   const czekajaceEdytowanej = editingTransaction
     ? niewyslane.filter(op => kluczTransakcji(op) === editingTransaction.id) : [];
@@ -268,25 +271,28 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     else setConfirmDeleteId(id);
   };
 
-  // Zamknij formularz (reset trybu edycji)
-  const handleCloseForm = () => {
+  const zamknijFormularz = () => {
     setShowForm(false);
     setEditingTransaction(null);
-    // Lista może mieć jeszcze wersję sprzed tamtej zmiany. Ze spinnerem, żeby
-    // nie dało się z niej otworzyć edycji, zanim przyjdzie aktualna.
-    if (zmienionaObok && !isOffline) fetchData();
+  };
+  const handleCloseForm = () => {
+    zamknijFormularz();
+    // Lista może mieć jeszcze wersję sprzed tamtej zmiany, także własnej, której
+    // zapis nie dostał odpowiedzi (#257). Ze spinnerem, żeby nie dało się z niej
+    // otworzyć edycji, zanim przyjdzie aktualna.
+    if ((zmienionaObok || (editingTransaction && niepewna(editingTransaction.id))) && !isOffline) fetchData();
   };
 
   const handleSubmitForm = async (transakcja) => {
-    if (zmienionaObok) {
-      addToast(ZMIENIONO_OBOK, 'error');
+    if (przeszkoda) {
+      addToast(przeszkoda, 'error');
       return;
     }
-    if (editingTransaction) zapisywana(transakcja);
+    if (editingTransaction) zapisywana(editingTransaction.id, transakcja);
     const ok = editingTransaction
       ? await editTransaction(editingTransaction.id, transakcja, editingTransaction.podstawa)
       : await addTransaction(transakcja);
-    if (ok) handleCloseForm();
+    if (ok) zamknijFormularz();
   };
 
   // Zmiana okresu podmienia adres (replace) — „wstecz" wraca do poprzedniego
@@ -593,7 +599,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
           isLoading={isSaving}
           editData={editingTransaction}
           niewyslana={oNiewyslanej}
-          przeszkoda={zmienionaObok ? ZMIENIONO_OBOK : null}
+          przeszkoda={przeszkoda}
         />
       )}
 

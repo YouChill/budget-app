@@ -58,6 +58,35 @@ describe('useTransactionActions — online', () => {
   });
 });
 
+describe('dodanie, które nie doczekało się tokenu (#271)', () => {
+  const nieWyszlo = () => Object.assign(new Error('x'), { name: 'BezTokenu' });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.addTransakcja.mockReset();
+  });
+  const zapisane = () => addToQueue.mock.calls.map(([op]) => [op.action, op.userId, op.payload.transakcja.id ?? op.payload.id, op.payload.transakcja.kwota]);
+
+  it('od razu trafia do kolejki, raz, pod tym samym id i osobą', async () => {
+    api.addTransakcja.mockRejectedValue(nieWyszlo());
+    const { result, deps } = setup(false);
+    let ok;
+    await act(async () => { ok = await result.current.addTransaction({ id: 'n', kwota: 5 }); });
+    expect(ok).toBe(true);
+    expect(zapisane()).toEqual([['addTransakcja', 'u1', 'n', 5]]);
+    expect(deps.addToast.mock.calls).toEqual([['Transakcja zapisana offline — zsynchronizuje się po połączeniu']]);
+    expect(result.current.isSaving).toBe(false);
+  });
+
+  it('po wcześniejszej próbie o nieznanym wyniku: dodanie z tym samym id i poprawka jako edycja', async () => {
+    api.addTransakcja.mockRejectedValueOnce(Object.assign(new Error('x'), { httpStatus: 0 })).mockRejectedValueOnce(nieWyszlo());
+    const { result } = setup(false);
+    await act(async () => { await result.current.addTransaction({ id: 'n', kwota: 5 }); });
+    expect(addToQueue).not.toHaveBeenCalled(); // mogło dotrzeć
+    await act(async () => { await result.current.addTransaction({ id: 'n', kwota: 6 }); });
+    expect(zapisane()).toEqual([['addTransakcja', 'u1', 'n', 6], ['updateTransakcja', 'u1', 'n', 6]]);
+  });
+});
+
 describe('dodanie ponowione z tego samego formularza (#248)', () => {
   const limit = () => Object.assign(new Error('x'), { code: 'LIMIT_CZASU' });
   const juzJest = { success: true, id: 'n', duplicate: true };

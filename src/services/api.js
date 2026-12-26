@@ -3,7 +3,7 @@ import { DEFAULT_KATEGORIE } from '../data/defaultKategorie';
 import { pozycjaZRekordu, brakMigracji014, brakMigracji } from '../lib/importPozycje';
 import { fetchAll } from '../lib/fetchAll';
 import { biezacyUzytkownik, sprawdzAutora } from '../lib/wlasciciel';
-import { czyBezTokenu } from '../lib/odswiezanieTokenu';
+import { bladBezTokenu, czyBezTokenu } from '../lib/odswiezanieTokenu';
 import { LIMIT_HMAC_MS, fetchZLimitem } from '../lib/limitCzasu';
 import { kanonicznyRachunek } from '../lib/odciski';
 import * as pamiecRoku from '../lib/pamiecRoku';
@@ -24,9 +24,9 @@ export function clearProfileCache() {
   profileCache = { userId: null, promise: null };
 }
 
-// Po starcie z wygasłym tokenem (#258) getSession() czeka na serwer bez limitu.
+// Bez ważnego tokenu (#258, #271) getSession() czeka na serwer bez limitu.
 function wymagajTokenu() {
-  if (czyBezTokenu()) throw Object.assign(new Error('Sesja czeka na nowy token'), { brakSesji: true });
+  if (czyBezTokenu()) throw bladBezTokenu();
 }
 
 async function fetchProfile(userId) {
@@ -465,9 +465,10 @@ export async function getWykluczoneSposrod(ids) {
 export async function getLicznikKolejki({ od, do: doDaty } = {}) {
   const householdId = await getHouseholdId();
   let q = db.budzet.from('transakcje_dowody')
-    .select('id', { count: 'exact', head: true })
+    .select('id', { count: 'exact' })
     .eq('household_id', householdId)
-    .eq('status', 'nowy');
+    .eq('status', 'nowy')
+    .limit(1); // nie HEAD: odmowa bez treści nie mówi, że token wygasł (#273)
   if (od) q = q.gte('data', od);
   if (doDaty) q = q.lte('data', doDaty);
   const { count, error } = await q;

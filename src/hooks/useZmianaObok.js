@@ -15,11 +15,13 @@ export const trescTransakcji = (t) => (t
 
 // Treści, które baza może mieć bez cudzej zmiany, od najstarszej: ta z listy
 // i każda czekająca na wysłanie. Niedodanej transakcji w bazie jeszcze nie ma.
-function znaneWersje({ id, zListy }, userId) {
+// Z `wlasne` tylko te, po których powstała treść formularza: nowszych on nie zna.
+function znaneWersje({ id, podstawa, zListy }, userId, wlasne) {
   const czekaja = getQueuedOperations(userId).filter(op => kluczTransakcji(op) === id);
   return [
     ...(czekaja[0]?.action === 'addTransakcja' ? [BRAK] : []),
     ...(czekaja[0]?.przed ? [trescTransakcji(czekaja[0].przed)] : []),
+    ...wlasne.slice(0, Math.max(0, wlasne.lastIndexOf(trescTransakcji(podstawa ?? zListy)))),
     trescTransakcji(zListy),
     ...czekaja.map(op => trescTransakcji(op.payload.transakcja)),
   ];
@@ -33,16 +35,22 @@ function znaneWersje({ id, zListy }, userId) {
  * O innym urządzeniu decyduje treść w bazie, a nie samo zdarzenie: własny zapis
  * też je wywołuje, a zmiana mogła przyjść, gdy aplikacja spała. Dlatego
  * formularz przed wysłaniem zgłasza swoją treść przez `zapisywana`.
+ *
+ * Zgłoszone treści pamiętamy także po zamknięciu formularza, dopóki nie pokaże
+ * ich lista miesiąca (`transakcje`), a przy otwartym do jego zamknięcia: zapis przerwany limitem czasu mógł dotrzeć
+ * (#257). Formularz ma wtedy starszą treść, więc też nie wolno zapisać, ale to
+ * zmiana użytkownika (`wlasna`), nie cudza. `niepewna(id)`: czy jest taka treść.
  */
-export function useZmianaObok({ edytowana, userId, isOffline }) {
-  const [zmieniona, setZmieniona] = useState(null);
+export function useZmianaObok({ edytowana, userId, isOffline, transakcje }) {
+  const [zmieniona, setZmieniona] = useState(null); // { edytowana, wlasna }
+  const wlasneRef = useRef(new Map()); // id → zgłoszone treści, od najstarszej
   const wersjeRef = useRef([]);
   const sprawdzRef = useRef(null);
 
   useEffect(() => {
     if (!edytowana) return;
     const { id, podstawa } = edytowana;
-    const sprawdz = (zapis) => { if (zmienionoObok(userId, id, podstawa, zapis)) setZmieniona(edytowana); };
+    const sprawdz = (zapis) => { if (zmienionoObok(userId, id, podstawa, zapis)) setZmieniona({ edytowana, wlasna: false }); };
     const poZmianie = (e) => { if (e.key === QUEUE_KEY) sprawdz(e.newValue); };
     window.addEventListener('storage', poZmianie);
     sprawdz(); // zmiana między otwarciem formularza a tym nasłuchem
@@ -51,7 +59,7 @@ export function useZmianaObok({ edytowana, userId, isOffline }) {
 
   useEffect(() => {
     if (!edytowana) return;
-    wersjeRef.current = znaneWersje(edytowana, userId);
+    wersjeRef.current = znaneWersje(edytowana, userId, wlasneRef.current.get(edytowana.id) ?? []);
     let zamkniety = false;
     let nrWyslanego = 0;
     let nrOdebranego = 0;
@@ -65,8 +73,13 @@ export function useZmianaObok({ edytowana, userId, isOffline }) {
       }
       if (zamkniety || nr < nrOdebranego) return;
       nrOdebranego = nr;
-      const ktora = wersjeRef.current.indexOf(trescTransakcji(wBazie));
-      if (ktora < 0) setZmieniona(edytowana);
+      const tresc = trescTransakcji(wBazie);
+      const ktora = wersjeRef.current.indexOf(tresc);
+      const wlasne = wlasneRef.current.get(edytowana.id) ?? [];
+      const wlasna = wlasne.lastIndexOf(tresc);
+      if (wlasna > 0) wlasneRef.current.set(edytowana.id, wlasne.slice(wlasna));
+      // Zgłoszona cudza zmiana zostaje, także gdy nadpisze ją spóźniony własny zapis.
+      if (ktora < 0) setZmieniona(z => (z?.edytowana === edytowana && !z.wlasna ? z : { edytowana, wlasna: wlasna >= 0 }));
       // Starsze już nie wrócą same: powrót do nich to czyjaś zmiana.
       else wersjeRef.current = wersjeRef.current.slice(ktora);
     };
@@ -82,7 +95,26 @@ export function useZmianaObok({ edytowana, userId, isOffline }) {
   }, [edytowana, isOffline]);
   useZmianaDanych(edytowana && !isOffline ? ['transakcje'] : null, () => sprawdzRef.current?.());
 
-  const zapisywana = useCallback((transakcja) => { wersjeRef.current.push(trescTransakcji(transakcja)); }, []);
+  const otwartaId = edytowana?.id;
+  useEffect(() => {
+    const wlasne = wlasneRef.current;
+    if (wlasne.size === 0) return;
+    for (const t of transakcje) {
+      // Wersja z kolejki, nie z bazy, albo formularz otwarty jeszcze ze starszą.
+      if (t._offline || t.id === otwartaId || !wlasne.has(t.id)) continue;
+      const nowsze = wlasne.get(t.id).slice(wlasne.get(t.id).lastIndexOf(trescTransakcji(t)) + 1);
+      if (nowsze.length > 0) wlasne.set(t.id, nowsze);
+      else wlasne.delete(t.id);
+    }
+  }, [transakcje, otwartaId]);
 
-  return { zmienionaObok: edytowana !== null && zmieniona === edytowana, zapisywana };
+  const zapisywana = useCallback((id, transakcja) => {
+    const tresc = trescTransakcji(transakcja);
+    wersjeRef.current.push(tresc);
+    wlasneRef.current.set(id, [...(wlasneRef.current.get(id) ?? []), tresc]);
+  }, []);
+  const niepewna = useCallback((id) => wlasneRef.current.has(id), []);
+
+  const zmienionaObok = edytowana !== null && zmieniona?.edytowana === edytowana;
+  return { zmienionaObok, wlasna: zmienionaObok && zmieniona.wlasna, zapisywana, niepewna };
 }

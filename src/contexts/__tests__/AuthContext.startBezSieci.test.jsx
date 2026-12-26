@@ -282,8 +282,214 @@ describe('odpowiedź serwera', () => {
     await minie(10);
     serwer.mockImplementation(async () => odp(429, { code: 'over_request_rate_limit' }));
     await minie(3700_000);
-    widac('A online');
+    widac('A offline'); // stary token już nie działa, nowego jeszcze nie ma
     expect(zapisana().refresh_token).toBe('r-A-1');
+    serwer.mockImplementation(async () => odp(200, sesja('A', 3600, 2)));
+    await minie(130_000);
+    widac('A online');
+  });
+});
+
+// Token wygasa w otwartej aplikacji (#271).
+describe('otwarta aplikacja', () => {
+  const nowyToken = () => serwer.mockImplementation(async () => odp(200, sesja('A', 3600, 2)));
+  const otworz = async (zaIle = 300) => {
+    zapisz(sesja('A', zaIle));
+    await start();
+    await minie(10);
+    widac('A online');
+  };
+
+  // Czas bez sieci liczony od chwili, gdy auth-js próbuje odświeżyć token (180. s).
+  it.each([3, 20, 45, 75, 100, 3600])('powrót sieci po %i s od razu odświeża token, raz', async (s) => {
+    await otworz();
+    await minie(179_000);
+    sieci(false);
+    await minie(s * 1000);
+    expect(serwer).not.toHaveBeenCalled();
+    nowyToken();
+    sieci(true);
+    await minie(10);
+    widac('A online');
+    expect(modul.czyBezTokenu()).toBe(false);
+    expect(await modul.api.potwierdzAutora('A')).toBe('t-A-2');
+    await minie(120_000);
+    expect(odswiezen()).toBe(1);
+  });
+
+  it('auth-js zaczął próby, gdy sieć padała: jej powrót też budzi od razu', async () => {
+    await otworz();
+    serwer.mockImplementation(siecPada);
+    await minie(209_000); // seria nieudanych prób, potem minuta zapamiętanego błędu
+    sieci(false);
+    await minie(120_000);
+    const przed = odswiezen();
+    nowyToken();
+    sieci(true);
+    await minie(10);
+    widac('A online');
+    expect(odswiezen()).toBe(przed + 1);
+  });
+
+  it('dopóki serwer nie wyda tokenu, działa jak bez sieci, a sesja zostaje', async () => {
+    await otworz();
+    await minie(179_000);
+    sieci(false);
+    await minie(200_000);
+    sieci(true); // sieć jest, serwer logowania nie odpowiada
+    await minie(60_000);
+    widac('A offline');
+    await expect(modul.api.potwierdzAutora('A')).rejects.toMatchObject({ brakSesji: true });
+    nowyToken();
+    act(() => modul.sprawdzOdswiezanie()); // „Spróbuj ponownie”
+    await minie(2000);
+    widac('A online');
+  });
+
+  it('jedna nieudana próba nie przełącza w tryb bez sieci', async () => {
+    await otworz();
+    serwer.mockImplementation(siecPada);
+    await minie(266_000);
+    let ile = 0;
+    serwer.mockImplementation(async () => { if (++ile === 1) throw new TypeError('x'); return odp(200, sesja('A', 3600, 2)); });
+    const przelaczenia = [];
+    modul.poZmianieTokenu(() => przelaczenia.push(modul.czyBezTokenu()));
+    const token = modul.api.potwierdzAutora('A');
+    await minie(10_000);
+    expect(await token).toBe('t-A-2');
+    expect(ile).toBe(2);
+    expect(przelaczenia).toEqual([]);
+    expect(modul.biezacyToken()).toBe('t-A-2');
+  });
+
+  it('zapis, który czekał na token, kończy się błędem i nie wychodzi po powrocie sieci', async () => {
+    await otworz();
+    const zapisy = () => serwer.mock.calls.filter(([url]) => String(url).includes('/transakcje')).length;
+    serwer.mockImplementation(async () => odp(200, { id: 'A', household_id: 'dom' }));
+    await modul.api.getUserProfile(); // profil w pamięci: zapis pyta o sesję tuż przed wysłaniem
+    serwer.mockImplementation(siecPada);
+    await minie(266_000); // przed końcem minutowej przerwy auth-js nie pyta serwera
+    const wynik = modul.db.budzet.from('transakcje').insert({ id: 'x' });
+    const zlapany = wynik.then(w => w.error, e => e);
+    sieci(false);
+    await minie(1000);
+    expect(modul.czyNieWyszlo(await zlapany)).toBe(true); // dodanie z formularza pójdzie do kolejki
+    nowyToken();
+    sieci(true);
+    await minie(120_000);
+    widac('A online');
+    expect(zapisy()).toBe(0);
+  });
+
+  // Token bliski wygaśnięcia, sieć jest, a serwer logowania milczy.
+  const czekaNaMilczacy = async () => {
+    await otworz();
+    serwer.mockImplementation(siecPada);
+    await minie(266_000);
+    serwer.mockImplementation(wisi);
+    const wynik = modul.supabase.auth.getSession().then(() => 'sesja', e => e.name);
+    await minie(1000);
+    expect(modul.czyBezTokenu()).toBe(false);
+    return { wynik };
+  };
+
+  it('sieć znika w trakcie próby: od razu „bez tokenu”, także dla czekających', async () => {
+    const { wynik } = await czekaNaMilczacy();
+    act(() => sieci(false));
+    expect(modul.czyBezTokenu()).toBe(true);
+    expect(await wynik).toBe('BezTokenu');
+  });
+
+  it('próby przerwane powrotem do aplikacji nie liczą się jako nieudane', async () => {
+    await czekaNaMilczacy();
+    for (let i = 0; i < 4; i++) {
+      await minie(2500);
+      window.dispatchEvent(new Event('focus'));
+    }
+    await minie(10);
+    expect(modul.czyBezTokenu()).toBe(false);
+  });
+
+  it('getSession() w stanie „bez tokenu” kończy się od razu, a po odpowiedzi nie zostawia słuchacza', async () => {
+    await otworz();
+    const dodane = vi.spyOn(Set.prototype, 'add');
+    const usuniete = vi.spyOn(Set.prototype, 'delete');
+    await modul.supabase.auth.getSession();
+    await minie(1);
+    const funkcje = (szpieg) => szpieg.mock.calls.map(([f]) => f).filter(f => typeof f === 'function');
+    expect(funkcje(dodane)).toHaveLength(1);
+    expect(funkcje(usuniete)).toEqual(funkcje(dodane));
+
+    act(() => modul.ustawBezTokenu(true));
+    const zegarStoi = Promise.race([modul.supabase.auth.getSession().catch(e => e), Promise.resolve().then(() => new Promise(ok => { setTimeout(ok, 1, 'czeka'); }))]);
+    await minie(1);
+    expect(modul.czyNieWyszlo(await zegarStoi)).toBe(true);
+  });
+
+  it('sesja innej osoby w pamięci nie kończy stanu „bez tokenu”', async () => {
+    await otworz();
+    await minie(179_000);
+    sieci(false);
+    await minie(200_000);
+    zapisz(sesja('B')); // zanim dotrze zdarzenie z drugiej karty
+    sieci(true);
+    await minie(10);
+    expect(modul.czyBezTokenu()).toBe(true);
+    expect(przeladowania.ile).toBe(0);
+  });
+
+  it('po wygaśnięciu stan „bez tokenu” kończy dopiero zapisana nowa sesja', async () => {
+    await otworz();
+    await minie(179_000);
+    sieci(false);
+    await minie(200_000);
+    let wtedy;
+    modul.poZmianieTokenu(() => { if (!modul.czyBezTokenu()) wtedy ??= zapisana()?.refresh_token; });
+    nowyToken();
+    sieci(true);
+    await minie(10);
+    expect(wtedy).toBe('r-A-2');
+  });
+
+  it('token odświeżyła inna karta, zanim dotarło jej zdarzenie', async () => {
+    await otworz();
+    await minie(179_000);
+    sieci(false);
+    await minie(200_000);
+    widac('A offline');
+    zapisz(sesja('A', 3600, 2));
+    sieci(true);
+    await minie(10);
+    widac('A online');
+    expect(odswiezen()).toBe(0);
+  });
+
+  it('odmowa przed wygaśnięciem: token działa do końca, potem logowanie z powodem', async () => {
+    await otworz();
+    await minie(179_000);
+    sieci(false);
+    await minie(20_000);
+    serwer.mockImplementation(async () => ODMOWA());
+    sieci(true);
+    await minie(10);
+    widac('A online');
+    await minie(150_000);
+    widac('logowanie');
+    expect(auth.sessionExpired).toBe(true);
+  });
+
+  it('wylogowanie nie czeka na sieć i niczego później nie wysyła', async () => {
+    await otworz();
+    await minie(179_000);
+    sieci(false);
+    await minie(200_000);
+    await act(() => auth.logout());
+    widac('logowanie');
+    nowyToken();
+    sieci(true);
+    await minie(120_000);
+    expect(serwer).not.toHaveBeenCalled();
+    expect(localStorage.length).toBe(0);
   });
 });
 
@@ -405,6 +611,22 @@ describe('blokada między kartami', () => {
     await minie(10);
     widac('A online');
     expect(odswiezen()).toBe(1);
+  });
+
+  it('przerwane czekanie na blokadę nie wysyła żądania (#273)', async () => {
+    zapisz(sesja('A', 300));
+    await start();
+    await minie(10);
+    sieci(false);
+    await minie(400_000);
+    sieci(true);
+    await minie(10);
+    expect(prosby).toBe(1);
+    await minie(5000);
+    window.dispatchEvent(new Event('focus')); // przerywa czekanie i prosi od nowa
+    await minie(10);
+    expect(prosby).toBe(2);
+    expect(serwer).not.toHaveBeenCalled();
   });
 
   it('wylogowanie nie czeka na blokadę', async () => {
@@ -601,6 +823,47 @@ describe('serwer mówi, że token wygasł, a urządzenie, że nie', () => {
     await minie(100);
     expect((await wyniki).map(w => w.error)).toEqual([null, null, null]);
     expect(odswiezen()).toBe(1);
+  });
+
+  it('licznik „Do rozliczenia” też odświeża token i ponawia (#273)', async () => {
+    const zwykly = serwer.getMockImplementation();
+    serwer.mockImplementation(async (url, o) => {
+      if (String(url).includes('/profiles')) return odp(200, { id: 'A', household_id: 'dom' });
+      if (o.method === 'HEAD' && tokenZ(o) !== 'Bearer t-A-2') return new Response(null, { status: 401 }); // HEAD nie ma treści
+      if (!String(url).includes('/transakcje_dowody') || tokenZ(o) !== 'Bearer t-A-2') return zwykly(url, o);
+      return new Response(o.method === 'HEAD' ? null : '[{"id":"d1"}]', { status: 206, headers: { 'content-range': '0-0/7' } });
+    });
+    const licznik = modul.api.getLicznikKolejki().then(v => ({ v }), blad => ({ blad }));
+    await minie(100);
+    expect(await licznik).toEqual({ v: 7 });
+    expect(odswiezen()).toBe(1);
+    widac('A online');
+  });
+
+  it('nieudana wymiana tokenu nie jest zapamiętywana (#273)', async () => {
+    auth401 = siecPada;
+    const pierwszy = dodaj();
+    await minie(90_000); // auth-js: do 30 s ponowień i minuta przerwy
+    expect((await pierwszy).blad.code).toBe('TOKEN_NIEODSWIEZONY');
+    expect(zapisana().refresh_token).toBe('r-A-1');
+    auth401 = async () => odp(200, sesja('A', 3600, 2));
+    const drugi = dodaj();
+    await minie(100);
+    expect((await drugi).v).toMatchObject({ success: true });
+    expect(zapisane).toHaveLength(1);
+  });
+
+  it.each([
+    ['różnica zegarów', { code: 'PGRST303', message: 'JWT issued at future' }],
+    ['zły podpis', { code: 'PGRST301', message: 'No suitable key or wrong key type' }],
+    ['brak uprawnień bez logowania', { code: '42501', message: 'permission denied for table transakcje' }],
+    ['pusta odpowiedź', ''],
+  ])('401 z innego powodu nie odświeża tokenu (#273): %s', async (_, tresc) => {
+    serwer.mockImplementation(async () => odp(401, tresc));
+    const wynik = dodaj();
+    await minie(100);
+    expect((await wynik).blad).toBeDefined();
+    expect(odswiezen()).toBe(0);
   });
 
   it('odmowa kończy sesję z powodem, a próba jest jedna', async () => {

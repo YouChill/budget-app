@@ -248,6 +248,88 @@ describe('offlineQueue', () => {
     });
   });
 
+  describe('edycja transakcji, której już nie ma, a za nią jej usunięcie (#253)', () => {
+    // Transakcji 1 nie ma w bazie: edycja dostaje odmowę, a usunięcie się udaje.
+    const nieMa1 = (inne = {}) => processOfflineOperation.mockImplementation(async (op) => {
+      const klucz = `${op.action.slice(0, 3)} ${nr(op)}`;
+      if (inne[klucz]) throw inne[klucz];
+      if (klucz === 'upd 1') throw Object.assign(new Error('x'), { brakTransakcji: true });
+      return { success: true };
+    });
+
+    it.each([['jedna edycja', 1], ['kilka edycji', 2]])('%s: wszystko załatwione, bez błędu', async (_, ile) => {
+      for (let i = 0; i < ile; i++) zmien('1');
+      skasuj('1'); dodaj('2');
+      nieMa1();
+      expect(await processQueue('A')).toEqual({ succeeded: 2, failed: 0, ponowic: false, zajeta: false });
+      expect(stan()).toEqual([]);
+    });
+
+    it('usunięcie dopisane po odmowie wysyła się samo', async () => {
+      zmien('1');
+      nieMa1();
+      await processQueue('A');
+      expect(stan()).toEqual([['1', 'usunieta', 1]]);
+      expect(saDoWyslania('A')).toBe(false);
+      skasuj('1');
+      expect(saDoWyslania('A')).toBe(true);
+      await processQueue('A');
+      expect(stan()).toEqual([]);
+    });
+
+    it('sama edycja zostaje i czeka na użytkownika, także gdy czeka usunięcie innej transakcji', async () => {
+      zmien('1'); skasuj('2');
+      nieMa1();
+      expect(await processQueue('A')).toMatchObject({ succeeded: 1, failed: 1 });
+      expect(stan()).toEqual([['1', 'usunieta', 1]]);
+      expect(saDoWyslania('A')).toBe(false);
+    });
+
+    it('dwie edycje bez usunięcia: pierwsza odrzucona nadal wstrzymuje drugą', async () => {
+      zmien('1'); zmien('1');
+      nieMa1();
+      await processQueue('A');
+      expect(wyslane()).toEqual(['upd 1']);
+      expect(stan()).toHaveLength(2);
+      expect(saDoWyslania('A')).toBe(false);
+    });
+
+    it('usunięcie innej osoby się nie liczy', async () => {
+      zmien('1'); skasuj('1', { userId: 'B' });
+      nieMa1();
+      await processQueue('A');
+      expect(stan()).toEqual([['1', 'usunieta', 1]]);
+      expect(getQueuedOperations('B')).toHaveLength(1);
+    });
+
+    it.each([[400, 'dane'], [403, 'uprawnienia'], [404, 'brak'], [409, 'konflikt']])('odmowa z innego powodu (%i) nadal wstrzymuje usunięcie', async (status, przyczyna) => {
+      zmien('1'); skasuj('1');
+      nieMa1({ 'upd 1': blad(status) });
+      await processQueue('A');
+      expect(stan()).toEqual([['1', przyczyna, 1], ['1', undefined, undefined]]);
+      expect(saDoWyslania('A')).toBe(false);
+    });
+
+    it('nieudane usunięcie: zostają obie, a przejściowe się ponawia', async () => {
+      zmien('1'); skasuj('1');
+      nieMa1({ 'del 1': blad(500) });
+      expect(await processQueue('A')).toMatchObject({ succeeded: 0, failed: 1, ponowic: true });
+      expect(stan()).toEqual([['1', 'usunieta', 1], ['1', 'serwer', 1]]);
+      expect(saDoWyslania('A')).toBe(true);
+      nieMa1();
+      await processQueue('A');
+      expect(stan()).toEqual([]);
+    });
+
+    it('odrzucone usunięcie: zostają obie i nic nie ponawia się w kółko', async () => {
+      zmien('1'); skasuj('1');
+      nieMa1({ 'del 1': blad(403) });
+      expect(await processQueue('A')).toMatchObject({ failed: 1, ponowic: false });
+      expect(stan()).toHaveLength(2);
+      expect(saDoWyslania('A')).toBe(false);
+    });
+  });
+
   describe('jedna wysyłka naraz', () => {
     it('w tej samej karcie: druga i usuwanie czekają', async () => {
       dodaj('1');

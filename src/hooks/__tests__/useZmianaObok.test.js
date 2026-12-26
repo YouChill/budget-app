@@ -23,7 +23,7 @@ beforeEach(() => {
 });
 const otworz = async (edycja = {}, props = {}) => {
   const edytowana = { id: 't1', podstawa: null, zListy: A, ...edycja };
-  const hook = renderHook((p) => useZmianaObok(p), { initialProps: { edytowana, userId: 'u1', isOffline: false, ...props } });
+  const hook = renderHook((p) => useZmianaObok(p), { initialProps: { edytowana, userId: 'u1', isOffline: false, transakcje: [A], ...props } });
   await act(async () => {});
   return { ...hook, edytowana, zmieniona: () => hook.result.current.zmienionaObok };
 };
@@ -58,7 +58,7 @@ describe('zmiana na innym urządzeniu', () => {
     const { zmieniona, rerender, edytowana } = await otworz({}, { isOffline: true });
     expect(api.getTransakcja).not.toHaveBeenCalled();
     baza = B;
-    rerender({ edytowana, userId: 'u1', isOffline: false });
+    rerender({ edytowana, userId: 'u1', isOffline: false, transakcje: [A] });
     await act(async () => {});
     expect(zmieniona()).toBe(true);
   });
@@ -78,10 +78,10 @@ describe('bez fałszywych alarmów', () => {
 
   it('własny zapis z formularza, także ponowiony z inną treścią', async () => {
     const { zmieniona, result } = await otworz();
-    act(() => result.current.zapisywana(zFormularza(B)));
+    act(() => result.current.zapisywana('t1', zFormularza(B)));
     await zdarzenie(A); // zapis w drodze
     await zdarzenie(B);
-    act(() => result.current.zapisywana(zFormularza(C)));
+    act(() => result.current.zapisywana('t1', zFormularza(C)));
     await zdarzenie(C);
     expect(zmieniona()).toBe(false);
     await zdarzenie(B); // do poprzedniej treści wrócił już ktoś inny
@@ -114,12 +114,82 @@ describe('bez fałszywych alarmów', () => {
     const { zmieniona, result } = await otworz();
     await act(async () => zapytania.odrzuc('t1'));
     expect(zmieniona()).toBe(false);
-    act(() => result.current.zapisywana(zFormularza(B)));
+    act(() => result.current.zapisywana('t1', zFormularza(B)));
     await act(async () => { oglosZmiany(['transakcje']); });
     await act(async () => { oglosZmiany(['transakcje']); });
     await act(async () => zapytania.oddajOstatnie(B));
     await act(async () => zapytania.oddaj('t1', A)); // sprzed własnego zapisu
     expect(zmieniona()).toBe(false);
+  });
+});
+
+describe('własny zapis bez odpowiedzi (#257)', () => {
+  // Limit czasu: treść zgłoszona, lista nadal ze starą, formularz zamknięty.
+  const poLimicie = async (...tresci) => {
+    const hook = await otworz();
+    for (const t of tresci) act(() => hook.result.current.zapisywana('t1', zFormularza(t)));
+    const przerysuj = (props) => act(async () => hook.rerender({ edytowana: null, userId: 'u1', isOffline: false, transakcje: [A], ...props }));
+    await przerysuj();
+    return { ...hook, przerysuj, stan: () => { const { zmienionaObok, wlasna } = hook.result.current; return { zmienionaObok, wlasna }; } };
+  };
+  const ponownie = (zListy = A) => ({ edytowana: { id: 't1', podstawa: null, zListy }, transakcje: [zListy] });
+
+  it('dotarł: przy ponownym otwarciu to zmiana własna, a cudza nadal cudza', async () => {
+    const { przerysuj, stan, result } = await poLimicie(B);
+    expect(result.current.niepewna('t1')).toBe(true);
+    baza = B;
+    await przerysuj(ponownie());
+    expect(stan()).toEqual({ zmienionaObok: true, wlasna: true });
+    await zdarzenie(C);
+    expect(stan()).toEqual({ zmienionaObok: true, wlasna: false });
+  });
+
+  it('lista odświeżona w tle przy otwartym formularzu: nadal własna, a po zamknięciu zapomniana', async () => {
+    const { przerysuj, stan, result } = await poLimicie(B);
+    const formularz = ponownie();
+    await przerysuj(formularz);
+    await zdarzenie(B);
+    for (let i = 0; i < 2; i++) {
+      await przerysuj({ ...formularz, transakcje: [{ ...B }] });
+      await zdarzenie(B);
+      expect(stan()).toEqual({ zmienionaObok: true, wlasna: true });
+    }
+    await przerysuj({ transakcje: [B] });
+    expect(result.current.niepewna('t1')).toBe(false);
+  });
+
+  it('zgłoszona cudza zmiana zostaje, gdy nadpisze ją własny spóźniony zapis', async () => {
+    const { przerysuj, stan } = await poLimicie(B);
+    await przerysuj(ponownie());
+    await zdarzenie(C);
+    await zdarzenie(B);
+    expect(stan()).toEqual({ zmienionaObok: true, wlasna: false });
+  });
+
+  it('nie dotarł: bez alarmu', async () => {
+    const { przerysuj, stan } = await poLimicie(B);
+    await przerysuj(ponownie());
+    expect(stan()).toEqual({ zmienionaObok: false, wlasna: false });
+  });
+
+  it('lista już go pokazała: bez alarmu, a późniejszy powrót do tej treści jest cudzy', async () => {
+    const { przerysuj, stan, result } = await poLimicie(B);
+    baza = B;
+    await przerysuj({ transakcje: [B] });
+    expect(result.current.niepewna('t1')).toBe(false);
+    await przerysuj(ponownie(B));
+    expect(stan().zmienionaObok).toBe(false);
+    await przerysuj({ transakcje: [C] });
+    await przerysuj(ponownie(C));
+    expect(stan()).toEqual({ zmienionaObok: true, wlasna: false });
+  });
+
+  it('dwie próby, dotarła pierwsza, a formularz ma nowszą z kolejki: nic nie przeszkadza', async () => {
+    const { przerysuj, stan } = await poLimicie(B, C);
+    wKolejce('updateTransakcja', zFormularza(C), A);
+    baza = B;
+    await przerysuj({ ...ponownie({ ...C, _offline: true }), edytowana: { id: 't1', podstawa: zFormularza(C), zListy: { ...C, _offline: true } } });
+    expect(stan().zmienionaObok).toBe(false);
   });
 });
 
