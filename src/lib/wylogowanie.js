@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { sprawdzOdswiezanie } from './odswiezanieTokenu';
 import { logger } from '../utils/logger';
 
 /**
@@ -6,10 +7,12 @@ import { logger } from '../utils/logger';
  * karty zaraz po kliknięciu nie zostawia sesji, a signOut({ scope: 'local' })
  * nie próbuje najpierw odświeżyć wygasłego tokenu. Bez sesji tylko sprząta
  * i powiadamia inne karty (SIGNED_OUT); trwające odświeżenie tokenu odrzuca
- * swój wynik.
+ * swój wynik, a czekające na sieć przerywamy (#258): signOut() czekałby na nie
+ * i mógłby trafić dopiero w sesję następnej osoby.
  */
 export function usunSesjeZUrzadzenia() {
   localStorage.removeItem(supabase.auth.storageKey);
+  sprawdzOdswiezanie();
   return supabase.auth.signOut({ scope: 'local' });
 }
 

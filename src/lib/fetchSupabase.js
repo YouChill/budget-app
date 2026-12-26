@@ -1,5 +1,6 @@
 import { czyLimitCzasu, fetchZLimitem, limitZadania } from './limitCzasu';
 import { naCzasZapisu } from './niezapisane';
+import { odswiezToken, zWaznosciaUrzadzenia } from './odswiezanieTokenu';
 import { biezacyToken } from './wlasciciel';
 
 // Funkcje bazy, które tylko czytają, choć są wołane metodą POST.
@@ -33,10 +34,13 @@ const trescBledu = async (odpowiedz) => {
  * tokenu auth-js wylogowuje.
  *
  * Zapis w toku wstrzymuje przejście na nową wersję aplikacji (#196). Dotyczy to
- * też odświeżania tokenu: przerwane mogłoby zakończyć sesję.
+ * też odświeżania tokenu: przerwane mogłoby zakończyć sesję. Samo czekanie na
+ * serwer (odswiezanieTokenu.js) już nie.
  */
-export const fetchSupabase = (adres, opcje) =>
-  (czyZapis(adres, opcje) ? naCzasZapisu(() => wykonaj(adres, opcje)) : wykonaj(adres, opcje));
+export const fetchSupabase = (adres, opcje) => {
+  if (String(adres).includes('/auth/v1/token?grant_type=refresh_token')) return odswiezToken(adres, opcje);
+  return czyZapis(adres, opcje) ? naCzasZapisu(() => wykonaj(adres, opcje)) : wykonaj(adres, opcje);
+};
 
 async function wykonaj(adres, opcje) {
   // Zawiadomienie serwera o wylogowaniu idzie w tle, po wyczyszczeniu urządzenia
@@ -54,7 +58,8 @@ async function wykonaj(adres, opcje) {
       headers: { 'content-type': 'application/json' },
     });
   }
-  if (odpowiedz.status !== 401 || logowanie) return odpowiedz;
+  if (logowanie) return zWaznosciaUrzadzenia(odpowiedz);
+  if (odpowiedz.status !== 401) return odpowiedz;
 
   // Odpowiedź na poprzedni token nic nie mówi o obecnej sesji: z oryginalnym
   // kodem spóźnione 401 wylogowywało tuż po ponownym zalogowaniu.

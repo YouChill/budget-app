@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { jestPolaczenie } from '../lib/odswiezanieTokenu';
 import { useZmianaDanych } from './useZmianaDanych';
 
 /**
@@ -31,7 +32,7 @@ export function useDaneOkresu({ klucz, pobierz, onError, enabled = true, tabele,
     const nr = ++nrRef.current;
     if (!cicho) setTrwa(true);
     try {
-      if (!navigator.onLine) throw new Error('Brak połączenia z internetem');
+      if (!jestPolaczenie()) throw new Error('Brak połączenia z internetem');
       const dane = await zadanie.pobierz();
       if (nr < pokazanyRef.current) return;
       pokazanyRef.current = nr;

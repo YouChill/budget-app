@@ -2,6 +2,8 @@
 // być aktualne (#220). Osobno od api.js, bo unieważnia je też aplikacja: po
 // zmianie z innego urządzenia i po powrocie sieci.
 
+import { jestPolaczenie } from './odswiezanieTokenu';
+
 const PREFIKS = 'yearly_transakcje_';
 // Id osoby: karta może zmienić konto, a sessionStorage przeżywa przeładowanie (#222).
 const klucz = (osoba, rok) => `${PREFIKS}${osoba ?? ''}_${rok}`;
@@ -18,7 +20,7 @@ export function wczytaj(osoba, rok) {
   const dane = sessionStorage.getItem(klucz(osoba, rok));
   const zapisano = sessionStorage.getItem(`${klucz(osoba, rok)}_ts`);
   if (!dane || !zapisano) return null;
-  if (navigator.onLine && Date.now() - parseInt(zapisano, 10) >= WAZNOSC_MS) return null;
+  if (jestPolaczenie() && Date.now() - parseInt(zapisano, 10) >= WAZNOSC_MS) return null;
   return JSON.parse(dane);
 }
 

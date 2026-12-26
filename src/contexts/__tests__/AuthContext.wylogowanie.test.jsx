@@ -193,6 +193,23 @@ describe('poza przyciskiem', () => {
   });
 });
 
+// Po odświeżeniu strony nie ma już powodu wylogowania, a zmiany nadal czekają (#258).
+it.each([
+  [0, null],
+  [1, 'Na tym urządzeniu czeka 1 niewysłana zmiana transakcji.'],
+  [2, 'Na tym urządzeniu czekają 2 niewysłane zmiany transakcji.'],
+  [5, 'Na tym urządzeniu czeka 5 niewysłanych zmian transakcji.'],
+])('ekran logowania mówi o niewysłanych zmianach: %i', async (ile, tekst) => {
+  cleanup();
+  localStorage.clear();
+  for (let i = 0; i < ile; i++) operacja('A');
+  render(<AuthProvider><LoginPage /></AuthProvider>);
+  await screen.findByText('Hasło');
+  const status = screen.queryByRole('status');
+  if (tekst) expect(status).toHaveTextContent(`${tekst} Aplikacja wyśle ${ile === 1 ? 'ją' : 'je'} po zalogowaniu na konto, na którym ${ile === 1 ? 'powstała' : 'powstały'}.`);
+  else expect(status).toBeNull();
+});
+
 // Prawdziwy LoginPage: po #214 nie jest odmontowywany, więc sam musi wyjść
 // z ustawiania hasła.
 describe('ekran nowego hasła', () => {
