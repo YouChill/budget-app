@@ -13,10 +13,10 @@ describe('useAvailableYears', () => {
     vi.clearAllMocks();
   });
 
-  it('zwraca bieżący rok na początku (przed rozwiązaniem promise)', () => {
+  it('null, dopóki lata są nieznane (#238)', () => {
     api.getAvailableYears.mockReturnValue(new Promise(() => {}));
     const { result } = renderHook(() => useAvailableYears());
-    expect(result.current).toEqual([new Date().getFullYear()]);
+    expect(result.current).toBeNull();
   });
 
   it('aktualizuje listę po rozwiązaniu api.getAvailableYears', async () => {
@@ -42,13 +42,13 @@ describe('useAvailableYears', () => {
     expect(api.getAvailableYears).toHaveBeenCalledTimes(1);
   });
 
-  it('ignoruje błędy API i zostawia wartość początkową', async () => {
+  it('po błędzie lata zostają nieznane (#238)', async () => {
     api.getAvailableYears.mockRejectedValue(new Error('network'));
     const { result } = renderHook(() => useAvailableYears());
     await waitFor(() => {
       expect(api.getAvailableYears).toHaveBeenCalled();
     });
-    expect(result.current).toEqual([new Date().getFullYear()]);
+    expect(result.current).toBeNull();
   });
 
   it('nie aktualizuje stanu po unmount (cancellation flag)', async () => {

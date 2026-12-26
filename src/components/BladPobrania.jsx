@@ -28,6 +28,6 @@ export function Ostrzezenie({ children, onPonow }) {
 }
 
 /** Dane okresu z pamięci: bez sieci albo po nieudanym odświeżeniu. */
-export const Nieaktualne = ({ isOffline, onPonow }) => (isOffline
+export const Nieaktualne = ({ isOffline, powod, onPonow }) => (isOffline
   ? <Ostrzezenie>Brak połączenia — dane mogą być nieaktualne.</Ostrzezenie>
-  : <Ostrzezenie onPonow={onPonow}>Nie udało się odświeżyć danych — mogą być nieaktualne.</Ostrzezenie>);
+  : <Ostrzezenie onPonow={onPonow}>Nie udało się odświeżyć danych — mogą być nieaktualne.{powod && ` ${powod}`}</Ostrzezenie>);

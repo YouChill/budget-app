@@ -9,10 +9,11 @@ const iso = (rok, miesiac, dzien) =>
  * Liczniki kolejki importu (#132): wszystkie operacje w statusie 'nowy'
  * (pozycja w pasku) i te z oglądanego miesiąca (baner „sumy są
  * niepełne"). null = baza bez migracji kolejki, offline albo jeszcze nie
- * pobrano (licznik miesiąca — dla tego miesiąca).
+ * pobrano (licznik miesiąca — dla tego miesiąca). `blad`: ostatnie pobranie się
+ * nie udało, więc nie wiadomo, czy sumy są pełne (#239).
  */
 export function useKolejkaLicznik({ month, year, enabled = true }) {
-  const { dane, ostatnie, refresh } = useDaneOkresu({
+  const { dane, ostatnie, blad, refresh } = useDaneOkresu({
     klucz: `${year}-${month}`,
     pobierz: async () => {
       const ostatni = new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -28,5 +29,5 @@ export function useKolejkaLicznik({ month, year, enabled = true }) {
   });
 
   // Licznik całej kolejki nie zależy od miesiąca, więc nie znika przy zmianie.
-  return { wszystkie: ostatnie?.wszystkie ?? null, wMiesiacu: dane?.wMiesiacu ?? null, refresh };
+  return { wszystkie: ostatnie?.wszystkie ?? null, wMiesiacu: dane?.wMiesiacu ?? null, blad, refresh };
 }

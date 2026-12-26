@@ -40,19 +40,22 @@ export function useYearlyData(year) {
   const poprzedni = useDaneOkresu({
     klucz: year - 1, pobierz: () => api.getTransakcjeForYear(year - 1), zPamieci: zapamietany(year - 1), onError,
   });
-  const porownywany = useDaneOkresu({
+  // Porównanie z rokiem poprzednim korzysta z tego, co już pobrano (#238).
+  const zPoprzednim = compareYear === year - 1;
+  const inny = useDaneOkresu({
     klucz: compareYear,
     pobierz: () => api.getTransakcjeForYear(compareYear),
     zPamieci: zapamietany(compareYear),
     onError,
-    enabled: compareYear !== null,
+    enabled: compareYear !== null && !zPoprzednim,
   });
+  const porownywany = zPoprzednim ? poprzedni : inny;
   const lata = useDaneOkresu({ klucz: 'lata', pobierz: () => api.getAvailableYears(), onError });
 
   // Na poprzedni rok widok czeka tylko przy pierwszym pobraniu: ponowienie po
   // błędzie nie może zasłonić wczytanego roku. Lista lat dochodzi sama — czekanie
-  // na nią zasłaniałoby rok z pamięci.
-  const isLoading = wczytywane(bazowy) || (wczytywane(poprzedni) && !poprzedni.blad);
+  // na nią zasłaniałoby rok z pamięci. Rok z pamięci nie czeka na nic.
+  const isLoading = wczytywane(bazowy) || (!bazowy.bylZPamieci && wczytywane(poprzedni) && !poprzedni.blad);
   const isLoadingCompare = compareYear !== null && wczytywane(porownywany);
   const yearData = bazowy.dane ?? BRAK;
   const prevYearData = poprzedni.dane ?? BRAK;
@@ -61,14 +64,14 @@ export function useYearlyData(year) {
 
   const odswiezBazowy = bazowy.refresh;
   const odswiezPoprzedni = poprzedni.refresh;
-  const odswiezPorownywany = porownywany.refresh;
+  const odswiezInny = inny.refresh;
   const odswiezLata = lata.refresh;
   const odswiez = useCallback(() => {
     odswiezBazowy();
     odswiezPoprzedni();
     odswiezLata();
-    if (compareYear !== null) odswiezPorownywany();
-  }, [odswiezBazowy, odswiezPoprzedni, odswiezLata, odswiezPorownywany, compareYear]);
+    if (compareYear !== null && !zPoprzednim) odswiezInny();
+  }, [odswiezBazowy, odswiezPoprzedni, odswiezLata, odswiezInny, compareYear, zPoprzednim]);
 
   // Zapis, zmiana z innego urządzenia, powrót sieci (#220).
   useEffect(() => {
@@ -159,6 +162,7 @@ export function useYearlyData(year) {
 
     // błędy: `wczytany*` = są dane tego roku (przy błędzie mogą być nieaktualne)
     blad: bazowy.blad,
+    przyczyna: bazowy.przyczyna,
     wczytany: bazowy.dane !== undefined,
     bladPoprzedniego: poprzedni.blad,
     wczytanyPoprzedni: poprzedni.dane !== undefined,

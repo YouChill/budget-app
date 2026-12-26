@@ -192,13 +192,25 @@ describe('useYearlyData', () => {
       return d;
     });
     await act(async () => { zapytania.oddaj('2026', []); zapytania.oddaj('2025', []); });
-    act(() => result.current.setCompareYear(2025));
     act(() => result.current.setCompareYear(2024));
-    await act(async () => zapytania.oddaj('2024', tx(2024, 4)));
-    await act(async () => zapytania.oddaj('2025', tx(2025, 5)));
-    expect(result.current).toMatchObject({ compareYear: 2024, isLoadingCompare: false, compareTotalExpenses: 4 });
     act(() => result.current.setCompareYear(2023));
+    await act(async () => zapytania.oddaj('2023', tx(2023, 3)));
+    await act(async () => zapytania.oddaj('2024', tx(2024, 4)));
+    expect(result.current).toMatchObject({ compareYear: 2023, isLoadingCompare: false, compareTotalExpenses: 3 });
+    act(() => result.current.setCompareYear(2022));
     expect(rendery.filter(r => r.rok && !r.isLoading && r.suma !== r.rok - 2020)).toEqual([]);
+  });
+
+  it('porównanie z rokiem poprzednim nie pobiera go drugi raz, także przy odświeżeniu (#238)', async () => {
+    const { result } = renderHook(useYearlyData, { initialProps: 2026 });
+    await act(async () => { zapytania.oddaj('2026', []); zapytania.oddaj('2025', tx(2025, 5)); });
+    act(() => result.current.setCompareYear(2025));
+    expect(result.current).toMatchObject({ isLoadingCompare: false, wczytanePorownanie: true, compareTotalExpenses: 5 });
+    expect(zapytania.klucze()).toEqual([]);
+    act(() => result.current.odswiez());
+    expect(zapytania.klucze()).toEqual(['2026', '2025']);
+    await act(async () => { zapytania.oddaj('2026', []); zapytania.oddaj('2025', tx(2025, 7)); });
+    expect(result.current.compareTotalExpenses).toBe(7);
   });
 
   it('zmiana roku bazowego w trakcie porównania nie zostawia porównania w ładowaniu', async () => {

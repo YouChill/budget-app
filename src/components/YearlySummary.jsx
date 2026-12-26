@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useOffline } from '../hooks/useOffline';
 import { useYearlyData } from '../hooks/useYearlyData';
+import { radaPo401 } from '../lib/bladPobrania';
 import { NieWczytano, Nieaktualne, Ostrzezenie } from './BladPobrania';
 import { LoaderIcon } from './yearly/primitives';
 import OverviewTab from './yearly/OverviewTab';
@@ -29,7 +30,9 @@ export default function YearlySummary({ year }) {
     );
   }
 
-  if (!data.wczytany) return <NieWczytano czego="tego roku" powod={isOffline && 'Brak połączenia z internetem.'} onPonow={data.odswiez} />;
+  if (!data.wczytany) {
+    return <NieWczytano czego="tego roku" powod={isOffline ? 'Brak połączenia z internetem.' : radaPo401(data.przyczyna)} onPonow={data.odswiez} />;
+  }
 
   return (
     <div className="space-y-6">

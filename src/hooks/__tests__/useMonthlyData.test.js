@@ -195,7 +195,7 @@ describe('useMonthlyData', () => {
       await act(() => result.current.refresh(false));
       expect(result.current).toMatchObject({ kategorie: KATEGORIE, osoby: ['Osoba A'], zaladowane: true, niepobrany: false });
       expect(result.current.transakcje).toEqual([{ id: '2' }]);
-      expect(result.current.error).toMatch(/kategorii lub osób/);
+      expect(result.current.error).toBe('Nie udało się pobrać kategorii i osób.');
       expect(api.seedDefaultKategorie).not.toHaveBeenCalled();
     });
 
@@ -225,6 +225,19 @@ describe('useMonthlyData', () => {
       api.getAllData.mockRejectedValue(new Error('500'));
       await act(() => result.current.refresh(false));
       expect(result.current).toMatchObject({ wczytany: true, niepobrany: true, transakcje: [{ id: '1' }] });
+    });
+
+    it('401 bez wylogowania: rada zgodna z przyczyną, nie „Sprawdź połączenie” (#242)', async () => {
+      api.getAllData.mockRejectedValue(Object.assign(new Error('JWT issued at future'), { code: 'PGRST303', brakSesji: true }));
+      const result = await uruchom();
+      expect(result.current.powod).toMatch(/Odczekaj minutę/);
+      expect(result.current.error).not.toMatch(/połączenie/);
+      api.getAllData.mockRejectedValue(Object.assign(new Error('Brak autoryzacji'), { brakSesji: true }));
+      await act(() => result.current.refresh());
+      expect(result.current.powod).toMatch(/^Serwer nie rozpoznał logowania/);
+      api.getAllData.mockRejectedValue(new Error('500'));
+      await act(() => result.current.refresh());
+      expect(result.current.powod).toBeNull();
     });
 
     it('zasiew niesie autora z chwili pobrania, nie z chwili odpowiedzi (#230)', async () => {

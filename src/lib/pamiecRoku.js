@@ -13,10 +13,12 @@ const sluchacze = new Set();
 /** Wersja danych; zapytanie zapamiętuje ją przed wysłaniem i podaje do `zapisz`. */
 export const wersjaDanych = () => wersja;
 
+/** Bez sieci także starsze: nie ma skąd wziąć nowszych, a widok ostrzega, że mogą być nieaktualne. */
 export function wczytaj(osoba, rok) {
   const dane = sessionStorage.getItem(klucz(osoba, rok));
   const zapisano = sessionStorage.getItem(`${klucz(osoba, rok)}_ts`);
-  if (!dane || !zapisano || Date.now() - parseInt(zapisano, 10) >= WAZNOSC_MS) return null;
+  if (!dane || !zapisano) return null;
+  if (navigator.onLine && Date.now() - parseInt(zapisano, 10) >= WAZNOSC_MS) return null;
   return JSON.parse(dane);
 }
 

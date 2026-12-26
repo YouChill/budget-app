@@ -93,7 +93,44 @@ describe('Miesiąc', () => {
   });
 });
 
+describe('Miesiąc: błąd obok wczytanych transakcji (#237, #239)', () => {
+  it('jedno zdanie o wszystkim, a ponowienie pobiera tylko to, czego brakuje', async () => {
+    api.getBudgets.mockRejectedValueOnce(new Error('500'));
+    api.getLicznikKolejki.mockRejectedValueOnce(new Error('500'));
+    otworz('/wydatki/miesiac/2026-11');
+    expect(await screen.findByText(
+      'Nie udało się pobrać limitów budżetów i liczby operacji do rozliczenia. Sumy mogą być niepełne.')).toBeInTheDocument();
+    expect(screen.getByText('Transakcje (1)')).toBeInTheDocument();
+    await klik('Spróbuj ponownie');
+    await waitFor(() => expect(screen.queryByText(/Nie udało się/)).not.toBeInTheDocument());
+    expect(api.getAllData).toHaveBeenCalledTimes(1);
+  });
+
+  it('błąd słownika ma ponowienie i nie ma drugiego komunikatu', async () => {
+    api.getAllData.mockResolvedValueOnce({ ...miesiac, kategorie: null });
+    otworz('/wydatki/miesiac/2026-11');
+    expect(await screen.findByText('Nie udało się pobrać kategorii.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await klik('Spróbuj ponownie');
+    await waitFor(() => expect(screen.queryByText(/Nie udało się/)).not.toBeInTheDocument());
+  });
+
+  it('401 bez wylogowania: przyczyna w Miesiącu (#242)', async () => {
+    api.getAllData.mockRejectedValue(Object.assign(new Error('JWT issued at future'), { brakSesji: true }));
+    otworz('/wydatki/miesiac/2026-11');
+    expect(await screen.findByText(/Odczekaj minutę i spróbuj ponownie/)).toBeInTheDocument();
+  });
+});
+
 describe('Rok', () => {
+  it('błąd listy lat nie blokuje przejścia do poprzedniego roku (#238)', async () => {
+    api.getAvailableYears.mockRejectedValue(new Error('500'));
+    otworz('/wydatki/rok/2026');
+    await screen.findByText('wydatki roku: 26');
+    await klik('Poprzedni rok');
+    expect(await screen.findByText('wydatki roku: 25')).toBeInTheDocument();
+  });
+
   it('nieudane pobranie: komunikat zamiast zer, ponowienie wczytuje', async () => {
     lata(2026);
     otworz('/wydatki/rok/2026');

@@ -681,7 +681,9 @@ export async function seedDefaultKategorie(autor = biezacyUzytkownik()) {
     handleAuthError(countError);
   }
 
-  if (count && count > 0) {
+  // Bez liczby nie wiadomo, czy lista jest pusta, a zasiew dopisałby się do niej (#237).
+  if (count == null) throw new Error('Serwer nie podał liczby kategorii');
+  if (count > 0) {
     return { success: true, seeded: 0 };
   }
 
