@@ -19,7 +19,7 @@ if (!supabaseUrl || !supabaseAnonKey) {
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   global: { fetch: fetchSupabase },
 });
-przygotujStart(supabase.auth.storageKey);
+przygotujStart(supabase.auth);
 
 // Tabele i RPC modułów — ten sam klient (i sesja), inny schemat (#163).
 // Pilnuje tego src/__tests__/schematy.guard.test.js.

@@ -9,9 +9,9 @@ import { naCzasZapisu } from './niezapisane';
 // długie żądanie. Aplikacja otwiera się w tym czasie z zapisanej sesji, w stanie
 // „bez tokenu”, który znaczy to samo co brak sieci.
 //
-// Od auth-js zależą tu trzy rzeczy: próg MARGINES_MS, odrzucanie wyniku
-// odświeżenia, gdy zapisana sesja zmieniła się w trakcie (commit guard), oraz
-// ponawianie tylko błędów sieci. Pilnuje ich AuthContext.startBezSieci.test.jsx
+// Od auth-js zależą tu: próg MARGINES_MS, odrzucanie wyniku odświeżenia, gdy
+// zapisana sesja zmieniła się w trakcie (commit guard), ponawianie tylko błędów
+// sieci i ich nazwa AuthRetryableFetchError. Pilnuje ich AuthContext.startBezSieci.test.jsx
 // na prawdziwej bibliotece; po jej aktualizacji to te testy mówią, czy nadal działa.
 
 const S = 1000;
@@ -23,7 +23,7 @@ const MAX_ODSTEP_MS = 60 * S;
 const CISZA_MS = 60 * S; // po 429 niczego nie wysyłamy
 const BLOKADA = 'odswiezanie_tokenu';
 
-let klucz = null; // gdzie auth-js trzyma sesję
+let auth = null; // klient auth-js
 let start = false; // startowe odświeżenie jeszcze się nie skończyło
 let obudz = () => {};
 let ciszaDo = -Infinity;
@@ -31,7 +31,7 @@ let odrzucona = false;
 
 function zapisanaSesja() {
   try {
-    const s = JSON.parse(localStorage.getItem(klucz));
+    const s = JSON.parse(localStorage.getItem(auth?.storageKey));
     return s?.user?.id && s.access_token && s.refresh_token ? s : null;
   } catch {
     return null;
@@ -43,8 +43,8 @@ const linkZMaila = () => /[#?&](access_token|error|error_code|error_description)
   .test(window.location.hash + window.location.search);
 
 /** Zaraz po utworzeniu klienta, zanim auth-js zacznie odświeżać. */
-export function przygotujStart(kluczSesji) {
-  klucz = kluczSesji;
+export function przygotujStart(klientAuth) {
+  auth = klientAuth;
   const sesja = zapisanaSesja();
   start = Boolean(sesja?.expires_at) && sesja.expires_at * S - Date.now() < MARGINES_MS && !linkZMaila();
 }
@@ -52,7 +52,10 @@ export function przygotujStart(kluczSesji) {
 /** Zapisana sesja, która od startu czeka na nowy token; null, gdy nie ma na co czekać. */
 export const sesjaBezTokenu = () => (start ? zapisanaSesja() : null);
 
-/** Sesja na urządzeniu się zmieniła albo zniknęła: czekające odświeżenie jest nieaktualne. */
+/**
+ * Czekające odświeżenie ma sprawdzić, czy jest jeszcze aktualne (sesja mogła się
+ * zmienić albo zniknąć), i spróbować od razu („Spróbuj ponownie”).
+ */
 export const sprawdzOdswiezanie = () => obudz();
 
 // ── Stan „bez tokenu” ───────────────────────────────────────────────────────
@@ -141,11 +144,10 @@ function pojedynczo(token, limit, sygnal, wykonaj) {
   return new Promise((ok, zle) => {
     const rezygnacja = new AbortController();
     let maBlokade = false;
-    let zaDlugo = false;
-    const zegar = setTimeout(() => { zaDlugo = true; rezygnacja.abort(); }, limit);
+    const zegar = setTimeout(() => rezygnacja.abort(), limit);
     const przerwij = () => rezygnacja.abort();
     sygnal?.addEventListener('abort', przerwij);
-    navigator.locks.request(BLOKADA, { signal: rezygnacja.signal }, async () => {
+    const zBlokada = async () => navigator.locks.request(BLOKADA, { signal: rezygnacja.signal }, async () => {
       maBlokade = true;
       clearTimeout(zegar);
       if (!czyZapisany(token)) return ok(null);
@@ -153,9 +155,12 @@ function pojedynczo(token, limit, sygnal, wykonaj) {
       // auth-js zapisuje sesję dopiero po naszej odpowiedzi: następna karta ma już zobaczyć nową.
       for (let i = 0; i < 50 && czyZapisany(token); i++) await new Promise(r => setTimeout(r, 20));
       await new Promise(r => setTimeout(r, 50));
-    }).catch((err) => {
-      if (zaDlugo && !maBlokade) ok(wykonaj());
-      else zle(err);
+    });
+    zBlokada().catch((err) => {
+      // Bez blokady, gdy trwa to za długo albo przeglądarka jej odmawia (np.
+      // SecurityError): inaczej token nie odświeżyłby się nigdy.
+      if (maBlokade || sygnal?.aborted) zle(err);
+      else ok(wykonaj());
     }).finally(() => {
       clearTimeout(zegar);
       sygnal?.removeEventListener('abort', przerwij);
@@ -253,3 +258,46 @@ async function czekajNaSerwer(adres, opcje) {
     obudz = () => {};
   }
 }
+
+// ── Token odrzucony przez serwer jako wygasły ───────────────────────────────
+
+const LIMIT_PO_401_MS = 15 * S;
+let wymiana = null; // { stary, wynik }: trwająca albo ostatnia udana
+
+async function wymien(stary) {
+  const { error } = await auth.refreshSession();
+  const sesja = zapisanaSesja(); // token mogła odświeżyć też inna karta
+  if (sesja && sesja.access_token !== stary) return { token: sesja.access_token, id: sesja.user.id };
+  return { odmowa: Boolean(error) && error.name !== 'AuthRetryableFetchError' };
+}
+
+/**
+ * Nowy token zamiast tego, który według serwera wygasł, choć urządzenie uważa go
+ * za ważny: wydano go przy zegarze spieszącym się, a potem zegar poprawiono.
+ * Zwraca { token } dla tej samej osoby, { odmowa: true }, gdy Auth odrzuciło
+ * sesję, albo {}, gdy nie wiadomo (brak połączenia). Żądania z tym samym tokenem
+ * dzielą jedną próbę, także spóźnione; nieudaną auth-js powtórzy najwcześniej po
+ * minucie.
+ */
+export async function wymienWygasly(stary, osoba) {
+  if (!auth) return { odmowa: true }; // nie ma czym odświeżyć
+  if (wymiana?.stary !== stary) {
+    const nowa = { stary };
+    let zegar;
+    nowa.wynik = Promise.race([
+      wymien(stary).catch(() => ({})),
+      new Promise((ok) => { zegar = setTimeout(ok, LIMIT_PO_401_MS, {}); }),
+    ]).then((wynik) => {
+      clearTimeout(zegar);
+      if (!wynik.token && wymiana === nowa) wymiana = null;
+      return wynik;
+    });
+    wymiana = nowa;
+  }
+  const { token, id, odmowa } = await wymiana.wynik;
+  if (token) return id === osoba ? { token } : {};
+  return { odmowa };
+}
+
+/** Czy ten token wymieniono już na nowy (spóźnione 401 z równoległego żądania). */
+export const czyWymieniony = (token) => wymiana?.stary === token;

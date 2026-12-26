@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useOffline } from '../hooks/useOffline';
 import { useYearlyData } from '../hooks/useYearlyData';
-import { radaOLogowaniu } from '../lib/bladPobrania';
+import { brakPolaczenia, radaOLogowaniu } from '../lib/bladPobrania';
+import { sprawdzOdswiezanie } from '../lib/odswiezanieTokenu';
 import { NieWczytano, Nieaktualne, Ostrzezenie } from './BladPobrania';
 import { LoaderIcon } from './yearly/primitives';
 import OverviewTab from './yearly/OverviewTab';
@@ -18,8 +19,9 @@ export default function YearlySummary({ year }) {
   const [activeTab, setActiveTab] = useState('overview');
   const data = useYearlyData(year);
   const { isOffline } = useOffline();
-  // Bez sieci ponowienie nic nie da.
-  const onPonow = isOffline ? undefined : data.odswiez;
+  // Bez sieci ponowienie nic nie da. Gdy brakuje tylko tokenu, prosi o niego od
+  // razu, a dane pobiorą się same, gdy przyjdzie.
+  const onPonow = !isOffline ? data.odswiez : navigator.onLine ? sprawdzOdswiezanie : undefined;
 
   if (data.isLoading) {
     return (
@@ -33,7 +35,7 @@ export default function YearlySummary({ year }) {
   }
 
   if (!data.wczytany) {
-    return <NieWczytano czego="tego roku" powod={isOffline ? 'Brak połączenia z internetem.' : radaOLogowaniu(data.przyczyna)} onPonow={onPonow} />;
+    return <NieWczytano czego="tego roku" powod={isOffline ? brakPolaczenia() : radaOLogowaniu(data.przyczyna)} onPonow={onPonow} />;
   }
 
   return (

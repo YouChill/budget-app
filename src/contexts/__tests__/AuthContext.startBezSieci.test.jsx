@@ -184,6 +184,31 @@ describe('powrót sieci', () => {
     expect(odswiezen()).toBeLessThanOrEqual(6); // 10 s, najwyżej co 2 s
   });
 
+  it('„Spróbuj ponownie” (sprawdzOdswiezanie) nie czeka do końca odstępu', async () => {
+    await start();
+    await minie(35_000); // po 5. próbie następna byłaby za 32 s
+    const przed = odswiezen();
+    serwer.mockImplementation(async () => odp(200, sesja('A', 3600, 2)));
+    modul.sprawdzOdswiezanie();
+    await minie(10);
+    expect(odswiezen()).toBe(przed + 1);
+    widac('A online');
+  });
+
+  it('ukryta karta nie próbuje, a po powrocie od razu', async () => {
+    await start();
+    await minie(1500);
+    const ukryta = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    await minie(3600_000);
+    window.dispatchEvent(new Event('focus'));
+    await minie(10);
+    expect(odswiezen()).toBe(1);
+    ukryta.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await minie(10);
+    expect(odswiezen()).toBe(2);
+  });
+
   it('przejście na nową wersję (#196) wstrzymuje tylko żądanie w drodze, nie czekanie', async () => {
     let saNiezapisane;
     serwer.mockImplementation(wisi);
@@ -202,6 +227,7 @@ describe('odpowiedź serwera', () => {
     ['nieznany token', ODMOWA],
     ['starszy format', () => odp(400, { code: 400, error_code: 'session_expired', msg: 'Session Expired' })],
     ['usunięta sesja', () => odp(403, { code: 'session_not_found', message: 'x' })],
+    ['najstarszy format', () => odp(400, { error: 'invalid_grant', error_description: 'x' })],
     ['zablokowane konto', () => odp(400, { code: 'user_banned', message: 'x' })],
   ])('odmowa (%s): logowanie z powodem, niewysłane zmiany zostają pod swoją osobą', async (_, odmowa) => {
     onLine = false;
@@ -225,6 +251,7 @@ describe('odpowiedź serwera', () => {
     ['540, wstrzymany projekt', () => odp(540, { message: 'x' })],
     ['429', () => odp(429, { code: 'over_request_rate_limit', message: 'x' })],
     ['409, równoczesne odświeżenie', () => odp(409, { code: 'conflict', message: 'x' })],
+    ['408', () => odp(408, { code: 'request_timeout', message: 'x' })],
     ['401 z bramki', () => odp(401, { message: 'Invalid API key' })],
     ['403 ze stroną pośrednika', () => odp(403, '<html>Zaloguj się do Wi-Fi</html>')],
     ['200 ze stroną pośrednika', () => odp(200, '<html>Zaloguj się do Wi-Fi</html>')],
@@ -302,7 +329,7 @@ describe('ponowne użycie tokenu', () => {
 });
 
 describe('blokada między kartami', () => {
-  let zwolnij, prosby;
+  let zwolnij, prosby, poBlokadzie;
   // Blokadę ma inna karta, dopóki test jej nie zwolni.
   beforeEach(() => {
     prosby = 0;
@@ -312,7 +339,7 @@ describe('blokada między kartami', () => {
         prosby++;
         return new Promise((ok, zle) => {
           signal.addEventListener('abort', () => zle(signal.reason));
-          cudza.then(() => { if (!signal.aborted) ok(fn()); });
+          cudza.then(() => { if (!signal.aborted) ok(fn().then(() => { poBlokadzie = zapisana().refresh_token; })); });
         });
       },
     };
@@ -354,6 +381,30 @@ describe('blokada między kartami', () => {
     expect(serwer).not.toHaveBeenCalled();
     await minie(2000);
     widac('A online');
+  });
+
+  it('zwalnia blokadę dopiero po zapisaniu nowej sesji, także powolnym', async () => {
+    const czytaj = Response.prototype.json;
+    vi.spyOn(Response.prototype, 'json').mockImplementation(async function wolno() {
+      await new Promise(ok => { setTimeout(ok, 200); });
+      return czytaj.call(this);
+    });
+    zwolnij();
+    await start();
+    await minie(1400);
+    widac('A online');
+    expect(poBlokadzie).toBe('r-A-3');
+  });
+
+  it.each([
+    ['odrzuca', async () => { throw new DOMException('x', 'SecurityError'); }],
+    ['rzuca', () => { throw new DOMException('x', 'SecurityError'); }],
+  ])('przeglądarka %s prośbę o blokadę: odświeża bez niej, raz', async (_, request) => {
+    navigator.locks = { request };
+    await start();
+    await minie(10);
+    widac('A online');
+    expect(odswiezen()).toBe(1);
   });
 
   it('wylogowanie nie czeka na blokadę', async () => {
@@ -451,6 +502,7 @@ describe('druga karta', () => {
     await minie(10);
     widac('ładowanie');
     expect(przeladowania.ile).toBe(1);
+    expect(modul.czyBezTokenu()).toBe(false);
     expect(zapisana().user.id).toBe('B');
   });
 });
@@ -472,10 +524,136 @@ describe('zła godzina w urządzeniu', () => {
     expect(odswiezen()).toBe(1);
   });
 
+  it.each([[-5], [5]])('zwykłe logowanie, serwer przesunięty o %i h: ważność według urządzenia', async (h) => {
+    localStorage.clear();
+    serwer.mockImplementation(async () => odp(200, sesja('A', 3600 + h * 3600)));
+    await start();
+    await minie(10);
+    await act(() => auth.signIn('a@test.invalid', 'haslo-testowe'));
+    expect(zapisana().expires_at - teraz()).toBe(3600);
+  });
+
   it('zegar 5 h do tyłu: token odświeża się, zanim naprawdę wygaśnie', async () => {
     await zZegarem(5 * 3600);
     expect(zapisana().expires_at - teraz()).toBeLessThanOrEqual(3600);
     await minie(3600_000);
     expect(odswiezen()).toBe(2);
+  });
+});
+
+// Token wydany przy zegarze spieszącym się, potem zegar poprawiono: urządzenie
+// uważa go za ważny jeszcze długo po tym, jak wygasł na serwerze.
+describe('serwer mówi, że token wygasł, a urządzenie, że nie', () => {
+  const WYGASL = () => odp(401, { code: 'PGRST303', message: 'JWT expired' });
+  const wierszy = () => serwer.mock.calls.filter(([url, o]) => String(url).includes('/transakcje') && o.method === 'POST').length;
+  const tokenZ = (o) => new Headers(o.headers).get('authorization');
+  let zapisane, auth401;
+  // `auth401(nr)`: odpowiedź na n-te odświeżenie.
+  beforeEach(async () => {
+    zapisane = [];
+    auth401 = async () => odp(200, sesja('A', 3600, 2));
+    zapisz(sesja('A', 86400));
+    serwer.mockImplementation(async (url, o) => {
+      if (String(url).includes('/token')) return auth401();
+      if (String(url).includes('/logout')) return new Response(null, { status: 204 });
+      if (tokenZ(o) !== 'Bearer t-A-2') return WYGASL();
+      if (String(url).includes('/profiles')) return odp(200, { id: 'A', household_id: 'dom' });
+      if (o.method === 'POST') zapisane.push(JSON.parse(o.body));
+      return odp(201, { id: 'x' });
+    });
+    await start();
+    await minie(10);
+    widac('A online');
+  });
+  const dodaj = () => {
+    const wynik = modul.api.addTransakcja({ id: 'x', kwota: 1 }).then(v => ({ v }), blad => ({ blad }));
+    return wynik;
+  };
+
+  it('jedno odświeżenie, zapis raz, bez logowania', async () => {
+    const wynik = dodaj();
+    await minie(100);
+    expect((await wynik).v).toMatchObject({ success: true });
+    expect(odswiezen()).toBe(1);
+    expect(zapisane).toHaveLength(1);
+    widac('A online');
+  });
+
+  it('token wygasa między profilem a zapisem: zapis ponowiony raz', async () => {
+    const zwykly = serwer.getMockImplementation();
+    serwer.mockImplementation(async (url, o) => (String(url).includes('/profiles') ? odp(200, { id: 'A', household_id: 'dom' }) : zwykly(url, o)));
+    const wynik = dodaj();
+    await minie(100);
+    expect((await wynik).v).toMatchObject({ success: true });
+    expect(wierszy()).toBe(2); // odrzucony przez serwer i ponowiony
+    expect(zapisane).toHaveLength(1);
+  });
+
+  it('kilka żądań naraz, także spóźnione, dzieli jedno odświeżenie', async () => {
+    const { db } = modul;
+    let spoznione;
+    const zwykly = serwer.getMockImplementation();
+    serwer.mockImplementation((url, o) => (String(url).includes('/osoby') && tokenZ(o) !== 'Bearer t-A-2'
+      ? new Promise(ok => { spoznione = () => ok(WYGASL()); }) : zwykly(url, o)));
+    const wyniki = Promise.all(['kategorie', 'budzety', 'osoby'].map(t => db.budzet.from(t).select('id')));
+    await minie(100);
+    spoznione();
+    await minie(100);
+    expect((await wyniki).map(w => w.error)).toEqual([null, null, null]);
+    expect(odswiezen()).toBe(1);
+  });
+
+  it('odmowa kończy sesję z powodem, a próba jest jedna', async () => {
+    auth401 = async () => ODMOWA();
+    const wynik = dodaj();
+    await minie(100);
+    expect((await wynik).blad).toMatchObject({ brakSesji: true });
+    widac('logowanie');
+    expect(auth.sessionExpired).toBe(true);
+    expect(zapisane).toHaveLength(0);
+    expect(odswiezen()).toBe(1);
+  });
+
+  it('brak połączenia z logowaniem nie kończy sesji i nie zalewa serwera', async () => {
+    auth401 = siecPada;
+    const wynik = dodaj();
+    await minie(15_000);
+    const { blad } = await wynik;
+    expect(blad).toMatchObject({ brakSesji: true, code: 'TOKEN_NIEODSWIEZONY' });
+    expect(blad.odpowiedz401).toBeUndefined(); // rada: „Sprawdź połączenie”
+    widac('A online');
+    await minie(20_000);
+    const po = odswiezen();
+    for (let i = 0; i < 10; i++) {
+      const kolejny = dodaj();
+      await minie(1000);
+      expect((await kolejny).blad.code).toBe('TOKEN_NIEODSWIEZONY');
+    }
+    expect(odswiezen()).toBe(po); // auth-js: minuta przerwy
+    widac('A online');
+  });
+
+  it('nowy token też odrzucony: bez pętli', async () => {
+    serwer.mockImplementation(async (url) => (String(url).includes('/token') ? auth401()
+      : String(url).includes('/logout') ? new Response(null, { status: 204 }) : WYGASL()));
+    const wynik = dodaj();
+    await minie(5000);
+    expect((await wynik).blad).toBeDefined();
+    expect(odswiezen()).toBe(1);
+    widac('logowanie');
+  });
+
+  it.each([['zdarzenie dotarło', true], ['jeszcze nie dotarło', false]])('inna osoba w trakcie odświeżania (%s): żądanie nie idzie z jej tokenem', async (_, dotarlo) => {
+    let zwolnij;
+    auth401 = () => new Promise(ok => { zwolnij = ok; });
+    const wynik = dodaj();
+    await minie(100);
+    zapisz(sesja('B'));
+    if (dotarlo) await act(() => modul.supabase.auth._notifyAllSubscribers('SIGNED_IN', sesja('B'), false));
+    zwolnij(odp(200, sesja('A', 3600, 2)));
+    await minie(100);
+    expect((await wynik).blad).toBeDefined();
+    expect(serwer.mock.calls.some(([, o]) => tokenZ(o) === 'Bearer t-B-1')).toBe(false);
+    expect(zapisana().user.id).toBe('B');
   });
 });

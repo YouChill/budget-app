@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../services/api';
 import { jestPolaczenie } from '../lib/odswiezanieTokenu';
-import { niePobrano, radaOLogowaniu, radaPoBledzie } from '../lib/bladPobrania';
+import { brakPolaczenia, niePobrano, radaOLogowaniu, radaPoBledzie } from '../lib/bladPobrania';
 import { biezacyUzytkownik } from '../lib/wlasciciel';
 import { wczytajSlowniki, zapiszSlowniki } from '../lib/pamiecSlownikow';
 import { useZmianaDanych } from './useZmianaDanych';
@@ -87,7 +87,7 @@ export function useMonthlyData({ month, year, enabled = true }) {
     };
 
     if (!jestPolaczenie()) {
-      zakoncz({ error: 'Brak połączenia z internetem.', niepobrany: true });
+      zakoncz({ error: brakPolaczenia(), niepobrany: true });
       return;
     }
 

@@ -32,7 +32,7 @@ export function useDaneOkresu({ klucz, pobierz, onError, enabled = true, tabele,
     const nr = ++nrRef.current;
     if (!cicho) setTrwa(true);
     try {
-      if (!jestPolaczenie()) throw new Error('Brak połączenia z internetem');
+      if (!jestPolaczenie()) throw new Error('Brak połączenia albo ważnego tokenu');
       const dane = await zadanie.pobierz();
       if (nr < pokazanyRef.current) return;
       pokazanyRef.current = nr;

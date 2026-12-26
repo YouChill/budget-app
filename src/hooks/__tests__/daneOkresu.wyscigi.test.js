@@ -14,6 +14,7 @@ vi.mock('../../utils/logger', () => ({
 
 import * as api from '../../services/api';
 import { odroczone } from '../../test/odroczone';
+import { ustawBezTokenu } from '../../lib/odswiezanieTokenu';
 import { useDaneOkresu } from '../useDaneOkresu';
 import { useBudgets } from '../useBudgets';
 import { useBudzetyRoku } from '../useBudzetyRoku';
@@ -35,6 +36,16 @@ describe('useDaneOkresu', () => {
   };
   const oddaj = (...a) => act(async () => zapytania.oddaj(...a));
   const odrzuc = (...a) => act(async () => zapytania.odrzuc(...a));
+
+  it('bez tokenu (#258) od razu zgłasza błąd, bez pytania', async () => {
+    ustawBezTokenu(true);
+    const pobierz = vi.fn();
+    const { result } = renderHook(() => useDaneOkresu({ klucz: 'A', pobierz }));
+    await act(async () => {});
+    ustawBezTokenu(false);
+    expect(result.current).toMatchObject({ dane: undefined, isLoading: false, blad: true });
+    expect(pobierz).not.toHaveBeenCalled();
+  });
 
   it('spóźniony błąd A w trakcie ładowania B nie kończy ładowania', async () => {
     const { result, rerender } = uruchom();

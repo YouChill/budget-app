@@ -11,7 +11,8 @@ import Button from './components/Button';
 import { NieWczytano, Nieaktualne, Ostrzezenie } from './components/BladPobrania';
 import { Icons } from './components/Icons';
 import { useToast } from './contexts/ToastContext';
-import { niePobrano } from './lib/bladPobrania';
+import { brakPolaczenia, niePobrano } from './lib/bladPobrania';
+import { sprawdzOdswiezanie } from './lib/odswiezanieTokenu';
 import { ileLokalnychRegul } from './lib/lokalneReguly';
 import { czekajacaWersja, getQueuedOperations, kluczTransakcji } from './services/offlineQueue';
 import { uniewaznij as uniewaznijLata } from './lib/pamiecRoku';
@@ -357,13 +358,14 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     kolejka.blad && 'liczby operacji do rozliczenia',
   ].filter(Boolean);
   const ponowBrakujace = () => {
+    sprawdzOdswiezanie();
     if (niepobraneSlowniki.length > 0 || miesiacNiepobrany) fetchData();
     if (bladBudzetow) refreshBudgets();
     if (kolejka.blad) kolejka.refresh();
   };
 
   const widokMiesiaca = isLoading ? <Wczytywanie /> : !miesiacWczytany ? (
-    <NieWczytano czego="tego miesiąca" powod={isOffline ? 'Brak połączenia z internetem.' : powod} onPonow={ponowBrakujace}>
+    <NieWczytano czego="tego miesiąca" powod={isOffline ? brakPolaczenia() : powod} onPonow={ponowBrakujace}>
       <Button variant="secondary" onClick={() => setShowForm(true)}>Dodaj</Button>
     </NieWczytano>
   ) : (
