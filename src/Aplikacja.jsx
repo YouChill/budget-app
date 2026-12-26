@@ -153,6 +153,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     error,
     powod,
     niepobraneSlowniki,
+    listyFormularza,
     setTransakcje,
     setKategorie,
     setOsoby,
@@ -582,8 +583,10 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
         <TransactionForm
           onSubmit={handleSubmitForm}
           onClose={handleCloseForm}
-          kategorie={kategorie}
-          osoby={osoby}
+          {...listyFormularza}
+          wczytywanie={isLoading}
+          isOffline={isOffline}
+          onPonow={fetchData}
           isLoading={isSaving}
           editData={editingTransaction}
           niewyslana={oNiewyslanej}

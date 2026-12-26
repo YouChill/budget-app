@@ -17,6 +17,7 @@ vi.mock('../../lib/przeladowanie', () => ({ przeladujStrone: () => zdarzenia.pus
 import { AuthProvider, useAuth } from '../AuthContext';
 import { supabase } from '../../lib/supabase';
 import { biezacyToken, biezacyUzytkownik, ustawBiezacego } from '../../lib/wlasciciel';
+import { wczytajSlowniki, zapiszSlowniki } from '../../lib/pamiecSlownikow';
 import { seedDefaultKategorie } from '../../services/api';
 
 const KLUCZ = 'sb-atrapa-auth-token';
@@ -100,6 +101,37 @@ it('bieżący token idzie za odświeżeniem i wylogowaniem (#222)', async () => 
   expect(biezacyToken()).toBe(nowa.access_token);
   await act(() => auth.logout());
   expect(biezacyToken()).toBeNull();
+});
+
+describe('kategorie i osoby zapamiętane na urządzeniu (#237)', () => {
+  const LISTY = { kategorie: { Wydatek: { Dom: [] } }, osoby: ['Ala'] };
+  const naUrzadzeniu = () => localStorage.getItem('budzet_slowniki');
+  beforeEach(() => zapiszSlowniki('A', LISTY));
+
+  it.each([
+    ['wylogowanie', () => act(() => auth.logout())],
+    ['wygaśnięcie sesji', () => act(async () => { window.dispatchEvent(new CustomEvent('auth:session-expired')); })],
+    ['wylogowanie w innej karcie', () => zdarzenie('SIGNED_OUT', null)],
+    ['inna osoba z drugiej karty', () => zdarzenie('SIGNED_IN', sesja('B'))],
+  ])('%s je usuwa', async (_, koniec) => {
+    await koniec();
+    expect(naUrzadzeniu()).toBeNull();
+  });
+
+  it('nieodświeżony token bez sieci (sesja null bez wylogowania) i ta sama osoba ich nie ruszają', async () => {
+    await zdarzenie('INITIAL_SESSION', null);
+    expect(wczytajSlowniki('A')).toEqual(LISTY);
+    await zdarzenie('TOKEN_REFRESHED', sesja('A'));
+    expect(wczytajSlowniki('A')).toEqual(LISTY);
+  });
+
+  it('pozostałe po A znikają, gdy w świeżej karcie loguje się B', async () => {
+    cleanup();
+    localStorage.setItem(KLUCZ, JSON.stringify(sesja('B')));
+    render(<AuthProvider><Sonda onAuth={(s) => { auth = s; }} /></AuthProvider>);
+    await screen.findByText('B');
+    expect(naUrzadzeniu()).toBeNull();
+  });
 });
 
 describe('miejsca, których nie objął #211', () => {

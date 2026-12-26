@@ -1,9 +1,14 @@
 import { useState } from 'react';
 import ModalShell from './ModalShell';
 import { Icons } from './Icons';
+import { Ostrzezenie } from './BladPobrania';
+import { niePobrano } from '../lib/bladPobrania';
 
-// Komponent formularza transakcji
-export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, isLoading, editData, niewyslana, przeszkoda }) {
+const BRAK = [];
+
+// Komponent formularza transakcji. `zPamieci` i `brakuje`: listy ('kategorii',
+// 'osób') z ostatniego połączenia albo takie, których w ogóle nie ma (#237).
+export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, zPamieci = BRAK, brakuje = BRAK, wczytywanie, isOffline, onPonow, isLoading, editData, niewyslana, przeszkoda }) {
   const isEditMode = !!editData;
   
   const [formData, setFormData] = useState(() => {
@@ -119,6 +124,22 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
             <p className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900">{niewyslana}</p>
           )}
 
+          {zPamieci.length > 0 && (
+            <Ostrzezenie>
+              Lista {zPamieci.join(' i ')} jest z ostatniego połączenia i może być nieaktualna.
+            </Ostrzezenie>
+          )}
+          {brakuje.length > 0 && !wczytywanie && (isOffline ? (
+            <Ostrzezenie>
+              Brak połączenia, a na tym urządzeniu nie ma listy {brakuje.join(' i ')}.
+              {!isEditMode && ' Transakcję zapiszesz, gdy wróci połączenie.'}
+            </Ostrzezenie>
+          ) : (
+            <Ostrzezenie onPonow={onPonow}>
+              {niePobrano(brakuje)}{!isEditMode && ' Bez tego nie zapiszesz transakcji.'}
+            </Ostrzezenie>
+          ))}
+
           {/* Typ transakcji */}
           <div className="flex gap-2">
             {['Wydatek', 'Przychód'].map(typ => (
@@ -202,6 +223,12 @@ export default function TransactionForm({ onSubmit, onClose, kategorie, osoby, i
             </div>
           </div>
           
+          {!brakuje.includes('kategorii') && Object.keys(dostepneKategorie).length === 0 && (
+            <p className="text-sm text-amber-700">
+              Nie ma żadnej kategorii typu „{formData.typ}”. Kategorie dodaje się w Ustawieniach.
+            </p>
+          )}
+
           {/* Osoba */}
           <div>
             <label className="block text-sm font-medium text-gray-600 mb-2">Osoba</label>

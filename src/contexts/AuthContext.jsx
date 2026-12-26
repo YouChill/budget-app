@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { clearProfileCache, potwierdzAutora } from '../services/api';
 import { usunLokalneReguly } from '../lib/lokalneReguly';
+import { usunCudzeSlowniki, usunSlowniki } from '../lib/pamiecSlownikow';
 import { usunOperacjeUzytkownika } from '../services/offlineQueue';
 import { supabase } from '../lib/supabase';
 import { przeladujStrone } from '../lib/przeladowanie';
@@ -22,9 +23,11 @@ function translateAuthError(err, nieznany = null) {
   return nieznany ?? (msg || 'Wystąpił błąd logowania.');
 }
 
-// Dane poprzedniego użytkownika trzymane w tej karcie.
+// Dane poprzedniego użytkownika trzymane w tej karcie i listy zapamiętane na
+// urządzeniu (#237). Przy nieudanym odświeżeniu tokenu bez sieci nie jest wołane.
 function wyczyscDaneKarty() {
   sessionStorage.clear();
+  usunSlowniki();
   clearProfileCache();
 }
 
@@ -55,7 +58,10 @@ export function AuthProvider({ children }) {
       setPrzeladowanie(true);
       return;
     }
-    if (id) ostatniRef.current = id;
+    if (id) {
+      ostatniRef.current = id;
+      usunCudzeSlowniki(id);
+    }
     ustawBiezacego(id, nowa?.access_token ?? null);
     ustawSesje(nowa);
   }, []);

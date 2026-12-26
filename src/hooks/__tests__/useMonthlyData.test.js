@@ -13,6 +13,7 @@ vi.mock('../../utils/logger', () => ({
 import * as api from '../../services/api';
 import { logger } from '../../utils/logger';
 import { ustawBiezacego } from '../../lib/wlasciciel';
+import { wczytajSlowniki, zapiszSlowniki } from '../../lib/pamiecSlownikow';
 import { useMonthlyData } from '../useMonthlyData';
 
 const setOnline = (online) => {
@@ -252,6 +253,46 @@ describe('useMonthlyData', () => {
       } finally {
         ustawBiezacego(undefined);
       }
+    });
+  });
+
+  describe('listy formularza (#237)', () => {
+    const LISTY = { kategorie: { Wydatek: { Dom: [] }, Przychód: {} }, osoby: ['Ala'] };
+    beforeEach(() => { localStorage.clear(); ustawBiezacego('u1'); });
+    afterEach(() => ustawBiezacego(undefined));
+    const start = async () => {
+      const r = renderHook(() => useMonthlyData({ month: 1, year: 2026 }));
+      await waitFor(() => expect(r.result.current.isLoading).toBe(false));
+      return r.result;
+    };
+
+    it('wczytane są zapamiętywane; zimny start bez sieci bierze je tylko do formularza', async () => {
+      api.getAllData.mockResolvedValue({ transakcje: [], ...LISTY });
+      const pierwszy = await start();
+      expect(pierwszy.current.listyFormularza).toEqual({ ...LISTY, zPamieci: [], brakuje: [] });
+      act(() => pierwszy.current.setOsoby(['Ala', 'Ola'])); // zmiana w Ustawieniach
+      expect(wczytajSlowniki('u1').osoby).toEqual(['Ala', 'Ola']);
+
+      setOnline(false);
+      const zimny = await start();
+      expect(zimny.current.listyFormularza).toEqual({
+        kategorie: LISTY.kategorie, osoby: ['Ala', 'Ola'], zPamieci: ['kategorii', 'osób'], brakuje: [],
+      });
+      expect(zimny.current).toMatchObject({ zaladowane: false, osoby: [] });
+    });
+
+    it('cudze listy: brakuje, nie z pamięci', async () => {
+      zapiszSlowniki('u2', LISTY);
+      setOnline(false);
+      expect((await start()).current.listyFormularza).toMatchObject({ osoby: [], zPamieci: [], brakuje: ['kategorii', 'osób'] });
+    });
+
+    it('niepełne pobranie nie nadpisuje zapamiętanych', async () => {
+      zapiszSlowniki('u1', LISTY);
+      api.getAllData.mockResolvedValue({ transakcje: [], kategorie: { Wydatek: { Nowa: [] }, Przychód: {} }, osoby: null });
+      const { listyFormularza } = (await start()).current;
+      expect(listyFormularza).toMatchObject({ kategorie: { Wydatek: { Nowa: [] } }, osoby: ['Ala'], zPamieci: ['osób'] });
+      expect(wczytajSlowniki('u1')).toEqual(LISTY);
     });
   });
 

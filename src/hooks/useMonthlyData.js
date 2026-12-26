@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../services/api';
 import { niePobrano, radaPo401 } from '../lib/bladPobrania';
 import { biezacyUzytkownik } from '../lib/wlasciciel';
+import { wczytajSlowniki, zapiszSlowniki } from '../lib/pamiecSlownikow';
 import { useZmianaDanych } from './useZmianaDanych';
 import { logger } from '../utils/logger';
 
@@ -38,12 +39,13 @@ export function useMonthlyData({ month, year, enabled = true }) {
   const [stan, setStan] = useState({ klucz, isLoading: true, error: null, niepobrany: false, slowniki: BRAK });
   // Czy choć raz udało się pobrać dane — bez tego słowniki są puste tylko
   // dlatego, że nie było sieci.
-  const [zaladowane, setZaladowane] = useState(false);
+  const [pobrane, setPobrane] = useState({ kategorie: false, osoby: false });
+  const zaladowane = pobrane.kategorie && pobrane.osoby;
+  const [zapamietane] = useState(() => wczytajSlowniki(biezacyUzytkownik()));
   const slownikiRef = useRef({ kategorie: false, osoby: false });
-  // Zasiew domyślnych kategorii udaje się najwyżej raz na sesję, by uniknąć
-  // pętli, i tylko w pierwszym wczytaniu; nieudany powtarza „Spróbuj ponownie”. Pustka przy późniejszym albo cichym
+  // Zasiew domyślnych kategorii próbujemy tylko w pierwszym wczytaniu; nieudany
+  // powtarza „Spróbuj ponownie”. Pustka przy późniejszym albo cichym
   // odświeżeniu znaczy, że ktoś usunął wszystkie na innym urządzeniu (#188).
-  const zasianoRef = useRef(false);
   const pierwszeWczytanieRef = useRef(false); // trwa pierwsze, ze spinnerem
   const zasiewRef = useRef(null); // obietnica trwającego zasiewu
   const zasianeDoRef = useRef(0); // ostatnie żądanie wysłane przed końcem zasiewu
@@ -108,6 +110,7 @@ export function useMonthlyData({ month, year, enabled = true }) {
       if (zamowiono('osoby') && data.osoby !== null) {
         setOsoby(Array.isArray(data.osoby) ? data.osoby : []);
         slownikiRef.current.osoby = true;
+        setPobrane(p => ({ ...p, osoby: true }));
       }
 
       let kategorie = !zamowiono('kategorie') || data.kategorie === null
@@ -115,12 +118,11 @@ export function useMonthlyData({ month, year, enabled = true }) {
       // Nowe/puste gospodarstwo nie ma kategorii — zasiej domyślny zestaw,
       // żeby formularz dodawania transakcji miał z czego wybierać.
       if (kategorie && kategorieEmpty(kategorie)) {
-        if (!zasianoRef.current && !zasiewRef.current && pierwszeWczytanieRef.current && !slownikiRef.current.kategorie) {
+        if (!zasiewRef.current && pierwszeWczytanieRef.current && !slownikiRef.current.kategorie) {
           // Pobranie także gdy nic nie zasiano: kategorie mogło w międzyczasie
           // dodać inne urządzenie.
           zasiewRef.current = api.seedDefaultKategorie(autor)
             .then(() => {
-              zasianoRef.current = true;
               zasianeDoRef.current = nrRef.current;
               return api.getKategorie();
             })
@@ -141,8 +143,8 @@ export function useMonthlyData({ month, year, enabled = true }) {
         if (kategorie) {
           setKategorie(kategorie);
           slownikiRef.current.kategorie = true;
+          setPobrane(p => ({ ...p, kategorie: true }));
         }
-        if (slownikiRef.current.kategorie && slownikiRef.current.osoby) setZaladowane(true);
       }
       const bledne = [
         (data.kategorie === null || !slownikiRef.current.kategorie) && 'kategorii',
@@ -173,6 +175,11 @@ export function useMonthlyData({ month, year, enabled = true }) {
     refresh();
   }, [enabled, month, year, refresh]);
 
+  // Także po zmianach w Ustawieniach.
+  useEffect(() => {
+    if (zaladowane) zapiszSlowniki(biezacyUzytkownik(), { kategorie, osoby });
+  }, [zaladowane, kategorie, osoby]);
+
   const setTransakcje = useCallback(
     (lista) => setTransakcjeOkresow(p => ({ ...p, [klucz]: { lista, wczytany: !!p[klucz]?.wczytany } })),
     [klucz]
@@ -183,7 +190,18 @@ export function useMonthlyData({ month, year, enabled = true }) {
   const aktualny = stan.klucz === klucz;
   const slowniki = aktualny ? stan.slowniki : BRAK;
 
+  // Tylko dla formularza transakcji: czego nie pobrano, to z ostatniego
+  // połączenia (#237). Pozostałe widoki czekają na serwer (`zaladowane`).
+  const brakuje = [!pobrane.kategorie && 'kategorii', !pobrane.osoby && 'osób'].filter(Boolean);
+  const listyFormularza = {
+    kategorie: pobrane.kategorie ? kategorie : zapamietane?.kategorie ?? kategorie,
+    osoby: pobrane.osoby ? osoby : zapamietane?.osoby ?? osoby,
+    zPamieci: zapamietane ? brakuje : BRAK,
+    brakuje: zapamietane ? BRAK : brakuje,
+  };
+
   return {
+    listyFormularza,
     transakcje: transakcjeOkresow[klucz]?.lista ?? PUSTE,
     // Czy `transakcje` to pełna lista miesiąca — bez tego sumy nic nie znaczą.
     wczytany: !!transakcjeOkresow[klucz]?.wczytany,

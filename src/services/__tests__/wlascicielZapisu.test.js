@@ -163,7 +163,7 @@ describe('zasiew kategorii (#244)', () => {
     let policzone = false;
     vi.stubGlobal('fetch', vi.fn(async (url, o) => {
       if (o?.method !== 'HEAD') return zwykly(url, o);
-      policzone = true;
+      policzone = String(url).includes('/transakcje'); // drugie z dwóch liczeń
       return new Response(null, { status: 200, headers: { 'content-range': '*/0' } });
     }));
     const { supabase } = await import('../../lib/supabase');
@@ -177,6 +177,32 @@ describe('zasiew kategorii (#244)', () => {
     await api.seedDefaultKategorie();
     expect(zapisy.map(z => z.kto)).toEqual(['A']);
     vi.restoreAllMocks();
+  });
+});
+
+describe('zasiew tylko w pustym gospodarstwie (#237)', () => {
+  // Liczba wierszy z nagłówka content-range; null = serwer jej nie podał.
+  const policz = (kategorie, transakcje) => {
+    zaloguj('A');
+    const zwykly = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url, o) => {
+      if (o?.method !== 'HEAD') return zwykly(url, o);
+      const ile = String(url).includes('/kategorie') ? kategorie : transakcje;
+      if (ile === 500) return new Response(null, { status: 500 });
+      return new Response(null, { status: 200, headers: ile === null ? {} : { 'content-range': `*/${ile}` } });
+    }));
+  };
+
+  it.each([[0, 0, 1], [3, 0, 0], [0, 5, 0]])('kategorii: %s, transakcji: %s, zapisów: %s', async (kategorie, transakcje, ile) => {
+    policz(kategorie, transakcje);
+    await api.seedDefaultKategorie();
+    expect(zapisy).toHaveLength(ile);
+  });
+
+  it.each([[null, 0], [0, null], [500, 0], [0, 500]])('nieznana liczba to nie zero (kategorie: %s, transakcje: %s)', async (...ile) => {
+    policz(...ile);
+    await expect(api.seedDefaultKategorie()).rejects.toBeDefined();
+    expect(zapisy).toEqual([]);
   });
 });
 
