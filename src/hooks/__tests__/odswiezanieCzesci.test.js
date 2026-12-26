@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 
 vi.mock('../../services/api', () => ({
@@ -88,12 +88,41 @@ describe('useMonthlyData', () => {
     });
   });
 
+  it('nieudany zasiew jest widoczny; tło go nie powtarza ani nie udaje pustej listy, ponowienie tak (#237)', async () => {
+    const PUSTE = { Wydatek: {}, Przychód: {} };
+    api.seedDefaultKategorie.mockRejectedValueOnce(new Error('500'));
+    const { result } = renderHook(useMonthlyData, { initialProps: GRUDZIEN });
+    await oddaj('12/2026', { ...PELNE, kategorie: PUSTE });
+    const nieudany = { error: 'Nie udało się pobrać kategorii.', niepobraneSlowniki: ['kategorii'], zaladowane: false, wczytany: true };
+    expect(result.current).toMatchObject(nieudany);
+
+    await oglos('transakcje');
+    await oddaj('12/2026/transakcje,kategorie', { transakcje: [], kategorie: PUSTE });
+    expect(result.current).toMatchObject(nieudany);
+    expect(api.seedDefaultKategorie).toHaveBeenCalledTimes(1);
+
+    api.seedDefaultKategorie.mockResolvedValue({ success: true });
+    api.getKategorie.mockResolvedValue(kat('domyślna'));
+    act(() => { result.current.refresh(); });
+    await oddaj('12/2026', { ...PELNE, kategorie: PUSTE });
+    expect(api.seedDefaultKategorie).toHaveBeenCalledTimes(2);
+    expect(result.current).toMatchObject({ error: null, zaladowane: true, kategorie: kat('domyślna') });
+  });
+
+  it('błąd kategorii przy pierwszym wczytaniu: tło nie zasiewa', async () => {
+    renderHook(useMonthlyData, { initialProps: GRUDZIEN });
+    await oddaj('12/2026', { ...PELNE, kategorie: null });
+    await oglos('kategorie');
+    await oddaj('12/2026/kategorie', { kategorie: { Wydatek: {}, Przychód: {} } });
+    expect(api.seedDefaultKategorie).not.toHaveBeenCalled();
+  });
+
   it('po błędzie słownika następne ciche odświeżenie pobiera też jego', async () => {
     const { result } = renderHook(useMonthlyData, { initialProps: GRUDZIEN });
     await oddaj('12/2026', { ...PELNE, osoby: null });
-    expect(result.current.error).toMatch(/kategorii lub osób/);
+    expect(result.current.error).toBe('Nie udało się pobrać osób.');
     await oglos('transakcje');
-    expect(result.current.error).toMatch(/kategorii lub osób/); // nie mruga
+    expect(result.current.error).toBe('Nie udało się pobrać osób.'); // nie mruga
     await oddaj('12/2026/transakcje,osoby', { transakcje: [], osoby: ['O'] });
     expect(result.current).toMatchObject({ error: null, osoby: ['O'], zaladowane: true });
   });
@@ -124,6 +153,18 @@ describe('budżety i licznik kolejki', () => {
     expect(api[metoda]).not.toHaveBeenCalled();
     await oglos(tabela);
     expect(api[metoda]).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['useBudgets', useBudgets, 'getBudgets'],
+    ['useKolejkaLicznik', useKolejkaLicznik, 'getLicznikKolejki'],
+  ])('%s zgłasza błąd, a ponowienie go kasuje (#239)', async (_, hook, metoda) => {
+    api[metoda].mockRejectedValueOnce(new Error('500')).mockResolvedValue([]);
+    const { result } = renderHook(hook, { initialProps: GRUDZIEN });
+    await act(async () => {});
+    expect(result.current.blad).toBe(true);
+    await act(() => result.current.refresh());
+    expect(result.current.blad).toBe(false);
   });
 
   it('bez sieci nie pobierają', async () => {
@@ -166,6 +207,29 @@ describe('Rok z pamięci (#245)', () => {
     const { result } = renderHook(useYearlyData, { initialProps: 2026 });
     await act(async () => {});
     expect(result.current).toMatchObject({ isLoading: false, totalExpenses: 10, wczytany: true, blad: true });
+  });
+
+  it('rok z pamięci nie czeka na niezapamiętany poprzedni, także po odpowiedzi serwera (#238)', async () => {
+    zapisz(undefined, 2026, tx(10), wersjaDanych());
+    api.getAvailableYears.mockResolvedValue([2026]);
+    const zapytania = odroczone(api.getTransakcjeForYear);
+    const { result } = renderHook(useYearlyData, { initialProps: 2026 });
+    expect(result.current).toMatchObject({ isLoading: false, totalExpenses: 10 });
+    await act(async () => zapytania.oddaj('2026', tx(12)));
+    expect(result.current).toMatchObject({ isLoading: false, totalExpenses: 12 });
+  });
+
+  it('bez sieci: rok z pamięci albo błąd od razu, bez zapytań (#238)', async () => {
+    const siec = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    onTestFinished(() => siec.mockRestore());
+    zapisz(undefined, 2026, tx(10), wersjaDanych());
+    const { result, rerender } = renderHook(useYearlyData, { initialProps: 2026 });
+    await act(async () => {});
+    expect(result.current).toMatchObject({ isLoading: false, wczytany: true, blad: true, bladPoprzedniego: true });
+    rerender(2024);
+    await act(async () => {});
+    expect(result.current).toMatchObject({ isLoading: false, wczytany: false, blad: true });
+    expect(api.getTransakcjeForYear).not.toHaveBeenCalled();
   });
 
   it('pierwsze pobranie czeka też na poprzedni rok', async () => {

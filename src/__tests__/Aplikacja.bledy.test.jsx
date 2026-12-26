@@ -26,6 +26,7 @@ vi.mock('../components/CategoryCharts', () => ({ default: () => null }));
 vi.mock('../components/yearly/OverviewTab', () => ({ default: ({ totalExpenses }) => <p>wydatki roku: {totalExpenses}</p> }));
 
 import * as api from '../services/api';
+import { uniewaznij } from '../lib/pamiecRoku';
 import { ToastProvider } from '../contexts/ToastContext';
 import { trasy } from '../nawigacja/trasy';
 import { utworzRouter } from '../nawigacja/router';
@@ -93,7 +94,56 @@ describe('Miesiąc', () => {
   });
 });
 
+describe('Miesiąc: błąd obok wczytanych transakcji (#237, #239)', () => {
+  it('jedno zdanie o wszystkim, a ponowienie pobiera tylko to, czego brakuje', async () => {
+    api.getBudgets.mockRejectedValueOnce(new Error('500'));
+    api.getLicznikKolejki.mockRejectedValueOnce(new Error('500'));
+    otworz('/wydatki/miesiac/2026-11');
+    expect(await screen.findByText(
+      'Nie udało się pobrać limitów budżetów i liczby operacji do rozliczenia. Sumy mogą być niepełne.')).toBeInTheDocument();
+    expect(screen.getByText('Transakcje (1)')).toBeInTheDocument();
+    await klik('Spróbuj ponownie');
+    await waitFor(() => expect(screen.queryByText(/Nie udało się/)).not.toBeInTheDocument());
+    expect(api.getAllData).toHaveBeenCalledTimes(1);
+  });
+
+  it('błąd słownika ma ponowienie i nie ma drugiego komunikatu', async () => {
+    api.getAllData.mockResolvedValueOnce({ ...miesiac, kategorie: null });
+    otworz('/wydatki/miesiac/2026-11');
+    expect(await screen.findByText('Nie udało się pobrać kategorii.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await klik('Spróbuj ponownie');
+    await waitFor(() => expect(screen.queryByText(/Nie udało się/)).not.toBeInTheDocument());
+  });
+
+  it('401 bez wylogowania: przyczyna w Miesiącu (#242)', async () => {
+    api.getAllData.mockRejectedValue(Object.assign(new Error('JWT issued at future'), { brakSesji: true, odpowiedz401: true }));
+    otworz('/wydatki/miesiac/2026-11');
+    expect(await screen.findByText(/Odczekaj minutę i spróbuj ponownie/)).toBeInTheDocument();
+  });
+});
+
+it('ogólny pasek błędu poza Miesiącem: z siecią jest, bez sieci mówi o tym baner', async () => {
+  otworz('/wydatki/rok/2026');
+  await screen.findByText('wydatki roku: 26');
+  await waitFor(() => expect(kanal.zmiana).not.toBeNull());
+  api.getAllData.mockRejectedValue(new Error('500'));
+  act(() => kanal.zmiana());
+  expect(await screen.findByRole('alert', {}, CZEKAJ)).toHaveTextContent('Nie udało się pobrać danych. Sprawdź połączenie');
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  act(() => { window.dispatchEvent(new Event('offline')); });
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
 describe('Rok', () => {
+  it('błąd listy lat nie blokuje przejścia do poprzedniego roku (#238)', async () => {
+    api.getAvailableYears.mockRejectedValue(new Error('500'));
+    otworz('/wydatki/rok/2026');
+    await screen.findByText('wydatki roku: 26');
+    await klik('Poprzedni rok');
+    expect(await screen.findByText('wydatki roku: 25')).toBeInTheDocument();
+  });
+
   it('nieudane pobranie: komunikat zamiast zer, ponowienie wczytuje', async () => {
     lata(2026);
     otworz('/wydatki/rok/2026');
@@ -147,6 +197,52 @@ describe('Rok', () => {
     act(() => { window.dispatchEvent(new Event('offline')); });
     expect(screen.getByText('Brak połączenia — dane mogą być nieaktualne.')).toBeInTheDocument();
     expect(screen.getByText('wydatki roku: 26')).toBeInTheDocument();
+  });
+
+  it('bez sieci jeden komunikat i żadnego ponowienia (#238)', async () => {
+    lata(2025);
+    api.getAvailableYears.mockRejectedValue(new Error('500'));
+    otworz('/wydatki/rok/2026');
+    await screen.findByText(/Nie udało się wczytać roku 2025/);
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    expect(screen.getByText('Brak połączenia — dane mogą być nieaktualne, brakuje porównania z rokiem 2025.')).toBeInTheDocument();
+    await klik('Porównanie lat');
+    expect(screen.getByText('Brak połączenia — dane mogą być nieaktualne, brakuje listy lat do porównania.')).toBeInTheDocument();
+    expect(screen.queryByText(/Nie udało się/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Spróbuj ponownie' })).not.toBeInTheDocument();
+  });
+
+  it('bez sieci jeden komunikat także przy wczytanym poprzednim i porównywanym roku (#238)', async () => {
+    otworz('/wydatki/rok/2026');
+    await screen.findByText('wydatki roku: 26');
+    const siec = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    const jeden = () => {
+      expect(screen.getAllByText(/Brak połączenia/)).toHaveLength(1);
+      expect(screen.queryByText(/Nie udało się|brakuje/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Spróbuj ponownie' })).not.toBeInTheDocument();
+    };
+    jeden();
+    siec.mockReturnValue(true);
+    act(() => { window.dispatchEvent(new Event('online')); });
+    await klik('Porównanie lat');
+    await klik('2024');
+    await screen.findByText('Zmiana wydatków');
+    siec.mockReturnValue(false);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    act(() => uniewaznij()); // próba odświeżenia, która bez sieci się nie uda
+    await act(() => new Promise(ok => { setTimeout(ok, 400); }));
+    jeden();
+    expect(screen.getByText('Zmiana wydatków')).toBeInTheDocument();
+  });
+
+  it('otwarty bez sieci: jeden komunikat, bez ponowienia (#238)', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    otworz('/wydatki/rok/2026');
+    expect(await screen.findByText('Nie udało się wczytać tego roku. Brak połączenia z internetem.')).toBeInTheDocument();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Spróbuj ponownie' })).not.toBeInTheDocument();
   });
 
   it('odświeża się po zmianie z innego urządzenia i po powrocie sieci', async () => {

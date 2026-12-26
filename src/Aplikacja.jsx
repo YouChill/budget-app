@@ -8,9 +8,10 @@ import SummaryCard from './components/SummaryCard';
 import TransactionForm from './components/TransactionForm';
 import TransactionList from './components/TransactionList';
 import Button from './components/Button';
-import { NieWczytano, Nieaktualne } from './components/BladPobrania';
+import { NieWczytano, Nieaktualne, Ostrzezenie } from './components/BladPobrania';
 import { Icons } from './components/Icons';
 import { useToast } from './contexts/ToastContext';
+import { niePobrano } from './lib/bladPobrania';
 import { ileLokalnychRegul } from './lib/lokalneReguly';
 import { czekajacaWersja, getQueuedOperations, kluczTransakcji } from './services/offlineQueue';
 import { uniewaznij as uniewaznijLata } from './lib/pamiecRoku';
@@ -40,6 +41,7 @@ import {
   czytajMiesiac,
   czytajRok,
   pozycjaDlaAdresu,
+  ROK_OD,
 } from './nawigacja/konfiguracja';
 import PasekBoczny from './nawigacja/PasekBoczny';
 import PasekDolny from './nawigacja/PasekDolny';
@@ -150,10 +152,13 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     wczytany: miesiacWczytany,
     niepobrany: miesiacNiepobrany,
     error,
+    powod,
+    niepobraneSlowniki,
+    listyFormularza,
     setTransakcje,
     setKategorie,
     setOsoby,
-    setError,
+    ukryjBlad,
     refresh: fetchData,
   } = useMonthlyData({
     month: currentPeriod.month,
@@ -181,7 +186,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   };
 
   // Budżety dla bieżącego okresu — własny hook, niezależny od fetchData
-  const { budgets, refresh: refreshBudgets } = useBudgets({
+  const { budgets, blad: bladBudzetow, refresh: refreshBudgets } = useBudgets({
     month: currentPeriod.month,
     year: currentPeriod.year,
     enabled: !isOffline,
@@ -341,16 +346,34 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     currentPeriod.month === getCurrentMonth().month &&
     currentPeriod.year === getCurrentMonth().year;
   const currentYear = new Date().getFullYear();
-  const minYear = Math.min(...availableYears);
-  const maxYear = Math.max(...availableYears);
+  const minYear = availableYears ? Math.min(...availableYears) : ROK_OD;
+  const maxYear = availableYears ? Math.max(...availableYears) : currentYear;
+
+  // Jedno zdanie o tym, czego brakuje w Miesiącu (#239). Bez sieci i gdy nie ma
+  // samego miesiąca, mówią o tym inne komunikaty.
+  const brakuje = [
+    ...niepobraneSlowniki,
+    bladBudzetow && 'limitów budżetów',
+    kolejka.blad && 'liczby operacji do rozliczenia',
+  ].filter(Boolean);
+  const ponowBrakujace = () => {
+    if (niepobraneSlowniki.length > 0 || miesiacNiepobrany) fetchData();
+    if (bladBudzetow) refreshBudgets();
+    if (kolejka.blad) kolejka.refresh();
+  };
 
   const widokMiesiaca = isLoading ? <Wczytywanie /> : !miesiacWczytany ? (
-    <NieWczytano czego="tego miesiąca" powod={isOffline && 'Brak połączenia z internetem.'} onPonow={fetchData}>
+    <NieWczytano czego="tego miesiąca" powod={isOffline ? 'Brak połączenia z internetem.' : powod} onPonow={ponowBrakujace}>
       <Button variant="secondary" onClick={() => setShowForm(true)}>Dodaj</Button>
     </NieWczytano>
   ) : (
     <>
-      {(isOffline || miesiacNiepobrany) && <Nieaktualne isOffline={isOffline} onPonow={fetchData} />}
+      {isOffline || miesiacNiepobrany ? <Nieaktualne isOffline={isOffline} powod={powod} onPonow={ponowBrakujace} />
+        : brakuje.length > 0 && (
+          <Ostrzezenie onPonow={ponowBrakujace}>
+            {niePobrano(brakuje)}{kolejka.blad && ' Sumy mogą być niepełne.'}
+          </Ostrzezenie>
+        )}
       {kolejka.wMiesiacu > 0 && (
         <div role="status" className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800 flex flex-wrap items-center justify-between gap-2">
           <span>
@@ -411,7 +434,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   const zeSlownikami = (element) => (
     <TylkoOnline isOffline={isOffline}>
       {slownikiGotowe ? element : isLoading ? <Wczytywanie /> : (
-        <NieWczytano czego="kategorii i osób" onPonow={fetchData} />
+        <NieWczytano czego="kategorii i osób" powod={powod} onPonow={fetchData} />
       )}
     </TylkoOnline>
   );
@@ -472,13 +495,19 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
         </div>
 
         <main className="max-w-4xl mx-auto px-4 pt-6 pb-[calc(8rem+env(safe-area-inset-bottom))] lg:pb-20 space-y-6">
-          {/* Komunikat błędu; widok Miesiąc sam mówi, że miesiąca nie pobrano */}
-          {error && !(widok?.id === 'miesiac' && miesiacNiepobrany) && (
+          {/* Komunikat błędu; Miesiąc, widoki czekające na słowniki i baner braku sieci mówią o nim same */}
+          {error && widok?.id !== 'miesiac' && slownikiGotowe && !isOffline && (
             <div role="alert" className="rounded-2xl bg-rose-50 border border-rose-200 p-4 text-rose-700 text-sm">
               {error}
               <button
-                onClick={() => setError(null)}
+                onClick={() => fetchData()}
                 className="ml-2 font-medium hover:underline"
+              >
+                Spróbuj ponownie
+              </button>
+              <button
+                onClick={ukryjBlad}
+                className="ml-4 font-medium hover:underline"
               >
                 Zamknij
               </button>
@@ -555,8 +584,10 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
         <TransactionForm
           onSubmit={handleSubmitForm}
           onClose={handleCloseForm}
-          kategorie={kategorie}
-          osoby={osoby}
+          {...listyFormularza}
+          wczytywanie={isLoading}
+          isOffline={isOffline}
+          onPonow={fetchData}
           isLoading={isSaving}
           editData={editingTransaction}
           niewyslana={oNiewyslanej}

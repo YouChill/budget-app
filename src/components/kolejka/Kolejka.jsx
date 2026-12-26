@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import * as api from '../../services/api';
 import * as categoryAI from '../../services/categoryAI';
 import { useToast } from '../../contexts/ToastContext';
+import { radaPoBledzie } from '../../lib/bladPobrania';
 import { czyLimitCzasu } from '../../lib/limitCzasu';
 import { odmiana } from '../../utils/format';
 import { biezacyUzytkownik } from '../../lib/wlasciciel';
@@ -75,7 +76,7 @@ const opisBledu = (err) => {
   return 'Nie udało się zatwierdzić operacji. Spróbuj ponownie.';
 };
 
-const BLAD_KOLEJKI = 'Nie udało się wczytać kolejki. Sprawdź połączenie i spróbuj ponownie.';
+const BLAD_KOLEJKI = 'Nie udało się wczytać kolejki.'; // dalej rada zależna od przyczyny
 const BLAD_WYKLUCZONYCH = 'Nie udało się wczytać wykluczonych operacji.';
 
 const FILTRY_POCZATKOWE = { status: 'wszystkie', miesiac: '', zrodlo: '' };
@@ -165,7 +166,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
 
   // Nowa próba zdejmuje komunikat po poprzedniej (#216). Błąd wczytania
   // kolejki zostaje: pusta lista bez niego wyglądałaby na rozliczoną.
-  const nowaProba = () => setError(prev => (prev === BLAD_KOLEJKI ? prev : null));
+  const nowaProba = () => setError(prev => (prev?.startsWith(BLAD_KOLEJKI) ? prev : null));
 
   // ── Ładowanie ────────────────────────────────────────────────────────────────
 
@@ -207,7 +208,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       logger.error('Kolejka', 'ładowanie kolejki nie powiodło się:', err);
       setError(err.brakMigracji
         ? 'Baza nie ma migracji kolejki importu.'
-        : BLAD_KOLEJKI);
+        : `${BLAD_KOLEJKI} ${radaPoBledzie(err)}`);
     } finally {
       pobraniaRef.current.delete(pobranie);
       setIsLoading(false);

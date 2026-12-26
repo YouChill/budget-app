@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../services/api';
+import { niePobrano, radaOLogowaniu, radaPoBledzie } from '../lib/bladPobrania';
 import { biezacyUzytkownik } from '../lib/wlasciciel';
+import { wczytajSlowniki, zapiszSlowniki } from '../lib/pamiecSlownikow';
 import { useZmianaDanych } from './useZmianaDanych';
 import { logger } from '../utils/logger';
 
@@ -13,6 +15,7 @@ function kategorieEmpty(kategorie) {
 }
 
 const PUSTE = [];
+const BRAK = []; // słowniki, których nie udało się pobrać
 const CZESCI = ['transakcje', 'kategorie', 'osoby']; // nazwy jak tabele w bazie
 const kluczOkresu = (month, year) => `${year}-${month}`;
 
@@ -33,15 +36,16 @@ export function useMonthlyData({ month, year, enabled = true }) {
   const [transakcjeOkresow, setTransakcjeOkresow] = useState({});
   const [kategorie, setKategorie] = useState({ Wydatek: {}, Przychód: {} });
   const [osoby, setOsoby] = useState([]);
-  const [stan, setStan] = useState({ klucz, isLoading: true, error: null, niepobrany: false });
+  const [stan, setStan] = useState({ klucz, isLoading: true, error: null, niepobrany: false, slowniki: BRAK });
   // Czy choć raz udało się pobrać dane — bez tego słowniki są puste tylko
   // dlatego, że nie było sieci.
-  const [zaladowane, setZaladowane] = useState(false);
+  const [pobrane, setPobrane] = useState({ kategorie: false, osoby: false });
+  const zaladowane = pobrane.kategorie && pobrane.osoby;
+  const [zapamietane] = useState(() => wczytajSlowniki(biezacyUzytkownik()));
   const slownikiRef = useRef({ kategorie: false, osoby: false });
-  // Zasiew domyślnych kategorii próbujemy tylko raz na sesję, by uniknąć pętli,
-  // i tylko przy pierwszym wczytaniu. Pustka przy późniejszym albo cichym
+  // Zasiew domyślnych kategorii próbujemy tylko w pierwszym wczytaniu; nieudany
+  // powtarza „Spróbuj ponownie”. Pustka przy późniejszym albo cichym
   // odświeżeniu znaczy, że ktoś usunął wszystkie na innym urządzeniu (#188).
-  const seedAttemptedRef = useRef(false);
   const pierwszeWczytanieRef = useRef(false); // trwa pierwsze, ze spinnerem
   const zasiewRef = useRef(null); // obietnica trwającego zasiewu
   const zasianeDoRef = useRef(0); // ostatnie żądanie wysłane przed końcem zasiewu
@@ -72,16 +76,17 @@ export function useMonthlyData({ month, year, enabled = true }) {
       isLoading: showSpinner || s.klucz !== kluczZadania || s.isLoading,
       // Ciche odświeżenie nie zdejmuje komunikatu, dopóki nie zna wyniku.
       error: showSpinner || s.klucz !== kluczZadania ? null : s.error,
+      slowniki: showSpinner || s.klucz !== kluczZadania ? BRAK : s.slowniki,
       niepobrany: s.klucz === kluczZadania && s.niepobrany,
     }));
     // Zmiana miesiąca zawsze pokazuje spinner, więc żądanie starsze od
     // ostatniego spinnera nie dotyczy już tego, na co użytkownik czeka.
-    const zakoncz = (error, niepobrany) => {
-      if (nr >= spinnerRef.current) setStan({ klucz: kluczZadania, isLoading: false, error, niepobrany });
+    const zakoncz = ({ error = null, niepobrany = false, slowniki = BRAK, powod = null }) => {
+      if (nr >= spinnerRef.current) setStan({ klucz: kluczZadania, isLoading: false, error, niepobrany, slowniki, powod });
     };
 
     if (!navigator.onLine) {
-      zakoncz('Brak połączenia z internetem.', true);
+      zakoncz({ error: 'Brak połączenia z internetem.', niepobrany: true });
       return;
     }
 
@@ -105,6 +110,7 @@ export function useMonthlyData({ month, year, enabled = true }) {
       if (zamowiono('osoby') && data.osoby !== null) {
         setOsoby(Array.isArray(data.osoby) ? data.osoby : []);
         slownikiRef.current.osoby = true;
+        setPobrane(p => ({ ...p, osoby: true }));
       }
 
       let kategorie = !zamowiono('kategorie') || data.kategorie === null
@@ -112,8 +118,7 @@ export function useMonthlyData({ month, year, enabled = true }) {
       // Nowe/puste gospodarstwo nie ma kategorii — zasiej domyślny zestaw,
       // żeby formularz dodawania transakcji miał z czego wybierać.
       if (kategorie && kategorieEmpty(kategorie)) {
-        if (!seedAttemptedRef.current && pierwszeWczytanieRef.current && !slownikiRef.current.kategorie) {
-          seedAttemptedRef.current = true;
+        if (!zasiewRef.current && pierwszeWczytanieRef.current && !slownikiRef.current.kategorie) {
           // Pobranie także gdy nic nie zasiano: kategorie mogło w międzyczasie
           // dodać inne urządzenie.
           zasiewRef.current = api.seedDefaultKategorie(autor)
@@ -125,26 +130,38 @@ export function useMonthlyData({ month, year, enabled = true }) {
             .finally(() => { zasiewRef.current = null; });
         }
         // Zmiana miesiąca w trakcie zasiewu czeka na ten sam wynik.
-        kategorie = (await zasiewRef.current)
-          // Pusta odpowiedź sprzed końca zasiewu nic nie mówi o słowniku.
-          ?? (nr <= zasianeDoRef.current ? null : kategorie);
+        const zasiew = zasiewRef.current;
+        kategorie = (await zasiew)
+          // Pusta odpowiedź sprzed końca zasiewu nic nie mówi o słowniku, a bez
+          // udanego zasiewu nie wiadomo, czy lista ma być pusta (#237).
+          ?? (zasiew || !slownikiRef.current.kategorie || nr <= zasianeDoRef.current ? null : kategorie);
       }
+      // Dalsze pobrania w tle nie są już pierwszym wczytaniem i nie zasiewają.
+      if (nr === nrRef.current) pierwszeWczytanieRef.current = false;
       // W trakcie zasiewu mogła przyjść nowsza odpowiedź.
       if (nr === pokazanyRef.current) {
         if (kategorie) {
           setKategorie(kategorie);
           slownikiRef.current.kategorie = true;
+          setPobrane(p => ({ ...p, kategorie: true }));
         }
-        if (slownikiRef.current.kategorie && slownikiRef.current.osoby) setZaladowane(true);
       }
-      const bladSlownikow = data.kategorie === null || data.osoby === null || !slownikiRef.current.kategorie;
-      zakoncz(bladSlownikow ? 'Nie udało się pobrać listy kategorii lub osób. Może być niepełna.' : null, false);
+      const bledne = [
+        (data.kategorie === null || !slownikiRef.current.kategorie) && 'kategorii',
+        data.osoby === null && 'osób',
+      ].filter(Boolean);
+      if (bledne.includes('kategorii')) potrzebneRef.current.add('kategorie');
+      zakoncz({ slowniki: bledne });
     } catch (err) {
       logger.error('useMonthlyData', err);
       // Nowsze żądanie samo ustali stan.
       if (nr === nrRef.current) {
         pierwszeWczytanieRef.current = false;
-        zakoncz('Nie udało się pobrać danych. Sprawdź połączenie i odśwież stronę.', true);
+        zakoncz({
+          error: `Nie udało się pobrać danych. ${radaPoBledzie(err)}`,
+          niepobrany: true,
+          powod: radaOLogowaniu(err),
+        });
       }
     }
   }, []);
@@ -157,16 +174,33 @@ export function useMonthlyData({ month, year, enabled = true }) {
     refresh();
   }, [enabled, month, year, refresh]);
 
+  // Także po zmianach w Ustawieniach.
+  useEffect(() => {
+    if (zaladowane) zapiszSlowniki(biezacyUzytkownik(), { kategorie, osoby });
+  }, [zaladowane, kategorie, osoby]);
+
   const setTransakcje = useCallback(
     (lista) => setTransakcjeOkresow(p => ({ ...p, [klucz]: { lista, wczytany: !!p[klucz]?.wczytany } })),
     [klucz]
   );
-  const setError = useCallback((error) => setStan(s => ({ ...s, error })), []);
+  const ukryjBlad = useCallback(() => setStan(s => ({ ...s, error: null, slowniki: BRAK })), []);
 
   // Stan innego miesiąca (pierwszy render po zmianie) = jeszcze ładujemy.
   const aktualny = stan.klucz === klucz;
+  const slowniki = aktualny ? stan.slowniki : BRAK;
+
+  // Tylko dla formularza transakcji: czego nie pobrano, to z ostatniego
+  // połączenia (#237). Pozostałe widoki czekają na serwer (`zaladowane`).
+  const brakuje = [!pobrane.kategorie && 'kategorii', !pobrane.osoby && 'osób'].filter(Boolean);
+  const listyFormularza = {
+    kategorie: pobrane.kategorie ? kategorie : zapamietane?.kategorie ?? kategorie,
+    osoby: pobrane.osoby ? osoby : zapamietane?.osoby ?? osoby,
+    zPamieci: zapamietane ? brakuje : BRAK,
+    brakuje: zapamietane ? BRAK : brakuje,
+  };
 
   return {
+    listyFormularza,
     transakcje: transakcjeOkresow[klucz]?.lista ?? PUSTE,
     // Czy `transakcje` to pełna lista miesiąca — bez tego sumy nic nie znaczą.
     wczytany: !!transakcjeOkresow[klucz]?.wczytany,
@@ -176,11 +210,14 @@ export function useMonthlyData({ month, year, enabled = true }) {
     osoby,
     isLoading: aktualny ? stan.isLoading : true,
     zaladowane,
-    error: aktualny ? stan.error : null,
+    powod: aktualny ? stan.powod ?? null : null, // rada, gdy to nie brak sieci
+    // Słowniki, których nie udało się pobrać: 'kategorii', 'osób' (do `niePobrano`).
+    niepobraneSlowniki: slowniki,
+    error: (aktualny && stan.error) || (slowniki.length > 0 ? niePobrano(slowniki) : null),
     setTransakcje,
     setKategorie,
     setOsoby,
-    setError,
+    ukryjBlad,
     refresh,
   };
 }

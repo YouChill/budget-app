@@ -163,7 +163,7 @@ describe('zasiew kategorii (#244)', () => {
     let policzone = false;
     vi.stubGlobal('fetch', vi.fn(async (url, o) => {
       if (o?.method !== 'HEAD') return zwykly(url, o);
-      policzone = true;
+      policzone = String(url).includes('/transakcje'); // drugie z dwóch liczeń
       return new Response(null, { status: 200, headers: { 'content-range': '*/0' } });
     }));
     const { supabase } = await import('../../lib/supabase');
@@ -177,6 +177,32 @@ describe('zasiew kategorii (#244)', () => {
     await api.seedDefaultKategorie();
     expect(zapisy.map(z => z.kto)).toEqual(['A']);
     vi.restoreAllMocks();
+  });
+});
+
+describe('zasiew tylko w pustym gospodarstwie (#237)', () => {
+  // Liczba wierszy z nagłówka content-range; null = serwer jej nie podał.
+  const policz = (kategorie, transakcje) => {
+    zaloguj('A');
+    const zwykly = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url, o) => {
+      if (o?.method !== 'HEAD') return zwykly(url, o);
+      const ile = String(url).includes('/kategorie') ? kategorie : transakcje;
+      if (ile === 500) return new Response(null, { status: 500 });
+      return new Response(null, { status: 200, headers: ile === null ? {} : { 'content-range': `*/${ile}` } });
+    }));
+  };
+
+  it.each([[0, 0, 1], [3, 0, 0], [0, 5, 0]])('kategorii: %s, transakcji: %s, zapisów: %s', async (kategorie, transakcje, ile) => {
+    policz(kategorie, transakcje);
+    await api.seedDefaultKategorie();
+    expect(zapisy).toHaveLength(ile);
+  });
+
+  it.each([[null, 0], [0, null], ['*', 0], [0, '*'], [500, 0], [0, 500]])('nieznana liczba to nie zero (kategorie: %s, transakcje: %s)', async (...ile) => {
+    policz(...ile);
+    await expect(api.seedDefaultKategorie()).rejects.toBeDefined();
+    expect(zapisy).toEqual([]);
   });
 });
 
@@ -275,6 +301,24 @@ describe('token w RPC', () => {
     await api.dodajDoKolejki(Array.from({ length: 1001 }, () => ({ opis: 'x' })));
     expect(tokeny).toHaveLength(2);
     expect(tokeny[0]).not.toBe(tokeny[1]);
+  });
+});
+
+describe('wygasły token, serwer logowania nieosiągalny (#242)', () => {
+  it('to brak sesji dla kolejki, ale nie odpowiedź 401', async () => {
+    addToQueue({ action: 'addTransakcja', userId: 'A', payload: { transakcja: { ...transakcja, id: 'x1' } } });
+    zaloguj('A', -60);
+    // Prawdziwy klient ponawiałby do 30 s, a potem oddał to samo.
+    const { supabase } = await import('../../lib/supabase');
+    vi.spyOn(supabase.auth, 'getSession').mockResolvedValue({
+      data: { session: null }, error: Object.assign(new Error('Failed to fetch'), { name: 'AuthRetryableFetchError', status: 0 }),
+    });
+    const err = await api.getUserProfile().catch(e => e);
+    expect(err.brakSesji).toBe(true);
+    expect(err.odpowiedz401).toBeUndefined();
+    await processQueue('A');
+    expect(getQueuedOperations('A').map(op => [op.blad, op.attempts])).toEqual([['sesja', undefined]]);
+    vi.restoreAllMocks();
   });
 });
 
@@ -437,12 +481,12 @@ describe('fetchSupabase zmienia tylko 401 z danych', () => {
 
   it('401 na stary token jest zastąpione, na bieżący zachowuje treść', async () => {
     expect(await (await zapytaj('/dane', json({ code: 'PGRST301', message: 'JWT expired' }, 401))).json())
-      .toEqual({ code: 'STARY_TOKEN', message: expect.any(String), brakSesji: true });
+      .toEqual({ code: 'STARY_TOKEN', message: expect.any(String), brakSesji: true, odpowiedz401: true });
     ustawBiezacego('A', 'poprzedni');
     globalThis.fetch.mockResolvedValue(json({ code: 'PGRST301', message: 'JWT expired', details: 'd' }, 401));
     const odp = await fetchSupabase('https://atrapa.supabase.co/dane', { headers: { authorization: 'Bearer poprzedni' } });
     expect(odp.status).toBe(401);
-    expect(await odp.json()).toEqual({ code: 'PGRST301', message: 'JWT expired', details: 'd', brakSesji: true });
+    expect(await odp.json()).toEqual({ code: 'PGRST301', message: 'JWT expired', details: 'd', brakSesji: true, odpowiedz401: true });
   });
 });
 

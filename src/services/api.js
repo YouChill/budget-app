@@ -666,22 +666,24 @@ export async function getKategorie() {
   return result;
 }
 
-// Zasiewa domyślny zestaw kategorii dla nowego/pustego gospodarstwa.
-// Idempotentne: wstawia rekordy tylko gdy household nie ma jeszcze żadnej
-// kategorii, więc bezpiecznie wywoływać przy każdym ładowaniu danych.
+// Bez liczby od serwera nie wiadomo, czy gospodarstwo jest puste, a zasiew
+// dopisałby się do tego, co w nim jest (#237).
+async function czyPusta(tabela, householdId) {
+  const { count, error } = await tabela
+    .select('*', { count: 'exact', head: true })
+    .eq('household_id', householdId);
+  if (error) handleAuthError(error);
+  if (!Number.isInteger(count)) throw new Error('Serwer nie podał liczby wierszy');
+  return count === 0;
+}
+
+// Zasiewa domyślny zestaw kategorii w nowym gospodarstwie: bez kategorii i bez
+// transakcji. Kto ma transakcje, ten usunął kategorie celowo (#237).
 export async function seedDefaultKategorie(autor = biezacyUzytkownik()) {
   const householdId = await getHouseholdId(autor);
 
-  const { count, error: countError } = await db.budzet
-    .from('kategorie')
-    .select('*', { count: 'exact', head: true })
-    .eq('household_id', householdId);
-
-  if (countError) {
-    handleAuthError(countError);
-  }
-
-  if (count && count > 0) {
+  if (!await czyPusta(db.budzet.from('kategorie'), householdId)
+    || !await czyPusta(db.budzet.from('transakcje'), householdId)) {
     return { success: true, seeded: 0 };
   }
 
@@ -692,7 +694,7 @@ export async function seedDefaultKategorie(autor = biezacyUzytkownik()) {
     podkategoria: k.podkategoria || null,
   }));
 
-  // Konto mogło się zmienić w trakcie zapytania o liczbę kategorii (#244).
+  // Konto mogło się zmienić w trakcie liczenia (#244).
   const token = await potwierdzAutora(autor);
   const { error } = await zTokenem(db.budzet.from('kategorie').insert(rows), token);
 

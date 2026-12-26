@@ -13,6 +13,7 @@ vi.mock('../../utils/logger', () => ({
 import * as api from '../../services/api';
 import { logger } from '../../utils/logger';
 import { ustawBiezacego } from '../../lib/wlasciciel';
+import { wczytajSlowniki, zapiszSlowniki } from '../../lib/pamiecSlownikow';
 import { useMonthlyData } from '../useMonthlyData';
 
 const setOnline = (online) => {
@@ -195,7 +196,7 @@ describe('useMonthlyData', () => {
       await act(() => result.current.refresh(false));
       expect(result.current).toMatchObject({ kategorie: KATEGORIE, osoby: ['Osoba A'], zaladowane: true, niepobrany: false });
       expect(result.current.transakcje).toEqual([{ id: '2' }]);
-      expect(result.current.error).toMatch(/kategorii lub osób/);
+      expect(result.current.error).toBe('Nie udało się pobrać kategorii i osób.');
       expect(api.seedDefaultKategorie).not.toHaveBeenCalled();
     });
 
@@ -227,6 +228,24 @@ describe('useMonthlyData', () => {
       expect(result.current).toMatchObject({ wczytany: true, niepobrany: true, transakcje: [{ id: '1' }] });
     });
 
+    it('401 bez wylogowania: rada zgodna z przyczyną, nie „Sprawdź połączenie” (#242)', async () => {
+      api.getAllData.mockRejectedValue(Object.assign(new Error('JWT issued at future'), { code: 'PGRST303', brakSesji: true, odpowiedz401: true }));
+      const result = await uruchom();
+      expect(result.current.powod).toMatch(/Odczekaj minutę/);
+      expect(result.current.error).not.toMatch(/połączenie/);
+      api.getAllData.mockRejectedValue(Object.assign(new Error('Brak autoryzacji'), { brakSesji: true, odpowiedz401: true }));
+      await act(() => result.current.refresh());
+      expect(result.current.powod).toMatch(/^Serwer nie rozpoznał logowania/);
+      // Wygasłego tokenu nie dało się odświeżyć: serwer w ogóle nie odpowiedział.
+      api.getAllData.mockRejectedValue(Object.assign(new Error('Użytkownik nie zalogowany'), { brakSesji: true }));
+      await act(() => result.current.refresh());
+      expect(result.current.powod).toBe('Sprawdź połączenie i spróbuj ponownie.');
+      expect(result.current.error).toBe('Nie udało się pobrać danych. Sprawdź połączenie i spróbuj ponownie.');
+      api.getAllData.mockRejectedValue(new Error('500'));
+      await act(() => result.current.refresh());
+      expect(result.current.powod).toBeNull();
+    });
+
     it('zasiew niesie autora z chwili pobrania, nie z chwili odpowiedzi (#230)', async () => {
       ustawBiezacego('u1');
       try {
@@ -239,6 +258,46 @@ describe('useMonthlyData', () => {
       } finally {
         ustawBiezacego(undefined);
       }
+    });
+  });
+
+  describe('listy formularza (#237)', () => {
+    const LISTY = { kategorie: { Wydatek: { Dom: [] }, Przychód: {} }, osoby: ['Ala'] };
+    beforeEach(() => { localStorage.clear(); ustawBiezacego('u1'); });
+    afterEach(() => ustawBiezacego(undefined));
+    const start = async () => {
+      const r = renderHook(() => useMonthlyData({ month: 1, year: 2026 }));
+      await waitFor(() => expect(r.result.current.isLoading).toBe(false));
+      return r.result;
+    };
+
+    it('wczytane są zapamiętywane; zimny start bez sieci bierze je tylko do formularza', async () => {
+      api.getAllData.mockResolvedValue({ transakcje: [], ...LISTY });
+      const pierwszy = await start();
+      expect(pierwszy.current.listyFormularza).toEqual({ ...LISTY, zPamieci: [], brakuje: [] });
+      act(() => pierwszy.current.setOsoby(['Ala', 'Ola'])); // zmiana w Ustawieniach
+      expect(wczytajSlowniki('u1').osoby).toEqual(['Ala', 'Ola']);
+
+      setOnline(false);
+      const zimny = await start();
+      expect(zimny.current.listyFormularza).toEqual({
+        kategorie: LISTY.kategorie, osoby: ['Ala', 'Ola'], zPamieci: ['kategorii', 'osób'], brakuje: [],
+      });
+      expect(zimny.current).toMatchObject({ zaladowane: false, osoby: [] });
+    });
+
+    it('cudze listy: brakuje, nie z pamięci', async () => {
+      zapiszSlowniki('u2', LISTY);
+      setOnline(false);
+      expect((await start()).current.listyFormularza).toMatchObject({ osoby: [], zPamieci: [], brakuje: ['kategorii', 'osób'] });
+    });
+
+    it('niepełne pobranie nie nadpisuje zapamiętanych', async () => {
+      zapiszSlowniki('u1', LISTY);
+      api.getAllData.mockResolvedValue({ transakcje: [], kategorie: { Wydatek: { Nowa: [] }, Przychód: {} }, osoby: null });
+      const { listyFormularza } = (await start()).current;
+      expect(listyFormularza).toMatchObject({ kategorie: { Wydatek: { Nowa: [] } }, osoby: ['Ala'], zPamieci: ['osób'] });
+      expect(wczytajSlowniki('u1')).toEqual(LISTY);
     });
   });
 

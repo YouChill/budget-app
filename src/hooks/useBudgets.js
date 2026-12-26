@@ -5,7 +5,7 @@ import { useDaneOkresu } from './useDaneOkresu';
 const BRAK = [];
 
 export function useBudgets({ month, year, enabled = true }) {
-  const { dane, refresh } = useDaneOkresu({
+  const { dane, blad, refresh } = useDaneOkresu({
     klucz: `${year}-${month}`,
     pobierz: () => api.getBudgets(month, year),
     onError: (err) => logger.warn('useBudgets', 'Nie udało się pobrać budżetów', err),
@@ -13,5 +13,5 @@ export function useBudgets({ month, year, enabled = true }) {
     enabled,
   });
 
-  return { budgets: Array.isArray(dane) ? dane : BRAK, refresh };
+  return { budgets: Array.isArray(dane) ? dane : BRAK, blad, refresh };
 }

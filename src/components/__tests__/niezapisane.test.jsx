@@ -27,6 +27,7 @@ import CSVImport from '../CSVImport';
 import LoginPage from '../LoginPage';
 import ModalShell from '../ModalShell';
 import RulesPanel from '../kolejka/RulesPanel';
+import TransactionForm from '../TransactionForm';
 import SettingsPanel from '../settings/SettingsPanel';
 
 // Co wstrzymuje przejście na nową wersję (#196).
@@ -107,6 +108,17 @@ it('wysyłka zmian offline, od początku do końca', async () => {
 
 it('otwarte okno, do zamknięcia', () => {
   const { unmount } = render(<ModalShell onClose={() => {}} ariaLabel="Okno">treść</ModalShell>);
+  expect(saNiezapisane()).toBe(true);
+  unmount();
+  expect(saNiezapisane()).toBe(false);
+});
+
+it('formularz transakcji z listami zapamiętanymi na urządzeniu, do zamknięcia (#237)', () => {
+  const { unmount } = render(<TransactionForm
+    onSubmit={vi.fn()} onClose={vi.fn()} isOffline zPamieci={['kategorii', 'osób']}
+    kategorie={{ Wydatek: { Dom: [] }, Przychód: {} }} osoby={['Ala']} />);
+  fireEvent.change(screen.getByLabelText('Kwota (PLN)'), { target: { value: '12' } });
+  fireEvent.change(screen.getByLabelText('Kategoria'), { target: { value: 'Dom' } });
   expect(saNiezapisane()).toBe(true);
   unmount();
   expect(saNiezapisane()).toBe(false);

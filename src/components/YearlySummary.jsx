@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useOffline } from '../hooks/useOffline';
 import { useYearlyData } from '../hooks/useYearlyData';
+import { radaOLogowaniu } from '../lib/bladPobrania';
 import { NieWczytano, Nieaktualne, Ostrzezenie } from './BladPobrania';
 import { LoaderIcon } from './yearly/primitives';
 import OverviewTab from './yearly/OverviewTab';
@@ -17,6 +18,8 @@ export default function YearlySummary({ year }) {
   const [activeTab, setActiveTab] = useState('overview');
   const data = useYearlyData(year);
   const { isOffline } = useOffline();
+  // Bez sieci ponowienie nic nie da.
+  const onPonow = isOffline ? undefined : data.odswiez;
 
   if (data.isLoading) {
     return (
@@ -29,20 +32,30 @@ export default function YearlySummary({ year }) {
     );
   }
 
-  if (!data.wczytany) return <NieWczytano czego="tego roku" powod={isOffline && 'Brak połączenia z internetem.'} onPonow={data.odswiez} />;
+  if (!data.wczytany) {
+    return <NieWczytano czego="tego roku" powod={isOffline ? 'Brak połączenia z internetem.' : radaOLogowaniu(data.przyczyna)} onPonow={onPonow} />;
+  }
 
   return (
     <div className="space-y-6">
-      {(isOffline || data.blad) && <Nieaktualne isOffline={isOffline} onPonow={data.odswiez} />}
-      {data.bladPoprzedniego && activeTab === 'overview' && (
-        <Ostrzezenie onPonow={data.odswiez}>
+      {/* Bez sieci jedno zdanie, także o tym, czego brakuje. */}
+      {isOffline && (
+        <Ostrzezenie>
+          Brak połączenia — dane mogą być nieaktualne
+          {activeTab === 'overview' && data.bladPoprzedniego && !data.wczytanyPoprzedni && `, brakuje porównania z rokiem ${year - 1}`}
+          {activeTab === 'compare' && data.bladLat && !data.wczytaneLata && ', brakuje listy lat do porównania'}.
+        </Ostrzezenie>
+      )}
+      {!isOffline && data.blad && <Nieaktualne onPonow={onPonow} />}
+      {!isOffline && data.bladPoprzedniego && activeTab === 'overview' && (
+        <Ostrzezenie onPonow={onPonow}>
           {data.wczytanyPoprzedni
             ? `Nie udało się odświeżyć roku ${year - 1} — porównanie z nim może być nieaktualne.`
             : `Nie udało się wczytać roku ${year - 1} — brak porównania z poprzednim rokiem.`}
         </Ostrzezenie>
       )}
-      {data.bladLat && activeTab === 'compare' && (
-        <Ostrzezenie onPonow={data.odswiez}>Nie udało się pobrać listy lat do porównania.</Ostrzezenie>
+      {!isOffline && data.bladLat && activeTab === 'compare' && (
+        <Ostrzezenie onPonow={onPonow}>Nie udało się pobrać listy lat do porównania.</Ostrzezenie>
       )}
       <div className="flex gap-1 bg-white rounded-2xl shadow-sm border border-gray-100 p-1 overflow-x-auto">
         {TABS.map(tab => (
@@ -84,9 +97,9 @@ export default function YearlySummary({ year }) {
           compareYear={data.compareYear}
           setCompareYear={data.setCompareYear}
           isLoadingCompare={data.isLoadingCompare}
-          bladPorownania={data.bladPorownania}
+          bladPorownania={!isOffline && data.bladPorownania}
           wczytanePorownanie={data.wczytanePorownanie}
-          onPonow={data.odswiez}
+          onPonow={onPonow}
           totalIncome={data.totalIncome}
           totalExpenses={data.totalExpenses}
           compareTotalIncome={data.compareTotalIncome}

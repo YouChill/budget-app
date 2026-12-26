@@ -188,3 +188,35 @@ describe('TransactionForm — słownik zmieniony na innym urządzeniu', () => {
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ kwota: 12, kategoria: 'Dom', podkategoria: 'Remont', osoba: 'Ola' }));
   });
 });
+
+// Listy z ostatniego połączenia albo ich brak (#237).
+describe('TransactionForm — bez pobranych list', () => {
+  const OBIE = ['kategorii', 'osób'];
+
+  it('listy z pamięci: dopisek i zapis', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = otworz({ zPamieci: OBIE, isOffline: true });
+    expect(screen.getByText('Lista kategorii i osób jest z ostatniego połączenia i może być nieaktualna.')).toBeInTheDocument();
+    await wypelnij(user);
+    await wyslij(user);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('nie ma ich na urządzeniu: przyczyna, a z siecią ponowienie; w trakcie pobierania cisza', async () => {
+    const onPonow = vi.fn();
+    const puste = { brakuje: OBIE, kategorie: PUSTE, osoby: [], onPonow };
+    const { zmien } = otworz({ ...puste, isOffline: true });
+    expect(screen.getByText(/nie ma listy kategorii i osób. Transakcję zapiszesz, gdy wróci połączenie/)).toBeInTheDocument();
+    zmien({ ...puste, wczytywanie: true });
+    expect(screen.queryByText(/list|Nie ma żadnej/)).not.toBeInTheDocument();
+    zmien(puste);
+    expect(screen.getByText(/Nie udało się pobrać kategorii i osób. Bez tego nie zapiszesz/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Spróbuj ponownie' }));
+    expect(onPonow).toHaveBeenCalledTimes(1);
+  });
+
+  it('pobrana, ale pusta lista kieruje do Ustawień', () => {
+    otworz({ kategorie: PUSTE });
+    expect(screen.getByText('Nie ma żadnej kategorii typu „Wydatek”. Kategorie dodaje się w Ustawieniach.')).toBeInTheDocument();
+  });
+});

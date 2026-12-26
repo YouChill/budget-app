@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as api from '../../services/energia';
 import { useToast } from '../../contexts/ToastContext';
 import { LIMIT_CZASU } from '../../lib/limitCzasu';
+import { radaPoBledzie } from '../../lib/bladPobrania';
 import { biezacyUzytkownik } from '../../lib/wlasciciel';
 import { logger } from '../../utils/logger';
 import Button from '../Button';
@@ -78,7 +79,7 @@ export default function FormularzWpisu({ tabela, tytul, id = null, poczatkowe, p
     const wlasny = bledy[err?.code];
     if (wlasny) return typeof wlasny === 'function' ? wlasny(wartosci) : wlasny;
     if (odrzucone(err)) return 'Baza odrzuciła te wartości. Sprawdź daty i liczby.';
-    return KOMUNIKATY[err?.code] ?? 'Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.';
+    return KOMUNIKATY[err?.code] ?? `Nie udało się zapisać. ${radaPoBledzie(err)}`;
   };
 
   const wykonaj = async (operacja, potwierdzenie, wartosci) => {

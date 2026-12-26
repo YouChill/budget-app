@@ -6,7 +6,7 @@ export function NieWczytano({ czego, powod, onPonow, children }) {
     <div role="alert" className="rounded-3xl bg-white/80 border border-gray-100 shadow-sm px-6 py-16 text-center space-y-4">
       <p className="text-sm text-gray-600">Nie udało się wczytać {czego}.{powod && ` ${powod}`}</p>
       <div className="flex flex-wrap justify-center gap-3">
-        <Button onClick={() => onPonow()}>Spróbuj ponownie</Button>
+        {onPonow && <Button onClick={() => onPonow()}>Spróbuj ponownie</Button>}
         {children}
       </div>
     </div>
@@ -28,6 +28,6 @@ export function Ostrzezenie({ children, onPonow }) {
 }
 
 /** Dane okresu z pamięci: bez sieci albo po nieudanym odświeżeniu. */
-export const Nieaktualne = ({ isOffline, onPonow }) => (isOffline
+export const Nieaktualne = ({ isOffline, powod, onPonow }) => (isOffline
   ? <Ostrzezenie>Brak połączenia — dane mogą być nieaktualne.</Ostrzezenie>
-  : <Ostrzezenie onPonow={onPonow}>Nie udało się odświeżyć danych — mogą być nieaktualne.</Ostrzezenie>);
+  : <Ostrzezenie onPonow={onPonow}>Nie udało się odświeżyć danych — mogą być nieaktualne.{powod && ` ${powod}`}</Ostrzezenie>);

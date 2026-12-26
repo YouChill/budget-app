@@ -49,7 +49,7 @@ export const NAWIGACJA = { moduly: MODULY, dolny: DOLNY.map(uzupelnij), wiecej: 
 
 // ── Okres w adresie ──────────────────────────────────────────────────────────
 
-const ROK_OD = 2000;
+export const ROK_OD = 2000;
 const ROK_DO = 2100;
 
 const poprawnyRok = (rok) => rok >= ROK_OD && rok <= ROK_DO;
