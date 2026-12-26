@@ -431,6 +431,25 @@ export async function getKolejka({ od, do: doDaty, status = 'nowy' } = {}) {
   return data;
 }
 
+// Id w adresie zapytania: 100 UUID to ok. 4 KB.
+const ID_CHUNK = 100;
+
+/** Które z operacji `ids` są wykluczone (reszta spoza kolejki jest rozliczona). Zwraca Set. */
+export async function getWykluczoneSposrod(ids) {
+  const householdId = await getHouseholdId();
+  const wykluczone = new Set();
+  for (let i = 0; i < ids.length; i += ID_CHUNK) {
+    const { data, error } = await db.budzet.from('transakcje_dowody')
+      .select('id')
+      .eq('household_id', householdId)
+      .eq('status', 'wykluczony')
+      .in('id', ids.slice(i, i + ID_CHUNK));
+    if (error) bladKolejki(error, 'transakcje_dowody');
+    data.forEach(d => wykluczone.add(d.id));
+  }
+  return wykluczone;
+}
+
 /**
  * Liczba operacji czekających w kolejce (opcjonalnie w zakresie dat).
  * null = baza bez migracji kolejki.

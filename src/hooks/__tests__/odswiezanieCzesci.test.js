@@ -3,6 +3,8 @@ import { act, renderHook } from '@testing-library/react';
 
 vi.mock('../../services/api', () => ({
   getAllData: vi.fn(),
+  getKategorie: vi.fn(),
+  seedDefaultKategorie: vi.fn(),
   getBudgets: vi.fn(),
   getAllBudgetsForYear: vi.fn(),
   getLicznikKolejki: vi.fn(),
@@ -56,6 +58,34 @@ describe('useMonthlyData', () => {
     await act(async () => zapytania.oddajOstatnie(PELNE));
     await oddaj('12/2026', { transakcje: [], kategorie: kat('stara'), osoby: [] });
     expect(result.current).toMatchObject({ zaladowane: true, transakcje: [{ id: 1 }], osoby: ['O'] });
+  });
+
+  describe('wszystkie kategorie usunięte na innym urządzeniu: bez zasiewu domyślnych', () => {
+    const PUSTE = { Wydatek: {}, Przychód: {} };
+
+    it('po zdarzeniu i przy późniejszych pobraniach', async () => {
+      const { result, rerender } = renderHook(useMonthlyData, { initialProps: GRUDZIEN });
+      await oddaj('12/2026', PELNE);
+      await oglos('kategorie');
+      await oddaj('12/2026/kategorie', { kategorie: PUSTE });
+      expect(result.current).toMatchObject({ kategorie: PUSTE, error: null, zaladowane: true });
+      rerender({ month: 11, year: 2026 });
+      await oddaj('11/2026', { ...PELNE, kategorie: PUSTE });
+      expect(api.seedDefaultKategorie).not.toHaveBeenCalled();
+    });
+
+    it('także w tle po nieudanym pierwszym wczytaniu; ręczne ponowienie zasiewa', async () => {
+      api.seedDefaultKategorie.mockResolvedValue({ success: true });
+      api.getKategorie.mockResolvedValue(kat('domyślna'));
+      for (const [ponow, ile] of [[() => oglos(...TABELE), 0], [(r) => act(async () => { r.current.refresh(); }), 1]]) {
+        const { result, unmount } = renderHook(useMonthlyData, { initialProps: GRUDZIEN });
+        await act(async () => zapytania.odrzuc('12/2026'));
+        await ponow(result);
+        await oddaj('12/2026', { ...PELNE, kategorie: PUSTE });
+        expect(api.seedDefaultKategorie).toHaveBeenCalledTimes(ile);
+        unmount();
+      }
+    });
   });
 
   it('po błędzie słownika następne ciche odświeżenie pobiera też jego', async () => {

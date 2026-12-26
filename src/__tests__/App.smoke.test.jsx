@@ -15,8 +15,9 @@ vi.mock('../contexts/AuthContext', () => ({
   },
 }));
 
+const realtime = vi.hoisted(() => ({}));
 vi.mock('../lib/supabase', () => {
-  const channel = { on: () => channel, subscribe: () => channel };
+  const channel = { on: (_z, { table }, fn) => { realtime[table] = fn; return channel; }, subscribe: () => channel };
   return { supabase: { channel: () => channel, removeChannel: vi.fn(), realtime: { setAuth: async () => {} } } };
 });
 
@@ -56,6 +57,7 @@ vi.mock('../components/CategoryCharts', () => ({
 
 import * as api from '../services/api';
 import { addToQueue, getQueuedOperations } from '../services/offlineQueue';
+import { oglosZmiany } from '../lib/zmianyDanych';
 import { ToastProvider } from '../contexts/ToastContext';
 import { RULES_STORAGE_KEY } from '../lib/lokalneReguly';
 import { trasy } from '../nawigacja/trasy';
@@ -489,6 +491,26 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
       await waitFor(() => expect(api.updateTransakcja).toHaveBeenCalledTimes(1));
     });
 
+    it('zmiana na innym urządzeniu: ostrzega; własny zapis przerwany limitem czasu nie', async () => {
+      const { user, dialog, zapisz } = await otworzEdycje();
+      const wBazie = (zmiany) => {
+        const t = { ...dane().transakcje[0], ...zmiany };
+        api.getTransakcja.mockResolvedValue(t);
+        return act(async () => { oglosZmiany(['transakcje']); });
+      };
+      await user.clear(dialog.getByLabelText('Kwota (PLN)'));
+      await user.type(dialog.getByLabelText('Kwota (PLN)'), '99');
+      api.updateTransakcja.mockRejectedValue(Object.assign(new Error('czas'), { code: 'LIMIT_CZASU' }));
+      await zapisz();
+      await wBazie({ kwota: 99 }); // dotarł mimo limitu
+      expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+      await wBazie({ kwota: 98 });
+      expect(dialog.getByRole('alert')).toHaveTextContent('na innym urządzeniu');
+      api.updateTransakcja.mockClear();
+      await zapisz();
+      expect(api.updateTransakcja).not.toHaveBeenCalled();
+    });
+
     it('czekająca zmiana z formularza, wysłana albo odrzucona przez inną kartę, nie przeszkadza', async () => {
       api.processOfflineOperation.mockRejectedValueOnce(blad(503));
       edycjaObok();
@@ -506,6 +528,22 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
       await zapisz();
       await waitFor(() => expect(api.updateTransakcja).toHaveBeenCalledWith('t1', expect.objectContaining({ kategoria: 'Transport' })));
     });
+  });
+
+  it('zdarzenie z bazy w trakcie wysyłania zmian offline nie pobiera miesiąca przed końcem', async () => {
+    let wyslano;
+    api.processOfflineOperation.mockReturnValue(new Promise(ok => { wyslano = ok; }));
+    niewyslana('updateTransakcja', { id: 't1', transakcja: nowa });
+    renderApp();
+    await waitFor(() => expect(api.processOfflineOperation).toHaveBeenCalled());
+    await waitFor(() => expect(realtime.transakcje).toBeTruthy());
+    await screen.findByText('Transakcje (3)');
+    const pobran = api.getAllData.mock.calls.length;
+    act(() => realtime.transakcje());
+    await act(() => new Promise(r => setTimeout(r, 700))); // dłużej niż łączenie zdarzeń
+    expect(api.getAllData).toHaveBeenCalledTimes(pobran);
+    await act(async () => wyslano({ success: true }));
+    await waitFor(() => expect(api.getAllData.mock.calls.length).toBeGreaterThan(pobran));
   });
 
   it('czekające zmiany innej osoby są niewidoczne w formularzu', async () => {

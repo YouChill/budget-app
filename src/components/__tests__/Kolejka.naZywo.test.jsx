@@ -11,7 +11,7 @@ const ai = vi.hoisted(() => ({
 vi.mock('../../services/categoryAI', () => ai);
 const api = vi.hoisted(() => ({
   getKolejka: vi.fn(), getKontekstParowania: vi.fn(), zatwierdzKolejke: vi.fn(), ustawStatusKolejki: vi.fn(),
-  getReguly: vi.fn(), addRegula: vi.fn(), deleteRegula: vi.fn(), getTransakcja: vi.fn(),
+  getReguly: vi.fn(), addRegula: vi.fn(), deleteRegula: vi.fn(), getTransakcja: vi.fn(), getWykluczoneSposrod: vi.fn(),
 }));
 vi.mock('../../services/api', () => api);
 
@@ -42,6 +42,7 @@ beforeEach(() => {
   api.getReguly.mockResolvedValue([]);
   api.getKolejka.mockImplementation(async ({ status = 'nowy' } = {}) => (status === 'nowy' ? baza : []));
   api.getKontekstParowania.mockResolvedValue(null);
+  api.getWykluczoneSposrod.mockResolvedValue(new Set());
   ai.isAIEnabled.mockReturnValue(false);
   ai.saveCategoryRulesBatch.mockResolvedValue();
 });
@@ -111,6 +112,21 @@ describe('operacja rozliczona na innym urządzeniu', () => {
     expect(paski()).toBe('');
   });
 
+  it('wykluczona tam ma własny podpis, a nieudane sprawdzenie nie psuje listy', async () => {
+    await otworz();
+    api.getWykluczoneSposrod.mockResolvedValue(new Set(['bie']));
+    await obok([ORL, XYZ]);
+    expect(api.getWykluczoneSposrod).toHaveBeenLastCalledWith(['bie']);
+    expect(wiersz('BIEDRONKA').getByText('Wykluczono na innym urządzeniu')).toBeInTheDocument();
+    expect(paski()).toContain('1 operację wykluczono na innym urządzeniu.');
+    await obok([XYZ]);
+    expect(wiersz('ORLEN').getByText('Rozliczono na innym urządzeniu')).toBeInTheDocument();
+    expect(paski()).toContain('2 operacje rozliczono lub wykluczono na innym urządzeniu.');
+    api.getWykluczoneSposrod.mockRejectedValue(new Error('sieć'));
+    await obok([]);
+    expect(wiersz('XYZ').getByText('Rozliczono na innym urządzeniu')).toBeInTheDocument();
+  });
+
   it('wiersza w trakcie zatwierdzania nie rusza', async () => {
     let oddaj;
     api.zatwierdzKolejke.mockReturnValue(new Promise(ok => { oddaj = ok; }));
@@ -160,6 +176,43 @@ describe('nowe operacje', () => {
     await obok([BIE, ORL]);
     expect(opisy()).toEqual(['BIEDRONKA', 'ORLEN']);
     expect(paski()).toBe('');
+  });
+
+  it('„Usuń z listy" opróżnia listę: czekające pokazują się od razu', async () => {
+    await otworz();
+    await obok([ABC]);
+    expect(paski()).toContain('3 operacje rozliczono');
+    await klik('Usuń z listy');
+    expect(opisy()).toEqual(['ABC']);
+    expect(paski()).toBe('');
+  });
+
+  it('rozliczone tam w trakcie „Pokaż" są po dostawieniu oznaczone', async () => {
+    await otworz();
+    await obok([BIE, ABC, ORL, XYZ]);
+    let oddaj;
+    api.getKontekstParowania.mockReturnValue(new Promise(ok => { oddaj = ok; }));
+    await klik('Pokaż');
+    await obok([BIE, ORL, XYZ]);
+    await act(async () => oddaj(null));
+    expect(wiersz('ABC').getByText('Rozliczono na innym urządzeniu')).toBeInTheDocument();
+  });
+
+  it('„Pokaż" w trakcie przebiegu AI go nie przerywa', async () => {
+    ai.isAIEnabled.mockReturnValue(true);
+    const przebiegi = [];
+    ai.categorizeWithAI.mockImplementation((opisyAi) => new Promise(ok => przebiegi.push(() => ok(opisyAi.map(() => ({ kategoria: 'Transport', podkategoria: 'Paliwo' }))))));
+    await otworz();
+    await obok([BIE, ABC, ORL, XYZ]);
+    await klik('Pokaż');
+    expect(przebiegi).toHaveLength(2);
+    await act(async () => przebiegi[0]());
+    expect(wiersz('XYZ').getByLabelText('Kategoria')).toHaveValue('Transport');
+    expect(screen.getByRole('button', { name: /^Zatwierdź \d/ })).toBeDisabled(); // drugi jeszcze trwa
+    await act(async () => przebiegi[1]());
+    expect(wiersz('ABC').getByLabelText('Kategoria')).toHaveValue('Transport');
+    expect(screen.getByRole('button', { name: /^Zatwierdź \d/ })).toBeEnabled();
+    expect(screen.getByText(/AI zaproponowało/)).toHaveTextContent('dla 2 operacji');
   });
 
   it('rozliczone tam, zanim ktoś je tu pokazał, znikają z paska', async () => {

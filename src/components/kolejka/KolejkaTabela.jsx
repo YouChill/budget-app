@@ -8,7 +8,7 @@ const formatKwota = (n) =>
 const naglowek = 'px-3 py-2.5 text-left whitespace-nowrap text-xs font-semibold text-gray-500 uppercase tracking-wide';
 const pole = 'border border-gray-200 rounded-lg px-2 py-1 w-full text-sm focus:outline-none focus:ring-1 focus:ring-indigo-300 disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-wait';
 const ETYKIETA_ZAPISU = { zatwierdzanie: 'Zatwierdzanie…', wykluczanie: 'Wykluczanie…' };
-const ETYKIETA_ROZLICZONEGO = { obok: 'Rozliczono na innym urządzeniu', niepewne: 'Już rozliczono' };
+const ETYKIETA_ROZLICZONEGO = { obok: 'Rozliczono na innym urządzeniu', wykluczony: 'Wykluczono na innym urządzeniu', niepewne: 'Już rozliczono' };
 
 // Tabela operacji z kolejki. Kwota dowodu jest tylko do odczytu — udział
 // (np. 1/2) liczy kwotę transakcji z brutto. Opis z banku wpisuje obca

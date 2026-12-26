@@ -127,11 +127,20 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
   // Trwające pobrania kolejki: każde zbiera operacje przywrócone i rozliczone
   // stąd po jego starcie, bo jego odpowiedź może mieć jeszcze stan sprzed.
   const pobraniaRef = useRef(new Set());
-  const pobierzKolejke = async () => {
+  const pobierzKolejke = async (wlasne) => {
     const pobranie = { przywrocone: new Map(), rozliczone: new Set() };
     pobraniaRef.current.add(pobranie);
     try {
-      return { dowody: await api.getKolejka(), ...pobranie };
+      const dowody = await api.getKolejka();
+      // O zniknięte nie stąd pytamy osobno: rozliczone czy wykluczone.
+      const znane = new Set([...dowody.map(d => d.id), ...wyslaneRef.current.keys(), ...wlasne]);
+      const zniknely = listaRef.current.map(tx => tx.dowodId).filter(id => !znane.has(id));
+      const wykluczoneObok = zniknely.length === 0 ? new Set()
+        : await api.getWykluczoneSposrod(zniknely).catch(err => {
+          logger.warn('Kolejka', 'nie udało się sprawdzić wykluczonych:', err);
+          return new Set();
+        });
+      return { dowody, wykluczoneObok, ...pobranie };
     } finally {
       pobraniaRef.current.delete(pobranie);
     }
@@ -363,12 +372,12 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     const nr = ++nrOdswiezeniaRef.current;
     let pobrane;
     try {
-      pobrane = await pobierzKolejke();
+      pobrane = await pobierzKolejke(wlasne);
     } catch (err) {
       logger.error('Kolejka', 'odświeżenie kolejki nie powiodło się:', err);
       return null;
     }
-    const { dowody, przywrocone, rozliczone } = pobrane;
+    const { dowody, wykluczoneObok, przywrocone, rozliczone } = pobrane;
     const wBazie = new Set(dowody.map(d => d.id));
     const jest = (id) => wBazie.has(id) || przywrocone.has(id);
     const zniknie = new Set(wlasne);
@@ -378,7 +387,9 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     setLista(prev => prev.flatMap(tx => {
       if (zniknie.has(tx.dowodId)) return jest(tx.dowodId) ? [tx] : [];
       if (nieaktualna || tx._zapis) return [tx];
-      const rozliczony = jest(tx.dowodId) ? null : wyslaneRef.current.has(tx.dowodId) ? 'niepewne' : 'obok';
+      const rozliczony = jest(tx.dowodId) ? null
+        : wyslaneRef.current.has(tx.dowodId) ? 'niepewne'
+          : wykluczoneObok.has(tx.dowodId) ? 'wykluczony' : 'obok';
       return [(tx._rozliczony ?? null) === rozliczony ? tx : { ...tx, _rozliczony: rozliczony }];
     }));
     if (!nieaktualna) {
@@ -557,6 +568,13 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     }
   };
 
+  const handleUsunRozliczone = () => {
+    usunZListy(rozliczone.map(tx => tx.dowodId));
+    // Lista robi się pusta, więc nowe nie mają czego przesunąć.
+    if (czekajace.length === 0 && doszly.length > 0) pokazDoszle(doszly);
+    naTytul();
+  };
+
   // ── Render ───────────────────────────────────────────────────────────────────
 
   const czekajace = lista.filter(tx => !tx._rozliczony);
@@ -603,7 +621,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
                 rozliczone={rozliczone}
                 doszlo={doszly.length}
                 pokazywanie={pokazywanie}
-                onUsun={() => { usunZListy(rozliczone.map(tx => tx.dowodId)); naTytul(); }}
+                onUsun={handleUsunRozliczone}
                 onPokaz={() => { pokazDoszle(doszly); naTytul(); }}
               />
             )}

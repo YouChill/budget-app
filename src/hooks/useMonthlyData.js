@@ -38,8 +38,11 @@ export function useMonthlyData({ month, year, enabled = true }) {
   // dlatego, że nie było sieci.
   const [zaladowane, setZaladowane] = useState(false);
   const slownikiRef = useRef({ kategorie: false, osoby: false });
-  // Zasiew domyślnych kategorii próbujemy tylko raz na sesję, by uniknąć pętli.
+  // Zasiew domyślnych kategorii próbujemy tylko raz na sesję, by uniknąć pętli,
+  // i tylko przy pierwszym wczytaniu. Pustka przy późniejszym albo cichym
+  // odświeżeniu znaczy, że ktoś usunął wszystkie na innym urządzeniu (#188).
   const seedAttemptedRef = useRef(false);
+  const pierwszeWczytanieRef = useRef(false); // trwa pierwsze, ze spinnerem
   const zasiewRef = useRef(null); // obietnica trwającego zasiewu
   const zasianeDoRef = useRef(0); // ostatnie żądanie wysłane przed końcem zasiewu
 
@@ -58,7 +61,10 @@ export function useMonthlyData({ month, year, enabled = true }) {
     const okres = okresRef.current;
     const kluczZadania = kluczOkresu(okres.month, okres.year);
     const nr = ++nrRef.current;
-    if (showSpinner) spinnerRef.current = nr;
+    if (showSpinner) {
+      spinnerRef.current = nr;
+      pierwszeWczytanieRef.current = !slownikiRef.current.kategorie;
+    }
     czesci.forEach(c => potrzebneRef.current.add(c));
     const zamowione = CZESCI.filter(c => potrzebneRef.current.has(c));
     setStan(s => ({
@@ -106,7 +112,7 @@ export function useMonthlyData({ month, year, enabled = true }) {
       // Nowe/puste gospodarstwo nie ma kategorii — zasiej domyślny zestaw,
       // żeby formularz dodawania transakcji miał z czego wybierać.
       if (kategorie && kategorieEmpty(kategorie)) {
-        if (!seedAttemptedRef.current) {
+        if (!seedAttemptedRef.current && pierwszeWczytanieRef.current && !slownikiRef.current.kategorie) {
           seedAttemptedRef.current = true;
           // Pobranie także gdy nic nie zasiano: kategorie mogło w międzyczasie
           // dodać inne urządzenie.
@@ -137,6 +143,7 @@ export function useMonthlyData({ month, year, enabled = true }) {
       logger.error('useMonthlyData', err);
       // Nowsze żądanie samo ustali stan.
       if (nr === nrRef.current) {
+        pierwszeWczytanieRef.current = false;
         zakoncz('Nie udało się pobrać danych. Sprawdź połączenie i odśwież stronę.', true);
       }
     }
