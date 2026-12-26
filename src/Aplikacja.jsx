@@ -285,6 +285,14 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   useEffect(() => {
     document.title = widok ? `${widok.etykieta} · Budżet Domowy` : 'Budżet Domowy';
   }, [widok]);
+  // Lista niewysłanych oddaje focus paskowi, a ten znika po wysłaniu wszystkiego.
+  const bylaListaRef = useRef(false);
+  useEffect(() => {
+    if (bylaListaRef.current && !pokazNiewyslane && document.activeElement === document.body) {
+      tytulRef.current?.focus({ preventScroll: true });
+    }
+    bylaListaRef.current = pokazNiewyslane;
+  }, [pokazNiewyslane]);
   const poprzedniWidok = useRef(widok?.id);
   useEffect(() => {
     if (poprzedniWidok.current === widok?.id) return;

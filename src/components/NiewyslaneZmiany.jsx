@@ -26,6 +26,7 @@ function opiszZmiany(operacje) {
     return {
       op,
       wczesniejsza: poprzednie[0] ?? null,
+      pozniejsza: operacje.findLast(o => kluczTransakcji(o) === klucz && o !== op && !poprzednie.includes(o)) ?? null,
       zalezne: op.action === 'addTransakcja' ? operacje.filter(o => o !== op && kluczTransakcji(o) === klucz).length : 0,
       transakcja: znane.find(t => t?.data) ?? null,
     };
@@ -40,12 +41,20 @@ const SKUTKI = {
   deleteTransakcja: 'Transakcja zostanie w budżecie.',
 };
 
-function pytanieOUsuniecie({ op, zalezne }) {
+// Edycja zapisuje wszystkie pola, więc późniejsza zwykle niesie też tę.
+const CZEKA_DALEJ = {
+  updateTransakcja: 'Późniejsza edycja tej transakcji nadal czeka na wysłanie. Zapisze wszystkie jej dane, więc może zawierać też tę zmianę.',
+  deleteTransakcja: 'Usunięcie tej transakcji nadal czeka na wysłanie.',
+};
+
+function pytanieOUsuniecie({ op, zalezne, pozniejsza }) {
+  const czekaDalej = op.action === 'updateTransakcja' && pozniejsza ? CZEKA_DALEJ[pozniejsza.action] : null;
   return [
     // Po zerwanym połączeniu albo awarii mogła zginąć sama odpowiedź.
     op.attempts > 0 && !czyOdrzucona(op)
       ? 'Aplikacja przestanie wysyłać tę zmianę. Mogła już dotrzeć mimo błędu — sprawdź to na liście miesiąca.'
-      : SKUTKI[op.action],
+      : !czekaDalej && SKUTKI[op.action],
+    czekaDalej,
     zalezne > 0 && `Razem z nią ${odmiana(zalezne, 'zniknie', 'znikną', 'zniknie')} ${zalezne} ${odmiana(zalezne, 'późniejsza niewysłana zmiana', 'późniejsze niewysłane zmiany', 'późniejszych niewysłanych zmian')} tej transakcji.`,
     'Tego nie można cofnąć.',
   ].filter(Boolean).join(' ');

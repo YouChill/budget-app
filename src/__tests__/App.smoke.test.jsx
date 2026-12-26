@@ -387,6 +387,38 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
     expect(screen.queryByRole('button', { name: 'Wyślij ponownie' })).not.toBeInTheDocument();
   });
 
+  it('edycja online za czekającą zmianą od razu rusza wysyłkę kolejki', async () => {
+    api.processOfflineOperation.mockRejectedValueOnce(blad(503));
+    niewyslana('updateTransakcja', { id: 't1', transakcja: { ...nowa, id: 't1' } });
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByText('Transakcje (3)');
+    await screen.findByRole('button', { name: 'Wyślij ponownie' });
+    api.processOfflineOperation.mockResolvedValue({ success: true });
+    await user.click(screen.getByRole('button', { name: /^Edytuj transakcję Jedzenie/ }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Zapisz/ }));
+    expect(await screen.findByText('Wysłano 2 zmiany')).toBeInTheDocument();
+    expect(api.updateTransakcja).not.toHaveBeenCalled();
+  });
+
+  it('pasek zniknął przy otwartej liście: po zamknięciu focus trafia na tytuł widoku', async () => {
+    api.processOfflineOperation.mockRejectedValueOnce(blad(400));
+    niewyslana('deleteTransakcja', { id: 't1' });
+    const user = userEvent.setup();
+    renderApp();
+    const otworz = await screen.findByRole('button', { name: '1 zmiana niewysłana' });
+    await user.click(otworz);
+    await user.keyboard('{Escape}');
+    expect(otworz).toHaveFocus();
+    await user.click(otworz);
+    api.processOfflineOperation.mockResolvedValue({ success: true });
+    await user.click(within(lista()).getByRole('button', { name: 'Wyślij ponownie' }));
+    await screen.findByText('Nic nie czeka na wysłanie.');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(lista()).not.toBeInTheDocument());
+    expect(screen.getByRole('heading', { level: 1, name: 'Miesiąc' })).toHaveFocus();
+  });
+
   it('offline: dawny komunikat z licznikiem otwiera listę; rezygnacja z usunięcia przywraca transakcję w miesiącu', async () => {
     const user = userEvent.setup();
     renderApp();

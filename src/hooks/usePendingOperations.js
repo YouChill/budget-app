@@ -112,7 +112,10 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
     const backOnline = wasOfflineRef.current && !isOffline;
     const newUserOnline = !isOffline && userId && syncedUserRef.current !== userId;
     wasOfflineRef.current = isOffline;
-    if (isOffline) clearTimeout(zegarRef.current);
+    if (isOffline) {
+      clearTimeout(zegarRef.current);
+      zegarRef.current = null; // inaczej wyglądałby na ustawiony
+    }
     if (!backOnline && !newUserOnline) return;
     if (userId) syncedUserRef.current = userId;
     nieudaneRef.current = 0;

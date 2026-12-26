@@ -197,6 +197,16 @@ describe('offlineQueue', () => {
       expect(wyslane()).toEqual(['add 1', 'upd 1', 'del 1']);
     });
 
+    it.each([['automatyczna', false], ['„Wyślij ponownie"', true]])('odrzucone dodanie wstrzymuje edycję i usunięcie z tej samej wysyłki (%s)', async (_, wszystkie) => {
+      dodaj('1'); zmien('1'); skasuj('1'); dodaj('2');
+      processOfflineOperation.mockImplementation(async (op) => {
+        if (op.action === 'addTransakcja' && nr(op) === '1') throw blad(422);
+      });
+      await processQueue('A', { wszystkie });
+      expect(wyslane()).toEqual(['add 1', 'add 2']);
+      expect(stan()).toEqual([['1', 'dane', 1], ['1', undefined, undefined], ['1', undefined, undefined]]);
+    });
+
     it('odrzucona edycja wstrzymuje następną tej samej transakcji', async () => {
       zmien('1');
       zawodzi({ 1: blad(400) });

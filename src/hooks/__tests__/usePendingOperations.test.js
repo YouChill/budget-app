@@ -123,6 +123,24 @@ describe('ponawianie', () => {
     expect(onSynced).toHaveBeenCalledTimes(1);
   });
 
+  it('po sukcesie odstęp liczy się od nowa', async () => {
+    dodaj('1');
+    processOfflineOperation.mockImplementation(async (op) => {
+      if (op.payload.transakcja.id === '1') throw blad(503);
+    });
+    await uruchom();
+    await mija(15_000);
+    await mija(30_000); // następna za minutę
+    dodaj('2');
+    await mija(60_000);
+    expect(getQueuedOperations('u1')).toHaveLength(1);
+    const ile = proby();
+    await mija(14_999);
+    expect(proby()).toBe(ile);
+    await mija(1);
+    expect(proby()).toBe(ile + 1);
+  });
+
   it('odrzucona czeka na użytkownika; „Wyślij ponownie" próbuje też jej', async () => {
     dodaj('1');
     processOfflineOperation.mockRejectedValue(blad(400));
@@ -192,6 +210,24 @@ describe('usuwanie z listy', () => {
     expect(proby()).toBe(2);
     expect(stan().pendingCount).toBe(0);
     expect(onSynced).toHaveBeenCalled();
+  });
+
+  it('ponowienie odwołane przez utratę sieci nie wstrzymuje zmiany czekającej za usuniętą', async () => {
+    zmien('1'); zmien('1'); dodaj('x');
+    processOfflineOperation.mockImplementation(async (op) => {
+      if (op.action === 'addTransakcja') throw blad(500);
+      if (proby() === 1) throw blad(422);
+    });
+    const { stan, rerender } = await uruchom();
+    expect(stan().operacje.map(op => op.blad)).toEqual(['dane', undefined, 'serwer']);
+    rerender({ isOffline: true, userId: 'u1' });
+    await act(async () => { await stan().usun(stan().operacje[2].id); });
+    rerender({ isOffline: false, userId: 'u1' });
+    await mija(0);
+    expect(stan().pendingCount).toBe(2);
+    await act(async () => { await stan().usun(stan().operacje[0].id); });
+    await mija(0);
+    expect(stan().pendingCount).toBe(0);
   });
 
   it('w trakcie wysyłki odmawia', async () => {
