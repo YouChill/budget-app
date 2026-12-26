@@ -9,7 +9,7 @@ export function radaPo401(err) {
   if (!err?.brakSesji) return null;
   return /issued at future/i.test(err.message ?? '')
     ? 'Serwer chwilowo nie przyjął logowania. Odczekaj minutę i spróbuj ponownie.'
-    : 'Serwer nie rozpoznał logowania. Spróbuj ponownie. Jeśli to nie pomoże, wyloguj się i zaloguj jeszcze raz.';
+    : 'Serwer nie rozpoznał logowania. Spróbuj ponownie. Jeśli to nie pomoże, odśwież stronę.';
 }
 
 /** Jedno zdanie o wszystkim: ['osób', 'limitów'] → „Nie udało się pobrać osób i limitów.” */
