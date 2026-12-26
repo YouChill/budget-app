@@ -123,6 +123,19 @@ describe('usePendingOperations', () => {
     expect(processQueue).toHaveBeenCalledTimes(1);
   });
 
+  it('licznik po wysyłce liczy to, co naprawdę zostało, także niewysłane przez brak sesji', async () => {
+    getQueuedOperations.mockReturnValue([{ id: 1 }, { id: 2 }, { id: 3 }]);
+    processQueue.mockImplementation(async () => {
+      getQueuedOperations.mockReturnValue([{ id: 2 }, { id: 3 }]); // przerwane po pierwszej
+      return { succeeded: 1, failed: 0, dropped: 0 };
+    });
+    const { result } = renderHook(() =>
+      usePendingOperations({ isOffline: false, userId: 'user-1', onSynced: vi.fn(), addToast: vi.fn() }));
+    await waitFor(() => expect(result.current.isSyncing).toBe(false));
+    await waitFor(() => expect(processQueue).toHaveBeenCalled());
+    await waitFor(() => expect(result.current.pendingCount).toBe(2));
+  });
+
   it('po odmontowaniu (wylogowanie) każe przerwać wysyłkę i nie odświeża danych (#200)', async () => {
     getQueuedOperations.mockReturnValue([{ id: 1 }]);
     let zwolnij;

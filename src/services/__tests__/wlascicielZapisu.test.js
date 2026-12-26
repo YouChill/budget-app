@@ -1,13 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 // Zapis należy do tego, kto go zaczął (#200): gdy w trakcie zmieni się konto,
 // nie może pójść z tokenem i gospodarstwem następnej osoby. Prawdziwy klient
 // supabase-js, bo to jego getSession() oddaje po czasie sesję kogoś innego.
 vi.mock('../../lib/supabase', async () => {
   const { createClient } = await import('@supabase/supabase-js');
+  const { fetchSupabase } = await import('../../lib/fetchSupabase');
   const supabase = createClient('https://atrapa.supabase.co', 'atrapa', {
     auth: { autoRefreshToken: false },
-    global: { fetch: (...a) => globalThis.fetch(...a) },
+    global: { fetch: fetchSupabase },
   });
   return { supabase, db: { budzet: supabase.schema('budzet'), energia: supabase.schema('energia') } };
 });
@@ -16,7 +17,7 @@ import * as api from '../api';
 import { usunWpis, zapiszWpis } from '../energia';
 import { saveCategoryRule, saveCategoryRulesBatch } from '../categoryAI';
 import { addToQueue, getQueuedOperations, processQueue } from '../offlineQueue';
-import { fetchZKeepalive } from '../../lib/fetchZKeepalive';
+import { fetchSupabase } from '../../lib/fetchSupabase';
 import { ustawBiezacego } from '../../lib/wlasciciel';
 
 const KLUCZ = 'sb-atrapa-auth-token';
@@ -32,7 +33,7 @@ const sesja = (id, zaIle = 3600) => {
 const json = (tresc, status = 200) => new Response(JSON.stringify(tresc), { status, headers: { 'content-type': 'application/json' } });
 const zaloguj = (id, zaIle) => {
   localStorage.setItem(KLUCZ, JSON.stringify(sesja(id, zaIle)));
-  ustawBiezacego(id);
+  ustawBiezacego(id, JSON.parse(localStorage.getItem(KLUCZ)).access_token);
 };
 const wyloguj = () => {
   localStorage.removeItem(KLUCZ);
@@ -150,10 +151,10 @@ describe('reguły AI: konto zmienia się, gdy liczą się embeddingi', () => {
 });
 
 it('keepalive tylko dla wylogowania', () => {
-  const siec = vi.fn();
+  const siec = vi.fn(async () => json({}));
   vi.stubGlobal('fetch', siec);
-  fetchZKeepalive('https://x.test/auth/v1/logout?scope=global', { method: 'POST' });
-  fetchZKeepalive('https://x.test/rest/v1/transakcje', { method: 'POST' });
+  fetchSupabase('https://x.test/auth/v1/logout?scope=global', { method: 'POST' });
+  fetchSupabase('https://x.test/rest/v1/transakcje', { method: 'POST' });
   expect(siec.mock.calls.map(([, o]) => o)).toEqual([{ method: 'POST', keepalive: true }, { method: 'POST' }]);
 });
 
@@ -189,17 +190,130 @@ describe('kolejka offline: zmiana konta i brak sesji między operacjami', () => 
   });
 });
 
-it('RPC idzie z tokenem sprawdzonej sesji, nawet gdy konto zmieni się tuż po sprawdzeniu', async () => {
-  zaloguj('A');
-  const { supabase } = await import('../../lib/supabase');
-  const getSession = supabase.auth.getSession.bind(supabase.auth);
-  vi.spyOn(supabase.auth, 'getSession').mockImplementationOnce(async () => {
-    const wynik = await getSession();
-    localStorage.setItem(KLUCZ, JSON.stringify(sesja('B')));
-    return wynik;
+describe('token w RPC', () => {
+  it.each([
+    ['dodajDoKolejki', () => api.dodajDoKolejki([{ opis: 'x' }])],
+    ['zatwierdzKolejke', () => api.zatwierdzKolejke([{ dowod_id: 'd' }])],
+    ['importujTransakcje', () => api.importujTransakcje([{ data: '2026-12-01', kwota: -5, opis: 'x' }])],
+  ])('%s: token sprawdzonej sesji, nawet gdy konto zmieni się tuż po sprawdzeniu', async (_, zapisz) => {
+    zaloguj('A');
+    const { supabase } = await import('../../lib/supabase');
+    const getSession = supabase.auth.getSession.bind(supabase.auth);
+    vi.spyOn(supabase.auth, 'getSession').mockImplementationOnce(async () => {
+      const wynik = await getSession();
+      localStorage.setItem(KLUCZ, JSON.stringify(sesja('B')));
+      return wynik;
+    });
+    await zapisz();
+    expect(zapisy.map(z => z.kto)).toEqual(['A']);
   });
-  await api.dodajDoKolejki([{ opis: 'x' }]);
-  expect(zapisy.map(z => z.kto)).toEqual(['A']);
+
+  it('każda partia ma token aktualny w chwili jej wysłania', async () => {
+    zaloguj('A', 3600);
+    const tokeny = [];
+    const zwykly = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn((url, o) => {
+      if (String(url).includes('/rpc/')) {
+        tokeny.push(new Headers(o.headers).get('authorization'));
+        zaloguj('A', 7200); // odświeżony między partiami
+      }
+      return zwykly(url, o);
+    }));
+    await api.dodajDoKolejki(Array.from({ length: 1001 }, () => ({ opis: 'x' })));
+    expect(tokeny).toHaveLength(2);
+    expect(tokeny[0]).not.toBe(tokeny[1]);
+  });
+});
+
+describe('401 i kolejka offline (#222)', () => {
+  const odmowa = (tresc, status = 401) => json(tresc, status);
+  const dodaj = () => addToQueue({ action: 'addTransakcja', userId: 'A', payload: { transakcja: { ...transakcja, id: 'a1' } } });
+  const nasluch = () => {
+    const wygaslo = vi.fn();
+    window.addEventListener('auth:session-expired', wygaslo);
+    onTestFinished(() => window.removeEventListener('auth:session-expired', wygaslo));
+    return wygaslo;
+  };
+  const odpowiadaj = (warunek, odp) => {
+    const zwykly = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn((url, o) => (warunek(String(url), o) ? odp(o) : zwykly(url, o))));
+  };
+
+  // Wylogowanie pomaga tylko na wygasły albo zepsuty token. PGRST303 z tym
+  // komunikatem to różnica zegarów — nowy token dostałby to samo.
+  it.each([
+    ['PGRST301', () => odmowa({ code: 'PGRST301', message: 'JWT invalid' }), true],
+    ['PGRST303, wygasł', () => odmowa({ code: 'PGRST303', message: 'JWT expired' }), true],
+    ['PGRST303, różnica zegarów', () => odmowa({ code: 'PGRST303', message: 'JWT issued at future' }), false],
+    ['z bramki, bez kodu', () => odmowa({ message: 'Unauthorized' }), false],
+    ['bez treści', () => new Response(null, { status: 401 }), false],
+    ['nie JSON', () => new Response('<h1>401</h1>', { status: 401 }), false],
+  ])('trzy przeładowania przy 401 na profilu (%s): zmiana zostaje bez zużytej próby', async (_, odp, wylogowuje) => {
+    dodaj();
+    const wygaslo = nasluch();
+    odpowiadaj(url => url.includes('/profiles'), async () => odp());
+    for (let i = 0; i < 3; i++) {
+      api.clearProfileCache(); // jak po przeładowaniu
+      zaloguj('A');
+      await processQueue('A');
+    }
+    expect(getQueuedOperations('A').map(op => op.attempts)).toEqual([undefined]);
+    expect(wygaslo).toHaveBeenCalledTimes(wylogowuje ? 3 : 0);
+  });
+
+  it('brak uprawnień (42501) to nie brak sesji: zużywa próbę i nie wylogowuje', async () => {
+    dodaj();
+    zaloguj('A');
+    const wygaslo = nasluch();
+    odpowiadaj((_, o) => o?.method === 'POST', async () => odmowa({ code: '42501', message: 'permission denied for table transakcje' }, 403));
+    await processQueue('A');
+    expect(getQueuedOperations('A').map(op => op.attempts)).toEqual([1]);
+    expect(wygaslo).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['spóźnione, sprzed ponownego zalogowania', true, 0],
+    ['dla bieżącego tokenu', false, 1],
+  ])('401 %s', async (_, zaloguj2, ile) => {
+    dodaj();
+    zaloguj('A', 3600);
+    const wygaslo = nasluch();
+    odpowiadaj((_url, o) => o?.method === 'POST', async () => {
+      if (zaloguj2) zaloguj('A', 7200); // nowa sesja, zanim przyszła odpowiedź na starą
+      return odmowa({ code: 'PGRST301', message: 'JWT expired' });
+    });
+    await processQueue('A');
+    expect(wygaslo).toHaveBeenCalledTimes(ile);
+    expect(getQueuedOperations('A').map(op => op.attempts)).toEqual([undefined]);
+  });
+});
+
+describe('fetchSupabase zmienia tylko 401 z danych', () => {
+  const zapytaj = (sciezka, odp) => {
+    zaloguj('A');
+    vi.stubGlobal('fetch', vi.fn(async () => odp));
+    return fetchSupabase(`https://atrapa.supabase.co${sciezka}`, { headers: { authorization: 'Bearer poprzedni' } });
+  };
+
+  it('odpowiedź logowania przechodzi bez zmian', async () => {
+    const odp = json({ code: 'bad_jwt', message: 'x' }, 401);
+    expect(await zapytaj('/auth/v1/user', odp)).toBe(odp);
+  });
+
+  it.each([200, 403, 409, 500])('status %i przechodzi bez zmian, także na stary token', async (status) => {
+    const odp = json({ code: 'x' }, status);
+    expect(await zapytaj('/dane', odp)).toBe(odp);
+  });
+
+  it('401 na stary token jest zastąpione, na bieżący zachowuje treść', async () => {
+    expect(await (await zapytaj('/dane', json({ code: 'PGRST301', message: 'JWT expired' }, 401))).json())
+      .toEqual({ code: 'STARY_TOKEN', message: expect.any(String), brakSesji: true });
+    ustawBiezacego('A', 'poprzedni');
+    globalThis.fetch.mockResolvedValue(json({ code: 'PGRST301', message: 'JWT expired', details: 'd' }, 401));
+    const odp = await fetchSupabase('https://atrapa.supabase.co/dane', { headers: { authorization: 'Bearer poprzedni' } });
+    expect(odp.status).toBe(401);
+    expect(await odp.json()).toEqual({ code: 'PGRST301', message: 'JWT expired', details: 'd', brakSesji: true });
+  });
 });
 
 it('bez zmiany konta zapis idzie do gospodarstwa autora', async () => {

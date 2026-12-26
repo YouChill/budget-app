@@ -3,6 +3,8 @@
 // zmianie z innego urządzenia i po powrocie sieci.
 
 const PREFIKS = 'yearly_transakcje_';
+// Id osoby: karta może zmienić konto, a sessionStorage przeżywa przeładowanie (#222).
+const klucz = (osoba, rok) => `${PREFIKS}${osoba ?? ''}_${rok}`;
 const WAZNOSC_MS = 30 * 60 * 1000; // 30 minut
 
 let wersja = 0;
@@ -11,19 +13,19 @@ const sluchacze = new Set();
 /** Wersja danych; zapytanie zapamiętuje ją przed wysłaniem i podaje do `zapisz`. */
 export const wersjaDanych = () => wersja;
 
-export function wczytaj(rok) {
-  const dane = sessionStorage.getItem(PREFIKS + rok);
-  const zapisano = sessionStorage.getItem(`${PREFIKS}${rok}_ts`);
+export function wczytaj(osoba, rok) {
+  const dane = sessionStorage.getItem(klucz(osoba, rok));
+  const zapisano = sessionStorage.getItem(`${klucz(osoba, rok)}_ts`);
   if (!dane || !zapisano || Date.now() - parseInt(zapisano, 10) >= WAZNOSC_MS) return null;
   return JSON.parse(dane);
 }
 
-/** Pomija odpowiedź na zapytanie sprzed ostatniej zmiany danych. */
-export function zapisz(rok, dane, wersjaZapytania) {
+/** `osoba` z chwili wysłania zapytania. Pomija odpowiedź sprzed ostatniej zmiany danych. */
+export function zapisz(osoba, rok, dane, wersjaZapytania) {
   if (wersjaZapytania !== wersja) return;
   try {
-    sessionStorage.setItem(PREFIKS + rok, JSON.stringify(dane));
-    sessionStorage.setItem(`${PREFIKS}${rok}_ts`, String(Date.now()));
+    sessionStorage.setItem(klucz(osoba, rok), JSON.stringify(dane));
+    sessionStorage.setItem(`${klucz(osoba, rok)}_ts`, String(Date.now()));
   } catch {
     // sessionStorage pełny — ignoruj
   }

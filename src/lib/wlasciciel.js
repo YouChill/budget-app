@@ -7,9 +7,14 @@
 //
 // undefined — nikt nie ustawił (testy bez AuthProvider), null — wylogowany.
 let biezacy;
+let tokenBiezacego;
 
-export const ustawBiezacego = (id) => { biezacy = id; };
+export const ustawBiezacego = (id, token = id === undefined ? undefined : null) => {
+  biezacy = id;
+  tokenBiezacego = token;
+};
 export const biezacyUzytkownik = () => biezacy;
+export const biezacyToken = () => tokenBiezacego;
 
 export class ZmianaKonta extends Error {
   constructor() {

@@ -29,7 +29,8 @@ import {
   addTransakcja, addTransakcjeBatch, deleteTransakcja, getAllData, getTransakcjeForYear,
   importujTransakcje, updateTransakcja, zatwierdzKolejke,
 } from '../api';
-import { poUniewaznieniu } from '../../lib/pamiecRoku';
+import { poUniewaznieniu, wczytaj } from '../../lib/pamiecRoku';
+import { ustawBiezacego } from '../../lib/wlasciciel';
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -79,7 +80,23 @@ describe('getTransakcjeForYear (#220)', () => {
 
   it('bez zapisu w trakcie rok jest zapamiętany', async () => {
     await getTransakcjeForYear(2026);
-    expect(JSON.parse(sessionStorage.getItem('yearly_transakcje_2026'))).toEqual([{ id: 't' }]);
+    expect(wczytaj(undefined, 2026)).toEqual([{ id: 't' }]);
+  });
+
+  it('zmiana osoby w trakcie: odpowiedź nie trafia pod klucz następnej', async () => {
+    ustawBiezacego('u1');
+    try {
+      const pierwsza = () => {};
+      stan.czytanie = pierwsza;
+      const rok = getTransakcjeForYear(2026);
+      await vi.waitFor(() => expect(stan.czytanie).not.toBe(pierwsza));
+      ustawBiezacego('u2');
+      stan.czytanie();
+      await rok;
+      expect(wczytaj('u2', 2026)).toBeNull();
+    } finally {
+      ustawBiezacego(undefined);
+    }
   });
 });
 

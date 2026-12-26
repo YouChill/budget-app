@@ -29,9 +29,7 @@ async function fetchProfile(userId) {
     .eq('id', userId)
     .single();
 
-  if (profileError) {
-    throw profileError;
-  }
+  if (profileError) handleAuthError(profileError);
 
   if (!profile.household_id) {
     throw new Error('Profil użytkownika nie ma przypisanego gospodarstwa (household)');
@@ -906,7 +904,9 @@ export async function deleteBudget(budget) {
 // ═══════════════════════════════════════════
 
 export async function getTransakcjeForYear(rok) {
-  const zapamietane = pamiecRoku.wczytaj(rok);
+  // Osoba z chwili wysłania: w trakcie zapytania karta może zmienić konto.
+  const osoba = biezacyUzytkownik();
+  const zapamietane = pamiecRoku.wczytaj(osoba, rok);
   if (zapamietane) return zapamietane;
 
   const wersja = pamiecRoku.wersjaDanych();
@@ -927,7 +927,7 @@ export async function getTransakcjeForYear(rok) {
   // Odpowiedź po wylogowaniu: danych poprzedniego użytkownika nie zapisujemy.
   if (profileCache.userId !== userId) return data;
 
-  pamiecRoku.zapisz(rok, data, wersja);
+  pamiecRoku.zapisz(osoba, rok, data, wersja);
   return data;
 }
 

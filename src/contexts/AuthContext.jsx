@@ -1,9 +1,10 @@
 import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
-import { clearProfileCache } from '../services/api';
+import { clearProfileCache, potwierdzAutora } from '../services/api';
 import { usunLokalneReguly } from '../lib/lokalneReguly';
 import { usunOperacjeUzytkownika } from '../services/offlineQueue';
 import { supabase } from '../lib/supabase';
-import { ustawBiezacego } from '../lib/wlasciciel';
+import { przeladujStrone } from '../lib/przeladowanie';
+import { biezacyUzytkownik, ustawBiezacego } from '../lib/wlasciciel';
 import { logger } from '../utils/logger';
 import { uniewaznijNaSerwerze, usunSesjeZUrzadzenia } from '../lib/wylogowanie';
 
@@ -40,10 +41,29 @@ function normalizeUser(supabaseUser) {
 export function AuthProvider({ children }) {
   const [session, ustawSesje] = useState(null);
   // Zapisy w toku muszą wiedzieć o zmianie konta od razu, nie po renderze.
+  // Inna osoba niż poprzednio w tej karcie (także po zalogowaniu w innej):
+  // przeładowujemy stronę (#230). To przerywa cały kod poprzedniej sesji,
+  // którego nie da się inaczej powstrzymać przed użyciem nowej. Do tego czasu
+  // nikt nie jest zalogowany, więc nic nie zostanie zapisane.
+  const ostatniRef = useRef(null);
+  const [przeladowanie, setPrzeladowanie] = useState(false);
   const setSession = useCallback((nowa) => {
-    ustawBiezacego(nowa?.user?.id ?? null);
+    const id = nowa?.user?.id ?? null;
+    if (id && ostatniRef.current && id !== ostatniRef.current) {
+      ustawBiezacego(null);
+      wyczyscDaneKarty();
+      setPrzeladowanie(true);
+      return;
+    }
+    if (id) ostatniRef.current = id;
+    ustawBiezacego(id, nowa?.access_token ?? null);
     ustawSesje(nowa);
   }, []);
+  // Dopiero po odmontowaniu widoków (isLoading niżej) — inaczej ostrzeżenie
+  // kolejki o niezapisanych zmianach pozwoliłoby przerwać przeładowanie.
+  useEffect(() => {
+    if (przeladowanie) przeladujStrone();
+  }, [przeladowanie]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [sessionExpired, setSessionExpired] = useState(false);
@@ -133,7 +153,10 @@ export function AuthProvider({ children }) {
   const updatePassword = useCallback(async (newPassword) => {
     setError(null);
     setInfoMessage(null);
-    const { error: err } = await supabase.auth.updateUser({ password: newPassword });
+    // Hasło tylko dla tego, kto je wpisał: updateUser samo pyta o sesję, a ta
+    // po odświeżeniu tokenu może należeć już do kogoś innego.
+    const { error: err } = await potwierdzAutora(biezacyUzytkownik())
+      .then(() => supabase.auth.updateUser({ password: newPassword }), error => ({ error }));
     if (err) {
       logger.error('AuthContext', 'zmiana hasła nie powiodła się:', err);
       setError(translateAuthError(err, 'Nie udało się zmienić hasła. Spróbuj ponownie.'));
@@ -200,7 +223,7 @@ export function AuthProvider({ children }) {
   const value = {
     user,
     isAuthenticated: !!session,
-    isLoading,
+    isLoading: isLoading || przeladowanie,
     error,
     setError,
     infoMessage,
