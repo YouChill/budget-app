@@ -72,6 +72,14 @@ describe('fetchZLimitem', () => {
   });
 });
 
+it('przerwane przez aplikację, zanim ruszyło: nie czeka na limit', async () => {
+  const fetch = vi.fn((_adres, { signal }) => (signal.aborted ? Promise.reject(signal.reason) : nigdy()));
+  vi.stubGlobal('fetch', fetch);
+  const stan = wynik(fetchZLimitem('/x', { signal: AbortSignal.abort() }, 1000));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(stan.blad.name).toBe('AbortError');
+});
+
 describe('fetchSupabase po limicie', () => {
   const klient = () => createClient(BAZA, 'atrapa', {
     auth: { autoRefreshToken: false, persistSession: false }, global: { fetch: fetchSupabase },

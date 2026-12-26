@@ -102,6 +102,15 @@ describe('CSVImport → kolejka', () => {
     expect(screen.queryByText('Wyciąg w kolejce')).not.toBeInTheDocument();
   });
 
+  it('limit czasu: wynik nieznany; udane ponowienie zdejmuje komunikat', async () => {
+    api.dodajDoKolejki.mockRejectedValueOnce(Object.assign(new Error('Serwer nie odpowiedział na czas'), { code: 'LIMIT_CZASU' }));
+    await importuj(millennium);
+    expect(await screen.findByRole('alert')).toHaveTextContent('nie wiadomo, czy wyciąg się zapisał. Spróbuj ponownie, już zapisane operacje zostaną pominięte');
+    fireEvent.click(screen.getByText('Zapisz do kolejki →'));
+    await screen.findByText('Wyciąg w kolejce');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('dowolny CSV z ręcznym mapowaniem: źródło csv, kwota ze znakiem', async () => {
     const csv = ['Data;Kwota;Opis;Saldo', '2026-10-01;-12,50;SKLEP XYZ 123;100', '2026-10-02;250,00;ZWROT;350'].join('\n');
     await importuj(csv, {

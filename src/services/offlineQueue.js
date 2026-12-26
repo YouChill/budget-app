@@ -84,8 +84,8 @@ export const kluczTransakcji = (op) => op.payload?.id ?? op.payload?.transakcja?
  * Co czeka na wysłanie dla tej transakcji: `usuwana` albo `wersja` — jej treść
  * po ostatniej czekającej zmianie. null, gdy nie czeka nic.
  */
-export function czekajacaWersja(userId, idTransakcji) {
-  const ostatnia = getQueuedOperations(userId).findLast(op => kluczTransakcji(op) === idTransakcji);
+export function czekajacaWersja(userId, idTransakcji, queue = getQueue()) {
+  const ostatnia = queue.findLast(op => belongsTo(op, userId) && kluczTransakcji(op) === idTransakcji);
   if (!ostatnia) return null;
   return ostatnia.action === 'deleteTransakcja' ? { usuwana: true } : { wersja: ostatnia.payload.transakcja };
 }
@@ -143,6 +143,24 @@ export function usunZmiane(operationId, userId) {
 }
 
 /**
+ * Czy czeka coś innego niż `podstawa` — wersja, z którą otwarto formularz. Wtedy
+ * zmieniła ją inna karta i zapis formularza cofnąłby tamtą zmianę. Gdy nie czeka
+ * nic, wysłała się sama podstawa. `zapis` to kolejka z chwili zdarzenia `storage`:
+ * zanim je obsłużymy, tamta zmiana mogła się już wysłać i w localStorage jej nie ma.
+ */
+export function zmienionoObok(userId, idTransakcji, podstawa, zapis) {
+  let queue;
+  try {
+    queue = zapis === undefined ? getQueue() : JSON.parse(zapis) ?? [];
+  } catch {
+    return false;
+  }
+  const czeka = czekajacaWersja(userId, idTransakcji, queue);
+  if (!czeka) return false;
+  return Boolean(czeka.usuwana) || JSON.stringify(czeka.wersja) !== JSON.stringify(podstawa);
+}
+
+/**
  * Edycja transakcji, która może mieć czekające zmiany (#249). `podstawa` to
  * czekająca wersja, z którą otwarto formularz (null = żadna). Zwraca:
  *  'brak'       — nic nie czeka (np. wysłało się w trakcie edycji), nic nie zapisano;
@@ -159,7 +177,7 @@ export async function zapiszEdycje({ userId, id, transakcja, podstawa, przed }) 
     const czeka = czekajacaWersja(userId, id);
     if (!czeka) return 'brak';
     if (czeka.usuwana) return 'usuwana';
-    if (JSON.stringify(czeka.wersja) !== JSON.stringify(podstawa)) return 'inna';
+    if (zmienionoObok(userId, id, podstawa)) return 'inna';
     const queue = getQueue();
     const ostatnia = queue.findLast(op => belongsTo(op, userId) && kluczTransakcji(op) === id);
     if (!wolnoZastapic || ostatnia.action !== 'updateTransakcja') {

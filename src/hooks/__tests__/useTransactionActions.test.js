@@ -119,6 +119,14 @@ describe('dodanie ponowione z tego samego formularza (#248)', () => {
     expect(addToQueue.mock.calls.map(([op]) => [op.action, op.payload.id ?? op.payload.transakcja.id, op.payload.transakcja.kwota]))
       .toEqual([['addTransakcja', 'n', 7], ['updateTransakcja', 'n', 7]]);
   });
+
+  it('zapisana mimo limitu jest już na liście: offline nie pojawia się drugi raz', async () => {
+    const { deps } = setup(true);
+    const lista = [...base, { id: 'n', kwota: 5 }];
+    const { result } = renderHook(() => useTransactionActions({ ...deps, transakcje: lista }));
+    await dodaj(result, { id: 'n', kwota: 7 });
+    expect(deps.setTransakcje).toHaveBeenCalledWith([base[0], { id: 'n', kwota: 7, _offline: true }]);
+  });
 });
 
 it('edycja usuniętej na innym urządzeniu: mówi o tym, odświeża listę, formularz zostaje (#247)', async () => {

@@ -12,6 +12,7 @@ const opisBledu = (err, zwykly, dalej) => {
   if (err.httpStatus === 0) return `Połączenie się urwało i nie wiadomo, czy zmiana dotarła. ${dalej}`;
   return zwykly;
 };
+export const ZMIENIONO_OBOK = 'Tę transakcję zmieniono w innej karcie. Otwórz edycję jeszcze raz.';
 const PONOW = 'Spróbuj ponownie, nic nie zapisze się dwa razy.';
 
 // Dodawanie, edycja i usuwanie transakcji — online przez API, offline
@@ -104,7 +105,7 @@ export function useTransactionActions({ isOffline, userId, transakcje, setTransa
         return false;
       }
       if (wynik === 'inna') {
-        addToast('Tę transakcję zmieniono w międzyczasie w innej karcie. Otwórz edycję jeszcze raz, żeby nie cofnąć tamtej zmiany.', 'error');
+        addToast(ZMIENIONO_OBOK, 'error');
         return false;
       }
       if (wynik === 'zapisana') {

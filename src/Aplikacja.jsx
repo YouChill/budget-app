@@ -12,7 +12,7 @@ import { NieWczytano, Nieaktualne } from './components/BladPobrania';
 import { Icons } from './components/Icons';
 import { useToast } from './contexts/ToastContext';
 import { ileLokalnychRegul } from './lib/lokalneReguly';
-import { czekajacaWersja, getQueuedOperations, kluczTransakcji } from './services/offlineQueue';
+import { QUEUE_KEY, czekajacaWersja, getQueuedOperations, kluczTransakcji, zmienionoObok } from './services/offlineQueue';
 import { uniewaznij as uniewaznijLata } from './lib/pamiecRoku';
 import { useOffline } from './hooks/useOffline';
 import { useBudgets } from './hooks/useBudgets';
@@ -20,7 +20,7 @@ import { useAvailableYears } from './hooks/useAvailableYears';
 import { usePendingOperations } from './hooks/usePendingOperations';
 import { useMonthlyData } from './hooks/useMonthlyData';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
-import { cofnijUsuniete, useTransactionActions } from './hooks/useTransactionActions';
+import { ZMIENIONO_OBOK, cofnijUsuniete, useTransactionActions } from './hooks/useTransactionActions';
 import { useTransactionFilters } from './hooks/useTransactionFilters';
 import { useKolejkaLicznik } from './hooks/useKolejkaLicznik';
 import {
@@ -247,13 +247,26 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
       pokazUsuwana(transaction.id);
       return;
     }
+    setZmienionaObok(false);
     setEditingTransaction({ ...transaction, ...czeka?.wersja, id: transaction.id, podstawa: czeka?.wersja ?? null });
     setShowForm(true);
   };
+  // Inna karta zmieniła edytowaną transakcję. Pamiętane do zamknięcia formularza,
+  // także gdy tamta zmiana zdąży się wysłać i nic już nie czeka.
+  const [zmienionaObok, setZmienionaObok] = useState(false);
+  useEffect(() => {
+    if (!editingTransaction) return;
+    const { id, podstawa } = editingTransaction;
+    const sprawdz = (zapis) => { if (zmienionoObok(user?.id, id, podstawa, zapis)) setZmienionaObok(true); };
+    const poZmianie = (e) => { if (e.key === QUEUE_KEY) sprawdz(e.newValue); };
+    window.addEventListener('storage', poZmianie);
+    sprawdz(); // zmiana między otwarciem formularza a tym nasłuchem
+    return () => window.removeEventListener('storage', poZmianie);
+  }, [editingTransaction, user?.id]);
   // Na bieżąco: zmiana może się wysłać przy otwartym formularzu.
   const czekajaceEdytowanej = editingTransaction
     ? niewyslane.filter(op => kluczTransakcji(op) === editingTransaction.id) : [];
-  const oNiewyslanej = czekajaceEdytowanej.length === 0 ? null
+  const oNiewyslanej = zmienionaObok || czekajaceEdytowanej.length === 0 ? null
     : czekajaceEdytowanej.at(-1).action === 'addTransakcja'
       ? 'Ta transakcja nie jest jeszcze wysłana.'
       : 'Wcześniejsza zmiana tej transakcji nie jest jeszcze wysłana. Formularz już ją zawiera.';
@@ -266,9 +279,19 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   const handleCloseForm = () => {
     setShowForm(false);
     setEditingTransaction(null);
+    // Lista może mieć jeszcze wersję sprzed zmiany z innej karty. Ze spinnerem,
+    // żeby nie dało się z niej otworzyć edycji, zanim przyjdzie aktualna.
+    if (zmienionaObok) {
+      setZmienionaObok(false);
+      if (!isOffline) fetchData();
+    }
   };
 
   const handleSubmitForm = async (transakcja) => {
+    if (editingTransaction && zmienionaObok) {
+      addToast(ZMIENIONO_OBOK, 'error');
+      return;
+    }
     const ok = editingTransaction
       ? await editTransaction(editingTransaction.id, transakcja, editingTransaction.podstawa)
       : await addTransaction(transakcja);
@@ -552,6 +575,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
           isLoading={isSaving}
           editData={editingTransaction}
           niewyslana={oNiewyslanej}
+          przeszkoda={editingTransaction && zmienionaObok ? ZMIENIONO_OBOK : null}
         />
       )}
 

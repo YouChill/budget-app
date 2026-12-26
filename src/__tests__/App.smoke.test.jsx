@@ -425,6 +425,85 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
     await waitFor(() => expect(api.updateTransakcja).toHaveBeenCalledWith('t1', expect.objectContaining({ kategoria: 'Transport', kwota: 99 })));
   });
 
+  describe('zmiana z innej karty przy otwartym formularzu', () => {
+    const KOL = 'budget_offline_queue';
+    const zdarzenie = (newValue) => act(() => { window.dispatchEvent(new StorageEvent('storage', { key: KOL, newValue })); });
+    // Druga karta dopisuje zmianę i od razu ją wysyła. Zdarzenia dochodzą po
+    // fakcie: w localStorage nic już wtedy nie ma.
+    const zInnejKarty = (dopisz, { wyslana = true } = {}) => {
+      dopisz();
+      const zapis = localStorage.getItem(KOL);
+      if (wyslana) localStorage.removeItem(KOL);
+      zdarzenie(zapis);
+      if (wyslana) zdarzenie(null);
+    };
+    const otworzEdycje = async () => {
+      const user = userEvent.setup();
+      renderApp();
+      await screen.findByText('Transakcje (3)');
+      await user.click(await screen.findByRole('button', { name: /^Edytuj transakcję Jedzenie/ }));
+      const dialog = within(screen.getByRole('dialog'));
+      return { user, dialog, zapisz: () => user.click(dialog.getByRole('button', { name: /Zapisz/ })) };
+    };
+    const edycjaObok = (inne = {}) => niewyslana('updateTransakcja', { id: 't1', transakcja: { ...nowa, id: 't1', kategoria: 'Transport', ...inne } });
+    beforeEach(() => { api.updateTransakcja.mockResolvedValue({ success: true }); });
+
+    it.each([
+      ['edycja, już wysłana', edycjaObok, true],
+      ['edycja, jeszcze czeka', edycjaObok, false],
+      ['usunięcie, już wysłane', () => niewyslana('deleteTransakcja', { id: 't1' }), true],
+      ['usunięcie, jeszcze czeka', () => niewyslana('deleteTransakcja', { id: 't1' }), false],
+    ])('%s: mówi o tym do zamknięcia i nie zapisuje', async (_, dopisz, wyslana) => {
+      const { user, dialog, zapisz } = await otworzEdycje();
+      zInnejKarty(dopisz, { wyslana });
+      const zostalo = getQueuedOperations('u1');
+      expect(dialog.getByRole('alert')).toHaveTextContent('Tę transakcję zmieniono w innej karcie. Otwórz edycję jeszcze raz.');
+      expect(dialog.queryByText(/Formularz już ją zawiera/)).not.toBeInTheDocument();
+      await zapisz();
+      expect(api.updateTransakcja).not.toHaveBeenCalled();
+      expect(getQueuedOperations('u1')).toEqual(zostalo);
+      expect(dialog.getByRole('alert')).toBeInTheDocument();
+      if (!wyslana) return;
+      // Do nadejścia aktualnej listy nie ma z czego otworzyć edycji.
+      let zwolnij;
+      api.getAllData.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
+      await user.click(dialog.getByRole('button', { name: 'Zamknij formularz' }));
+      expect(screen.queryByRole('button', { name: /^Edytuj/ })).not.toBeInTheDocument();
+      await act(async () => { zwolnij(dane()); });
+      await user.click(await screen.findByRole('button', { name: /^Edytuj transakcję Jedzenie/ }));
+      expect(within(screen.getByRole('dialog')).queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ['inna transakcja', () => niewyslana('updateTransakcja', { id: 't2', transakcja: nowa })],
+      ['inna osoba', () => addToQueue({ action: 'deleteTransakcja', userId: 'u2', payload: { id: 't1' } })],
+    ])('%s: nie przeszkadza', async (_, dopisz) => {
+      const { dialog, zapisz } = await otworzEdycje();
+      zInnejKarty(dopisz);
+      expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+      await zapisz();
+      await waitFor(() => expect(api.updateTransakcja).toHaveBeenCalledTimes(1));
+    });
+
+    it('czekająca zmiana z formularza, wysłana albo odrzucona przez inną kartę, nie przeszkadza', async () => {
+      api.processOfflineOperation.mockRejectedValueOnce(blad(503));
+      edycjaObok();
+      const { dialog, zapisz } = await otworzEdycje();
+      expect(dialog.getByText(/Formularz już ją zawiera/)).toBeInTheDocument();
+      const [op] = JSON.parse(localStorage.getItem(KOL));
+      const odrzucona = JSON.stringify([{ ...op, blad: 'dane', attempts: 2 }]);
+      localStorage.setItem(KOL, odrzucona);
+      zdarzenie(odrzucona);
+      expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+      localStorage.removeItem(KOL);
+      zdarzenie(null);
+      expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+      expect(dialog.queryByText(/Formularz już ją zawiera/)).not.toBeInTheDocument();
+      await zapisz();
+      await waitFor(() => expect(api.updateTransakcja).toHaveBeenCalledWith('t1', expect.objectContaining({ kategoria: 'Transport' })));
+    });
+  });
+
   it('czekające zmiany innej osoby są niewidoczne w formularzu', async () => {
     addToQueue({ action: 'updateTransakcja', userId: 'u2', payload: { id: 't1', transakcja: { ...nowa, kategoria: 'Transport' } } });
     const user = userEvent.setup();

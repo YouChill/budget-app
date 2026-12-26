@@ -144,6 +144,13 @@ describe('zasiew kategorii (#244)', () => {
     expect(zapisy).toEqual([]);
   });
 
+  it('wołany dla poprzedniej osoby nie pyta nawet o kategorie następnej', async () => {
+    zaloguj('B');
+    await expect(api.seedDefaultKategorie('A')).rejects.toMatchObject({ name: 'ZmianaKonta' });
+    expect(globalThis.fetch.mock.calls.filter(([url]) => String(url).includes('/kategorie'))).toEqual([]);
+    expect(zapisy).toEqual([]);
+  });
+
   it('konto zmienia się, zanim znane jest gospodarstwo', async () => {
     const { e } = await zmianaKontaWTrakcie(() => api.seedDefaultKategorie());
     expect(e).toMatchObject({ name: 'ZmianaKonta' });

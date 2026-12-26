@@ -68,6 +68,7 @@ export default function CSVImport({ osoby = [], onSaved, onOpenKolejka }) {
   // ── Krok 2 → 3: zapis do kolejki ──────────────────────────────────────────────
 
   const zapiszDoKolejki = async () => {
+    setError(null);
     if (!columnMapping.data || (!columnMapping.kwota && !columnMapping.uznania)) {
       setError('Musisz zmapować co najmniej kolumnę daty i kwoty');
       return;
