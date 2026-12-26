@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider } from 'react-router/dom';
@@ -43,10 +43,14 @@ const otworz = (adres) => {
 };
 const klik = (nazwa) => userEvent.click(screen.getByRole('button', { name: nazwa }));
 
+// Leniwe widoki wczytane z góry: przy obciążeniu ich import trwa dłużej niż limit findBy.
+beforeAll(() => import('../components/YearlySummary'), 20000);
+
 beforeEach(() => {
   kanal.zmiana = null;
   vi.clearAllMocks();
   api.getAllData.mockResolvedValue(miesiac);
+  api.getAvailableYears.mockResolvedValue([2026, 2025, 2024]);
   lata();
 });
 afterEach(() => {
@@ -106,6 +110,41 @@ describe('Rok', () => {
     await klik('2024');
     expect(await screen.findByText('Nie udało się wczytać roku 2024.')).toBeInTheDocument();
     expect(screen.queryByText('Zmiana wydatków')).not.toBeInTheDocument();
+  });
+
+  it('ponowienie z ostrzeżenia zostawia rok na ekranie', async () => {
+    lata(2025);
+    otworz('/wydatki/rok/2026');
+    await screen.findByText(/Nie udało się wczytać roku 2025/);
+    let oddaj;
+    api.getTransakcjeForYear.mockImplementation(rok => (rok === 2025
+      ? new Promise(ok => { oddaj = ok; }) : Promise.resolve([tx(`${rok}-01-01`, rok - 2000)])));
+    await klik('Spróbuj ponownie');
+    expect(screen.getByText('wydatki roku: 26')).toBeInTheDocument();
+    await act(async () => oddaj([tx('2025-01-01', 25)]));
+    expect(screen.queryByText(/roku 2025/)).not.toBeInTheDocument();
+    expect(screen.getByText('wydatki roku: 26')).toBeInTheDocument();
+  });
+
+  it('błąd listy lat jest widoczny w porównaniu', async () => {
+    api.getAvailableYears.mockRejectedValue(new Error('500'));
+    otworz('/wydatki/rok/2026');
+    await screen.findByText('wydatki roku: 26');
+    await klik('Porównanie lat');
+    expect(screen.getByText('Nie udało się pobrać listy lat do porównania.')).toBeInTheDocument();
+  });
+
+  it('dane z pamięci mają dopisek: bez sieci i po nieudanym odświeżeniu', async () => {
+    otworz('/wydatki/rok/2026');
+    await screen.findByText('wydatki roku: 26');
+    await waitFor(() => expect(kanal.zmiana).not.toBeNull());
+    lata(2026);
+    act(() => kanal.zmiana());
+    expect(await screen.findByText(/Nie udało się odświeżyć danych/)).toBeInTheDocument();
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    expect(screen.getByText('Brak połączenia — dane mogą być nieaktualne.')).toBeInTheDocument();
+    expect(screen.getByText('wydatki roku: 26')).toBeInTheDocument();
   });
 
   it('odświeża się po zmianie z innego urządzenia i po powrocie sieci', async () => {

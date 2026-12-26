@@ -40,7 +40,9 @@ export function useYearlyData(year) {
   });
   const lata = useDaneOkresu({ klucz: 'lata', pobierz: () => api.getAvailableYears(), onError });
 
-  const isLoading = [bazowy, poprzedni, lata].some(wczytywane);
+  // Na poprzedni rok i listę lat widok czeka tylko przy pierwszym pobraniu.
+  // Ponowienie po ich błędzie nie może zasłonić wczytanego roku.
+  const isLoading = wczytywane(bazowy) || [poprzedni, lata].some(d => wczytywane(d) && !d.blad);
   const isLoadingCompare = compareYear !== null && wczytywane(porownywany);
   const yearData = bazowy.dane ?? BRAK;
   const prevYearData = poprzedni.dane ?? BRAK;

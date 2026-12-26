@@ -61,6 +61,7 @@ describe('useMonthlyData', () => {
       expect(result.current.isLoading).toBe(false);
     });
     expect(result.current.error).toMatch(/połączenia/i);
+    expect(result.current).toMatchObject({ wczytany: false, niepobrany: true });
     expect(api.getAllData).not.toHaveBeenCalled();
   });
 

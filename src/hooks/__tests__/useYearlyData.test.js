@@ -199,6 +199,31 @@ describe('useYearlyData', () => {
       expect(result.current).toMatchObject({ wczytanePorownanie: false, isLoadingCompare: false });
     });
 
+    it('ponowienie poprzedniego roku i listy lat nie zasłania wczytanego roku', async () => {
+      lata([2025]);
+      api.getAvailableYears.mockRejectedValue(new Error('500'));
+      const rendery = [];
+      const { result } = renderHook(() => {
+        const d = useYearlyData(2026);
+        rendery.push(d.isLoading);
+        return d;
+      });
+      await waitFor(() => expect(result.current).toMatchObject({ isLoading: false, bladPoprzedniego: true, bladLat: true }));
+      expect(result.current.availableYears).toEqual([2026]);
+      rendery.length = 0;
+
+      let oddaj;
+      api.getAvailableYears.mockReturnValue(new Promise(ok => { oddaj = ok; }));
+      act(() => result.current.odswiez()); // przycisk w ostrzeżeniu
+      await act(async () => {});
+      api.getAvailableYears.mockClear();
+      act(() => uniewaznij()); // zmiana z innego urządzenia
+      await waitFor(() => expect(api.getAvailableYears).toHaveBeenCalled());
+      await act(async () => oddaj([2026, 2025]));
+      expect(result.current).toMatchObject({ bladLat: false, availableYears: [2026, 2025], bladPoprzedniego: true, totalExpenses: 26 });
+      expect(rendery).not.toContain(true);
+    });
+
     it('zmiany danych odświeżają otwarty rok raz, w tle; błąd zostawia dane', async () => {
       lata([]);
       const result = await uruchom();
