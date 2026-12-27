@@ -79,7 +79,7 @@ const dane = () => ({
 
 // Prawdziwa historia przeglądarki (jsdom) — „wstecz" działa jak w aplikacji.
 let router;
-const renderApp = (adres = '/', stan = null) => {
+const renderApp = (adres = '/wydatki/miesiac', stan = null) => {
   auth.user = { id: 'u1', email: 'a@test' };
   window.history.pushState(stan, '', adres);
   router = utworzRouter(trasy);
@@ -178,13 +178,20 @@ describe('App — adresy i historia', () => {
     api.getLicznikKolejki.mockResolvedValue(0);
   });
 
-  it.each(['/', '/nieznany', '/prad', '/prad/nieznany', '/wydatki/miesiac', '/wydatki/miesiac/2026-13', '/wydatki/miesiac/abc'])(
+  it.each(['/wydatki/miesiac', '/wydatki/miesiac/2026-13', '/wydatki/miesiac/abc'])(
     '%s → bieżący miesiąc', async (start) => {
       renderApp(start);
       await screen.findByText('Transakcje (3)');
       expect(adres()).toBe(`/wydatki/miesiac/${okres}`);
       expect(document.title).toBe('Miesiąc · Budżet Domowy');
     });
+
+  it.each(['/', '/nieznany', '/prad', '/prad/nieznany'])('%s → Pulpit', async (start) => {
+    renderApp(start);
+    expect(await screen.findByRole('heading', { name: 'Pulpit' })).toBeInTheDocument();
+    expect(adres()).toBe('/pulpit');
+    expect(document.title).toBe('Pulpit · Budżet Domowy');
+  });
 
   it('wejście wprost na adres (odświeżenie) otwiera ten sam widok i okres', async () => {
     renderApp('/wydatki/miesiac/2025-03');
@@ -195,9 +202,10 @@ describe('App — adresy i historia', () => {
   });
 
   it('/prad/* otwiera moduł Prąd, nieznany widok modułu nie', async () => {
-    renderApp('/prad/pulpit');
-    expect(await screen.findByText('widok prad-pulpit')).toBeInTheDocument();
-    expect(document.title).toBe('Pulpit · Budżet Domowy');
+    renderApp('/prad/pulpit'); // stary adres
+    expect(await screen.findByText('widok prad-podsumowanie')).toBeInTheDocument();
+    expect(adres()).toBe('/prad/podsumowanie');
+    expect(document.title).toBe('Podsumowanie · Budżet Domowy');
     expect(dolny().getByRole('link', { name: 'Energia' })).toHaveAttribute('aria-current', 'page');
   });
 

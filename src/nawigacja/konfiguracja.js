@@ -10,6 +10,10 @@ import { getCurrentMonth } from '../utils/calculations';
 //   okres     – 'miesiac' (/2026-12) | 'rok' (/2026)
 //   offline   – false: niedostępna bez sieci (wyszarzona z opisem)
 //   licznik   – true: pokazuje liczbę operacji „Do rozliczenia"
+//   zPodsumowania – true: na telefonie wchodzi się z podsumowania modułu, a nie z „Więcej"
+export const PULPIT = { id: 'pulpit', etykieta: 'Pulpit', sciezka: '/pulpit' };
+
+// Nowy moduł wystarczy dopisać tutaj: sam pojawi się w lewym pasku i w „Więcej".
 export const MODULY = [
   {
     id: 'wydatki',
@@ -26,26 +30,32 @@ export const MODULY = [
     id: 'prad',
     etykieta: 'Prąd',
     pozycje: [
-      { id: 'prad-pulpit', etykieta: 'Pulpit', sciezka: '/prad/pulpit', offline: false },
+      { id: 'prad-podsumowanie', etykieta: 'Podsumowanie', sciezka: '/prad/podsumowanie', offline: false },
       { id: 'prad-wydajnosc', etykieta: 'Wydajność', sciezka: '/prad/wydajnosc', offline: false },
-      { id: 'prad-zuzycie', etykieta: 'Zużycie', sciezka: '/prad/zuzycie', offline: false },
-      { id: 'prad-pompa', etykieta: 'Pompa ciepła', sciezka: '/prad/pompa', offline: false },
-      { id: 'prad-dziennik', etykieta: 'Dziennik ustawień', sciezka: '/prad/dziennik', offline: false },
-      { id: 'prad-taryfy', etykieta: 'Taryfy i faktury', sciezka: '/prad/taryfy', offline: false },
+      { id: 'prad-zuzycie', etykieta: 'Zużycie', sciezka: '/prad/zuzycie', offline: false, zPodsumowania: true },
+      { id: 'prad-pompa', etykieta: 'Pompa ciepła', sciezka: '/prad/pompa', offline: false, zPodsumowania: true },
+      { id: 'prad-dziennik', etykieta: 'Dziennik ustawień', sciezka: '/prad/dziennik', offline: false, zPodsumowania: true },
+      { id: 'prad-taryfy', etykieta: 'Taryfy i faktury', sciezka: '/prad/taryfy', offline: false, zPodsumowania: true },
     ],
   },
 ];
 
 export const USTAWIENIA = { id: 'ustawienia', etykieta: 'Ustawienia', sciezka: '/ustawienia', offline: false };
 
-// Dolny pasek na telefonie i menu „Więcej" (decyzje z 2026-12-09 i 2026-12-25
-// w #173). `krotka` zastępuje etykietę tam, gdzie brakuje kontekstu modułu.
-const DOLNY = [{ id: 'miesiac' }, { id: 'rok' }, { id: 'prad-pulpit', krotka: 'Energia' }, { id: 'prad-wydajnosc' }];
-const WIECEJ = [{ id: 'kolejka' }, { id: 'budzety' }, { id: 'import' }, { id: 'ustawienia' }];
+// Dolny pasek na telefonie (decyzja z 2026-12-26 w #283). `krotka` zastępuje
+// etykietę tam, gdzie brakuje kontekstu modułu.
+const DOLNY = [{ id: 'pulpit' }, { id: 'miesiac' }, { id: 'rok' }, { id: 'prad-podsumowanie', krotka: 'Energia' }];
 
-export const POZYCJE = [...MODULY.flatMap(m => m.pozycje), USTAWIENIA];
-const uzupelnij = (wpis) => ({ ...POZYCJE.find(p => p.id === wpis.id), ...wpis });
-export const NAWIGACJA = { moduly: MODULY, dolny: DOLNY.map(uzupelnij), wiecej: WIECEJ.map(uzupelnij) };
+export const POZYCJE = [PULPIT, ...MODULY.flatMap(m => m.pozycje), USTAWIENIA];
+const dolny = DOLNY.map(wpis => ({ ...POZYCJE.find(p => p.id === wpis.id), ...wpis }));
+// „Więcej": reszta widoków, pogrupowana modułami jak w lewym pasku.
+const wiecej = MODULY
+  .map(m => ({ ...m, pozycje: m.pozycje.filter(p => !p.zPodsumowania && !DOLNY.some(d => d.id === p.id)) }))
+  .filter(m => m.pozycje.length > 0);
+export const NAWIGACJA = { moduly: MODULY, dolny, wiecej };
+
+/** Stary adres widoku → nowy (zakładki, historia przeglądarki). */
+export const PRZENIESIONE = { '/prad/pulpit': '/prad/podsumowanie' };
 
 // ── Okres w adresie ──────────────────────────────────────────────────────────
 

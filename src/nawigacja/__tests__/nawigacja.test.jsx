@@ -5,7 +5,7 @@ import { MemoryRouter, useLocation } from 'react-router';
 import PasekBoczny from '../PasekBoczny';
 import PasekDolny from '../PasekDolny';
 import { useZwinietyPasek } from '../useZwinietyPasek';
-import { MODULY, NAWIGACJA, POZYCJE, adresPozycji, czytajMiesiac, czytajRok, pozycjaDlaAdresu } from '../konfiguracja';
+import { NAWIGACJA, POZYCJE, PRZENIESIONE, USTAWIENIA, adresPozycji, czytajMiesiac, czytajRok, pozycjaDlaAdresu } from '../konfiguracja';
 
 const okresy = { miesiac: { month: 3, year: 2026 }, rok: 2025 };
 const Adres = () => <output>{useLocation().pathname}</output>;
@@ -33,18 +33,19 @@ describe('konfiguracja nawigacji', () => {
 
   it('unikalne adresy, telefon bez dziur i powtórzeń', () => {
     expect(new Set(POZYCJE.map(p => adresPozycji(p, okresy))).size).toBe(POZYCJE.length);
-    const telefon = [...NAWIGACJA.dolny, ...NAWIGACJA.wiecej];
+    const telefon = [...NAWIGACJA.dolny, ...NAWIGACJA.wiecej.flatMap(m => m.pozycje), USTAWIENIA];
     expect(NAWIGACJA.dolny).toHaveLength(4);
     expect(new Set(telefon.map(p => p.id)).size).toBe(telefon.length);
     telefon.forEach(p => expect(p.sciezka).toBeTruthy());
-    // Każdy widok Wydatków i Ustawienia są w pasku albo menu; widoki Prądu spoza
-    // nich mają wejście na pulpicie (test modułu Prąd).
-    for (const p of [...MODULY[0].pozycje, POZYCJE.at(-1)]) expect(telefon.map(t => t.id)).toContain(p.id);
+    // Każdy widok jest w pasku albo w menu; te z `zPodsumowania` mają wejście
+    // w podsumowaniu modułu (test modułu Prąd).
+    for (const p of POZYCJE) expect(telefon.some(t => t.id === p.id)).toBe(!p.zPodsumowania);
   });
 
   it('adres rozpoznaje pozycję', () => {
     POZYCJE.forEach(p => expect(pozycjaDlaAdresu(adresPozycji(p, okresy)).id).toBe(p.id));
-    expect(adresPozycji(POZYCJE[0], okresy)).toBe('/wydatki/miesiac/2026-03');
+    expect(adresPozycji(POZYCJE.find(p => p.id === 'miesiac'), okresy)).toBe('/wydatki/miesiac/2026-03');
+    Object.values(PRZENIESIONE).forEach(nowy => expect(pozycjaDlaAdresu(nowy)).toBeDefined());
     expect(pozycjaDlaAdresu('/WYDATKI/BUDZETY').id).toBe('budzety');
     expect(pozycjaDlaAdresu('/wydatki/rokoko')).toBeUndefined();
     expect(pozycjaDlaAdresu('/prad/nieznany')).toBeUndefined();
@@ -57,8 +58,8 @@ describe('PasekBoczny', () => {
   it('struktura z #173, dokładnie jedna pozycja aktywna', () => {
     renderuj(Zwijany, { aktywnaId: 'budzety' });
     expect(nav().getAllByRole('link').map(l => l.getAttribute('aria-label'))).toEqual([
-      'Miesiąc', 'Rok', 'Do rozliczenia (5)', 'Budżety', 'Import CSV',
-      'Pulpit', 'Wydajność', 'Zużycie', 'Pompa ciepła', 'Dziennik ustawień', 'Taryfy i faktury', 'Ustawienia',
+      'Pulpit', 'Miesiąc', 'Rok', 'Do rozliczenia (5)', 'Budżety', 'Import CSV',
+      'Podsumowanie', 'Wydajność', 'Zużycie', 'Pompa ciepła', 'Dziennik ustawień', 'Taryfy i faktury', 'Ustawienia',
     ]);
     expect(nav().getAllByRole('link', { current: 'page' })).toEqual([nav().getByRole('link', { name: 'Budżety' })]);
   });
@@ -78,7 +79,7 @@ describe('PasekBoczny', () => {
 
   it('offline: wyszarzone pozycje bez adresu i licznika', () => {
     renderuj(Zwijany, { isOffline: true });
-    for (const nazwa of ['Do rozliczenia', 'Budżety', 'Import CSV', 'Pulpit', 'Wydajność', 'Zużycie', 'Ustawienia']) {
+    for (const nazwa of ['Do rozliczenia', 'Budżety', 'Import CSV', 'Podsumowanie', 'Wydajność', 'Zużycie', 'Ustawienia']) {
       const link = nav().getByRole('link', { name: `${nazwa} — niedostępne offline` });
       expect(link).toHaveAttribute('aria-disabled', 'true');
       expect(link).not.toHaveAttribute('href');
@@ -99,17 +100,17 @@ describe('PasekDolny', () => {
 
   it('kolejka w menu, plakietka na „Więcej"', async () => {
     renderuj(PasekDolny);
-    expect(nazwy(nav())).toEqual(['Miesiąc', 'Rok', 'Energia', 'Wydajność']);
+    expect(nazwy(nav())).toEqual(['Pulpit', 'Miesiąc', 'Rok', 'Energia']);
     expect(nav().getByRole('link', { current: 'page' })).toHaveTextContent('Miesiąc');
     const wiecej = nav().getByRole('button', { name: 'Więcej (do rozliczenia: 5)' });
     expect(wiecej).toHaveTextContent('5');
     await userEvent.click(wiecej);
-    expect(nazwy(within(screen.getByRole('dialog')))).toEqual(['Do rozliczenia (5)', 'Budżety', 'Import CSV', 'Ustawienia']);
+    expect(nazwy(within(screen.getByRole('dialog')))).toEqual(['Do rozliczenia (5)', 'Budżety', 'Import CSV', 'Wydajność', 'Ustawienia']);
   });
 
   it('offline: skróty bez sieci wyszarzone, bez licznika', () => {
     renderuj(PasekDolny, { isOffline: true });
-    expect(nazwy(nav())).toEqual(['Miesiąc', 'Rok', 'Energia — niedostępne offline', 'Wydajność — niedostępne offline']);
+    expect(nazwy(nav())).toEqual(['Pulpit', 'Miesiąc', 'Rok', 'Energia — niedostępne offline']);
     expect(nav().getByRole('link', { name: /^Energia/ })).not.toHaveAttribute('href');
     expect(nav().queryByText('5')).not.toBeInTheDocument();
   });

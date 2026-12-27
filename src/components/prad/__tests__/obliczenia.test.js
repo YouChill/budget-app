@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { dniPompy, zmianyNaWykresie, chwilaZWarszawy, ciagMiesiecy, czasWarszawski, ekstrapolacja, liczbaZPola, uzupelnijDni, irr, miesiaceBezFaktury, oddaniePv, okresyFaktur, pelnyMiesiac, poczatekPv, produkcjaPv, stanZwrotu, sumaZnanych } from '../obliczenia';
+import { dniPompy, zmianyNaWykresie, chwilaZWarszawy, ciagMiesiecy, czasWarszawski, ekstrapolacja, liczbaZPola, uzupelnijDni, irr, miesiaceBezFaktury, oddaniePv, okresyFaktur, pelnyMiesiac, poczatekPv, produkcjaPv, stanZwrotu, sumaZnanych, ostatniPelnyMiesiac } from '../obliczenia';
 
 const f = (okres_od, okres_do, kwota_brutto) => ({ okres_od, okres_do, kwota_brutto });
 
@@ -224,5 +224,14 @@ describe('pompa i formularze', () => {
   it('liczba z pola: przecinek, spacje i minus', () => {
     expect(['1 234,56', '-12.5', '−3', '', '0'].map(t => liczbaZPola(t))).toEqual([1234.56, -12.5, -3, null, 0]);
     for (const zle of ['12,', 'abc', '1,2,3', '--1']) expect(liczbaZPola(zle)).toBeNaN();
+  });
+});
+
+describe('ostatniPelnyMiesiac', () => {
+  const m = (miesiac, pobor, proc = 100) => ({ miesiac, zrodlo: 'licznik_godzinowy', pobor_bil_kwh: pobor, oddanie_bil_kwh: 1, kompletnosc_bil_proc: proc, dni_miesiaca: 30 });
+  it('porównuje tylko z pełnym miesiącem sprzed roku', () => {
+    expect(ostatniPelnyMiesiac([m('2025-11-01', 400), m('2026-11-01', 300), m('2026-12-01', 9, 50)])).toMatchObject({ miesiac: '2026-11-01', pobor: 300, rokTemu: 400 });
+    expect(ostatniPelnyMiesiac([m('2025-11-01', 40, 50), m('2026-11-01', 300)]).rokTemu).toBeNull();
+    expect(ostatniPelnyMiesiac([m('2026-12-01', 9, 50)])).toBeNull();
   });
 });

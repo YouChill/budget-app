@@ -7,6 +7,7 @@ import AppHeader from './components/AppHeader';
 import SummaryCard from './components/SummaryCard';
 import TransactionForm from './components/TransactionForm';
 import TransactionList from './components/TransactionList';
+import Pulpit from './components/pulpit/Pulpit';
 import Button from './components/Button';
 import { NieWczytano, Nieaktualne, Ostrzezenie } from './components/BladPobrania';
 import { Icons } from './components/Icons';
@@ -36,6 +37,8 @@ import {
 } from './utils/calculations';
 import {
   MODULY,
+  PRZENIESIONE,
+  PULPIT,
   USTAWIENIA,
   POZYCJE,
   adresPozycji,
@@ -129,13 +132,19 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   const widok = pozycjaDlaAdresu(pathname);
   const miesiacZAdresu = czytajMiesiac(useMatch(`${MIESIAC}/:okres`)?.params.okres);
   const rokZAdresu = czytajRok(useMatch(`${ROK}/:okres`)?.params.okres);
-  const [currentPeriod, setCurrentPeriod] = useState(() => miesiacZAdresu ?? getCurrentMonth());
+  // Dopóki nikt nie otworzył Miesiąca, jest nim bieżący, także po północy.
+  const [ogladanyMiesiac, setOgladanyMiesiac] = useState(miesiacZAdresu);
   const [selectedYear, setSelectedYear] = useState(() => rokZAdresu ?? new Date().getFullYear());
-  if (miesiacZAdresu && (miesiacZAdresu.month !== currentPeriod.month || miesiacZAdresu.year !== currentPeriod.year)) {
-    setCurrentPeriod(miesiacZAdresu);
+  if (miesiacZAdresu && (miesiacZAdresu.month !== ogladanyMiesiac?.month || miesiacZAdresu.year !== ogladanyMiesiac?.year)) {
+    setOgladanyMiesiac(miesiacZAdresu);
   }
+  const currentPeriod = ogladanyMiesiac ?? getCurrentMonth();
   if (rokZAdresu && rokZAdresu !== selectedYear) setSelectedYear(rokZAdresu);
   const okresy = { miesiac: currentPeriod, rok: selectedYear };
+  // Pulpit pokazuje bieżący miesiąc z tych samych danych co Miesiąc. Okres
+  // oglądany w Miesiącu zostaje i wraca razem z tym widokiem.
+  const naPulpicie = widok?.id === PULPIT.id;
+  const okresDanych = naPulpicie ? getCurrentMonth() : currentPeriod;
   const przejdzDo = (id) => navigate(adresPozycji(POZYCJA[id], okresy));
 
   const [zwiniety, przelaczPasek] = useZwinietyPasek();
@@ -158,13 +167,14 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     niepobraneSlowniki,
     listyFormularza,
     setTransakcje,
+    zmienOkresy,
     setKategorie,
     setOsoby,
     ukryjBlad,
     refresh: fetchData,
   } = useMonthlyData({
-    month: currentPeriod.month,
-    year: currentPeriod.year,
+    month: okresDanych.month,
+    year: okresDanych.year,
   });
 
   // Widok kolejki z niezatwierdzonymi edycjami — wyjście wymaga potwierdzenia
@@ -188,15 +198,17 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   };
 
   // Budżety dla bieżącego okresu — własny hook, niezależny od fetchData
-  const { budgets, blad: bladBudzetow, refresh: refreshBudgets } = useBudgets({
-    month: currentPeriod.month,
-    year: currentPeriod.year,
+  const budzety = useBudgets({
+    month: okresDanych.month,
+    year: okresDanych.year,
     enabled: !isOffline,
   });
 
+  const { budgets, blad: bladBudzetow, refresh: refreshBudgets } = budzety;
+
   const kolejka = useKolejkaLicznik({
-    month: currentPeriod.month,
-    year: currentPeriod.year,
+    month: okresDanych.month,
+    year: okresDanych.year,
     enabled: !isOffline,
   });
 
@@ -220,7 +232,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     const usuniete = await usun(id);
     if (isOffline && usuniete.length > 0) {
       const czekaja = getQueuedOperations(user?.id);
-      setTransakcje(lista => cofnijUsuniete(lista, usuniete, czekaja, currentPeriod));
+      zmienOkresy((lista, okres) => cofnijUsuniete(lista, usuniete, czekaja, okres));
     }
   };
 
@@ -509,8 +521,8 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
         </div>
 
         <main className="max-w-4xl mx-auto px-4 pt-6 pb-[calc(8rem+env(safe-area-inset-bottom))] lg:pb-20 space-y-6">
-          {/* Komunikat błędu; Miesiąc, widoki czekające na słowniki i baner braku sieci mówią o nim same */}
-          {error && widok?.id !== 'miesiac' && slownikiGotowe && !isOffline && (
+          {/* Komunikat błędu; Pulpit, Miesiąc, widoki czekające na słowniki i baner braku sieci mówią o nim same */}
+          {error && !naPulpicie && widok?.id !== 'miesiac' && slownikiGotowe && !isOffline && (
             <div role="alert" className="rounded-2xl bg-rose-50 border border-rose-200 p-4 text-rose-700 text-sm">
               {error}
               <button
@@ -530,7 +542,19 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
 
           <Suspense key={widok?.id} fallback={<Wczytywanie />}>
             <Routes>
-              <Route path={`${MIESIAC}/:okres`} element={miesiacZAdresu ? widokMiesiaca : doMiesiaca} />
+              <Route
+                path={PULPIT.sciezka}
+                element={(
+                  <Pulpit
+                    okres={okresDanych}
+                    isOffline={isOffline}
+                    miesiac={{ transakcje, isLoading, wczytany: miesiacWczytany, niepobrany: miesiacNiepobrany, powod, refresh: fetchData }}
+                    budzety={budzety}
+                    kolejka={kolejka}
+                  />
+                )}
+              />
+              <Route path={`${MIESIAC}/:okres?`} element={miesiacZAdresu ? widokMiesiaca : doMiesiaca} />
               <Route
                 path={`${ROK}/:okres?`}
                 element={rokZAdresu
@@ -583,9 +607,12 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
                   />
                 )}
               />
+              {Object.entries(PRZENIESIONE).map(([stary, nowy]) => (
+                <Route key={stary} path={stary} element={<Navigate to={nowy} replace />} />
+              ))}
               {modul?.id === 'prad' && <Route path="/prad/*" element={<TylkoOnline isOffline={isOffline}><Prad widok={widok.id} /></TylkoOnline>} />}
               {/* „/" (start PWA, link z e-maila) i nieznane adresy */}
-              <Route path="*" element={doMiesiaca} />
+              <Route path="*" element={<Navigate to={PULPIT.sciezka} replace />} />
             </Routes>
           </Suspense>
         </main>

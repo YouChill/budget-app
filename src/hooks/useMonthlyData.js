@@ -189,6 +189,14 @@ export function useMonthlyData({ month, year, enabled = true }) {
     })),
     [klucz]
   );
+  // Zmiana, która może dotyczyć dowolnego oglądanego miesiąca, nie tylko wybranego:
+  // `zmien(lista, { month, year })` dla każdego z nich.
+  const zmienOkresy = useCallback((zmien) => setTransakcjeOkresow(p => Object.fromEntries(
+    Object.entries(p).map(([k, wpis]) => {
+      const [rok, miesiac] = k.split('-').map(Number);
+      return [k, { ...wpis, lista: zmien(wpis.lista, { month: miesiac, year: rok }) }];
+    }),
+  )), []);
   const ukryjBlad = useCallback(() => setStan(s => ({ ...s, error: null, slowniki: BRAK })), []);
 
   // Stan innego miesiąca (pierwszy render po zmianie) = jeszcze ładujemy.
@@ -221,6 +229,7 @@ export function useMonthlyData({ month, year, enabled = true }) {
     niepobraneSlowniki: slowniki,
     error: (aktualny && stan.error) || (slowniki.length > 0 ? niePobrano(slowniki) : null),
     setTransakcje,
+    zmienOkresy,
     setKategorie,
     setOsoby,
     ukryjBlad,

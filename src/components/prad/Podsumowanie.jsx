@@ -5,12 +5,10 @@ import { useOffline } from '../../hooks/useOffline';
 import { formatOsKwot } from '../../utils/format';
 import { NAWIGACJA } from '../../nawigacja/konfiguracja';
 import Ikona from '../../nawigacja/ikony';
-import { ciagMiesiecy, ileDni, irr, oddanieMiesiaca, okresyFaktur, pelnyMiesiac, poborMiesiaca, stanZwrotu, sumaZnanych } from './obliczenia';
+import { NIESWIEZE_DNI, ciagMiesiecy, irr, nieswieze, okresyFaktur, ostatniPelnyMiesiac, stanZwrotu } from './obliczenia';
 import { KOLORY, dataPl, kwh, kwota, liczba, miesiacRok, okresPl, zl } from './format';
 import { useDanePradu } from './useDanePradu';
 import { Dymek, Kafelek, Karta, Legenda, MARGINES, OS, PustyStan, SIATKA, Stan, Szczegoly, Tabela, Wykres, Znacznik } from './wspolne';
-
-const NIESWIEZE_DNI = 14;
 
 function KafelekZwrotu({ p, stan, horyzont }) {
   const tytul = 'Zwrot inwestycji';
@@ -96,24 +94,22 @@ function Zwrot({ model }) {
 }
 
 function OstatniMiesiac({ m }) {
-  const pompa = sumaZnanych([m.ogrzewanie_kwh, m.cwu_kwh]);
-  const dniPompy = Math.min(m.dni_ogrzewanie ?? 0, m.dni_cwu ?? 0);
   return (
     <Karta tytul="Ostatni pełny miesiąc" opis={miesiacRok(m.miesiac)}>
       <dl className="grid grid-cols-3 gap-2 text-sm">
-        {[['Pobór', poborMiesiaca(m)], ['Oddanie', oddanieMiesiaca(m)], ['Pompa', pompa]].map(([nazwa, ile]) => (
+        {[['Pobór', m.pobor], ['Oddanie', m.oddanie], ['Pompa', m.pompa]].map(([nazwa, ile]) => (
           <div key={nazwa}><dt className="text-gray-500">{nazwa}</dt><dd className="font-semibold text-gray-800">{kwh(ile)}</dd></div>
         ))}
       </dl>
-      {pompa !== null && dniPompy < m.dni_miesiaca && (
-        <p className="mt-2 text-xs text-gray-500">Pompa: dane z {dniPompy} z {m.dni_miesiaca} dni.</p>
+      {m.pompaNiepelna && (
+        <p className="mt-2 text-xs text-gray-500">Pompa: dane z {m.dniPompy} z {m.dniMiesiaca} dni.</p>
       )}
     </Karta>
   );
 }
 
 function Ostatnio({ miesieczne, faktury }) {
-  const m = ciagMiesiecy(miesieczne).filter(pelnyMiesiac).at(-1);
+  const m = ostatniPelnyMiesiac(miesieczne);
   const okres = okresyFaktur(faktury)[0];
   if (!m && !okres) return null;
   return (
@@ -129,7 +125,7 @@ function Ostatnio({ miesieczne, faktury }) {
 }
 
 function StanDanych({ stan }) {
-  const stare = stan.filter(z => !z.do || ileDni(z.do, api.dzis()) > NIESWIEZE_DNI);
+  const stare = stan.filter(z => nieswieze(z, api.dzis()));
   return (
     <Karta tytul="Stan danych">
       <ul className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-gray-600">
@@ -156,7 +152,7 @@ function Przejscia() {
     <nav aria-label="Pozostałe widoki modułu Prąd" className="lg:hidden">
       <ul className="grid grid-cols-2 gap-3">
         {WEJSCIA.map(p => (
-          <li key={p.id} className="only:col-span-2">
+          <li key={p.id} className="last:odd:col-span-2">
             {isOffline && p.offline === false ? (
               <a role="link" aria-disabled="true" aria-label={`${p.etykieta} — niedostępne offline`} title="Niedostępne offline" className={`${WEJSCIE} text-gray-300`}>
                 <Ikona nazwa={p.id} />{p.etykieta}
@@ -188,8 +184,8 @@ const pobierz = async () => {
   return { model, podsumowanie, miesieczne, faktury, stan };
 };
 
-export default function Pulpit() {
-  const zapytanie = useDanePradu('pulpit', pobierz);
+export default function Podsumowanie() {
+  const zapytanie = useDanePradu('podsumowanie', pobierz);
   return (
     <Stan zapytanie={zapytanie}>
       {({ model, podsumowanie, miesieczne, faktury, stan }) => {

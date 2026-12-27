@@ -1,4 +1,4 @@
-// Zrzuty ekranów modułu Prąd (#170) na zmyślonych danych, bez połączenia z jakąkolwiek bazą.
+// Zrzuty ekranów Pulpitu (#285) i modułu Prąd (#170) na zmyślonych danych, bez połączenia z jakąkolwiek bazą.
 //
 //   node scripts/zrzuty-prad.cjs            → zrzuty-prad/*.png (katalog poza gitem)
 //   node scripts/zrzuty-prad.cjs energia    → tylko pliki z „energia" w nazwie
@@ -15,13 +15,18 @@ const BAZA = 'https://przyklad.invalid';
 const SZEROKOSCI = [1280, 380];
 const ROWNOLEGLE = 4;
 
+// Pulpit czeka na treść wszystkich kafelków, bo każdy wczytuje się osobno.
 // [nazwa, adres, { dane: scenariusz z src/test/atrapaEnergii.js | 'blad', szerokosci, akcja, offline }]
 const EKRANY = [
-  ['energia', '/prad/pulpit'],
-  ['energia-po-zwrocie', '/prad/pulpit', { dane: 'po-zwrocie' }],
-  ['energia-pusta', '/prad/pulpit', { dane: 'pusto' }],
-  ['energia-blad', '/prad/pulpit', { dane: 'blad', szerokosci: [380] }],
-  ['energia-liczby', '/prad/pulpit', { szerokosci: [380], akcja: (s) => s.getByText('Pokaż liczby').click() }],
+  ['pulpit', '/pulpit'],
+  ['pulpit-pusty', '/pulpit', { dane: 'pusto' }],
+  ['pulpit-blad', '/pulpit', { dane: 'blad' }],
+  ['pulpit-bez-sieci', '/pulpit', { offline: true }],
+  ['energia', '/prad/podsumowanie'],
+  ['energia-po-zwrocie', '/prad/podsumowanie', { dane: 'po-zwrocie' }],
+  ['energia-pusta', '/prad/podsumowanie', { dane: 'pusto' }],
+  ['energia-blad', '/prad/podsumowanie', { dane: 'blad', szerokosci: [380] }],
+  ['energia-liczby', '/prad/podsumowanie', { szerokosci: [380], akcja: (s) => s.getByText('Pokaż liczby').click() }],
   ['wydajnosc', '/prad/wydajnosc'],
   ['zuzycie', '/prad/zuzycie'],
   ['zuzycie-2025', '/prad/zuzycie?rok=2025', { szerokosci: [380] }],
@@ -36,7 +41,7 @@ const EKRANY = [
   } }],
   ['taryfy', '/prad/taryfy', { akcja: (s) => s.locator('summary', { hasText: 'dokumenty: 3' }).click() }],
   ['faktura-dodawanie', '/prad/taryfy', { szerokosci: [380], akcja: (s) => s.getByRole('button', { name: 'Dodaj fakturę' }).click() }],
-  ['menu-wiecej', '/prad/pulpit', { szerokosci: [380], akcja: (s) => s.getByRole('button', { name: /^Więcej/ }).click() }],
+  ['menu-wiecej', '/prad/podsumowanie', { szerokosci: [380], akcja: (s) => s.getByRole('button', { name: /^Więcej/ }).click() }],
   ['bez-sieci', '/wydatki/rok/2026', { offline: true }],
 ];
 
@@ -45,6 +50,21 @@ const sesja = () => ({
   access_token: 'atrapa', refresh_token: 'atrapa', token_type: 'bearer', expires_in: 86400,
   expires_at: Math.floor(Date.now() / 1000) + 86400, user: uzytkownik,
 });
+
+// Zmyślone wydatki grudnia 2026 (atrapa.DZIS) i kolejka: 7 operacji, 2 z tego miesiąca.
+const tx = (id, dzien, typ, kwota, kategoria) => ({ id, data: `2026-12-${dzien}`, typ, kwota, kategoria, podkategoria: null, osoba: 'Osoba A', komentarz: null });
+const TRANSAKCJE = [
+  tx('t1', '01', 'Przychód', 5000, 'Wynagrodzenie'), tx('t2', '03', 'Wydatek', 820, 'Jedzenie'),
+  tx('t3', '08', 'Wydatek', 315.5, 'Transport'), tx('t4', '12', 'Wydatek', 1200, 'Mieszkanie'),
+];
+const LIMITY = [['Jedzenie', 1500], ['Transport', 300]].map(([kategoria, limit_kwota]) => ({ kategoria, limit_kwota, zakres: 'yearly', miesiac: null, rok: 2026, osoba: null }));
+const budzet = (adres) => {
+  const tabela = adres.pathname.split('/').pop();
+  if (tabela === 'transakcje') return [TRANSAKCJE, TRANSAKCJE.length];
+  if (tabela === 'budzety') return [adres.searchParams.get('zakres') === 'eq.yearly' ? LIMITY : [], LIMITY.length];
+  if (tabela === 'transakcje_dowody') return [[], adres.searchParams.has('data') ? 2 : 7];
+  return [[], 0];
+};
 
 const odpowiedz = (energia) => async (route) => {
   const zadanie = route.request();
@@ -60,6 +80,12 @@ const odpowiedz = (energia) => async (route) => {
     if (!energia) return route.fulfill({ status: 500, headers: naglowki, body: '{"message":"atrapa: błąd"}' });
     const wiersze = energia[adres.pathname.split('/').pop()] ?? [];
     return route.fulfill({ status: 200, headers: { ...naglowki, 'content-range': `0-${wiersze.length}/${wiersze.length}` }, body: JSON.stringify(wiersze) });
+  }
+  if (zadanie.method() !== 'OPTIONS' && profil === 'budzet') {
+    if (!energia) return route.fulfill({ status: 500, headers: naglowki, body: '{"message":"atrapa: błąd"}' });
+    // „pusto" to pusta mapa: nowe gospodarstwo nie ma też wydatków.
+    const [wiersze, ile] = Object.keys(energia).length ? budzet(adres) : [[], 0];
+    return route.fulfill({ status: 200, headers: { ...naglowki, 'content-range': ile ? `0-${ile - 1}/${ile}` : '*/0' }, body: JSON.stringify(wiersze) });
   }
   const jeden = (zadanie.headers().accept ?? '').includes('vnd.pgrst.object');
   const tresc = adres.pathname.startsWith('/auth/') ? uzytkownik
@@ -81,6 +107,7 @@ async function zrzut(przegladarka, port, atrapa, [nazwa, adres, { dane = 'dane',
     strona.on('pageerror', (e) => bledy.push(e.message));
     await strona.goto(`http://localhost:${port}${adres}`);
     await strona.locator('main h2, main h3, main [role=alert]').first().waitFor({ timeout: 60000 });
+    if (adres === '/pulpit') await strona.waitForFunction(() => !document.querySelector('main .animate-pulse'), null, { timeout: 60000 });
     if (offline) {
       await kontekst.setOffline(true);
       await strona.locator('a[aria-disabled=true]').first().waitFor({ state: 'attached' });

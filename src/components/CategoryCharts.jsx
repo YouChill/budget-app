@@ -4,6 +4,7 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid
 } from 'recharts';
 import { formatOsKwot } from '../utils/format';
+import { budzetyKategorii, limitBudzetu } from '../utils/budzety';
 
 // ============================================
 // PALETA KOLORÓW DLA KATEGORII
@@ -203,22 +204,7 @@ export default function CategoryCharts({
 
   const totalWydatki = pieData.reduce((s, d) => s + d.value, 0);
 
-  // Mapa budżetów per kategoria (zbudowana raz) — unika skanowania O(N·M)
-  // przy każdym renderze listy. Budżety z hooka useBudgets są już zawężone do
-  // bieżącego okresu, więc dopuszczamy też roczne (miesiac = null).
-  const budgetByCategory = useMemo(() => {
-    const map = new Map();
-    (budgets || []).forEach((b) => {
-      if (currentPeriod && b.zakres !== 'yearly' && b.miesiac != null) {
-        if (Number(b.miesiac) !== Number(currentPeriod.month) ||
-            Number(b.rok) !== Number(currentPeriod.year)) {
-          return;
-        }
-      }
-      if (!map.has(b.kategoria)) map.set(b.kategoria, b);
-    });
-    return map;
-  }, [budgets, currentPeriod]);
+  const budgetByCategory = useMemo(() => budzetyKategorii(budgets, currentPeriod), [budgets, currentPeriod]);
 
   // ---- Stan pusty ----
   if (pieData.length === 0) {
@@ -358,10 +344,7 @@ export default function CategoryCharts({
         <div className="mt-6 space-y-2">
           {pieData.map((item, index) => {
             const budgetForCat = budgetByCategory.get(item.name);
-            const rawLimit = budgetForCat ? Number(budgetForCat.limit) : null;
-            // Tylko dodatni limit pozwala policzyć sensowny procent (chroni
-            // przed dzieleniem przez 0 / NaN / Infinity).
-            const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : null;
+            const limit = limitBudzetu(budgetForCat);
             const ratio = limit !== null ? item.value / limit : null;
             const percent = ratio !== null ? Math.min(ratio, 1) : null;
             const zrodlo = budgetForCat ? budgetForCat.zrodlo : null;
