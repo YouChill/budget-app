@@ -11,7 +11,7 @@ const czytaj = () => {
   }
 };
 
-/** Id modułów zwiniętych w nawigacji (zapamiętane na urządzeniu) i przełącznik. */
+/** Wspólne dla obu pasków, więc wołane raz, w Aplikacja.jsx. Id modułów zwiniętych w nawigacji (zapamiętane na urządzeniu) i przełącznik. */
 export function useZwinieteModuly() {
   const [zwiniete, setZwiniete] = useState(czytaj);
   const przelacz = (id) => {

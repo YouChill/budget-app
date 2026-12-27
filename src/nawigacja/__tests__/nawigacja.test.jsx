@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from 'react-router';
 import PasekBoczny from '../PasekBoczny';
 import PasekDolny from '../PasekDolny';
 import { useZwinietyPasek } from '../useZwinietyPasek';
+import { useZwinieteModuly } from '../useZwinieteModuly';
 import { NAWIGACJA, POZYCJE, PRZENIESIONE, USTAWIENIA, adresPozycji, czytajMiesiac, czytajRok, pozycjaDlaAdresu } from '../konfiguracja';
 
 const okresy = { miesiac: { month: 3, year: 2026 }, rok: 2025 };
@@ -17,7 +18,11 @@ const Zwijany = (props) => {
 
 const renderuj = (Komponent, props = {}) => {
   const wszystkie = { user: { email: 'a@test' }, onLogout: vi.fn(), isOffline: false, kolejkaLiczba: 5, aktywnaId: 'miesiac', okresy, ...props };
-  render(<MemoryRouter><Komponent {...wszystkie} /><Adres /></MemoryRouter>);
+  const ZModulami = () => {
+    const [zwinieteModuly, onZwinModul] = useZwinieteModuly();
+    return <Komponent {...wszystkie} zwinieteModuly={zwinieteModuly} onZwinModul={onZwinModul} />;
+  };
+  render(<MemoryRouter><ZModulami /><Adres /></MemoryRouter>);
   return wszystkie;
 };
 
@@ -74,6 +79,12 @@ describe('PasekBoczny', () => {
     expect(nav().getByRole('link', { name: 'Zużycie' })).toBeInTheDocument();
     const zwiniete = nav().getByRole('button', { name: 'Finanse (do rozliczenia: 5)' });
     expect(zwiniete).toHaveAttribute('aria-expanded', 'false');
+    expect(zwiniete).toHaveAttribute('aria-current', 'true'); // w środku jest otwarty widok
+    const prad = nav().getByRole('button', { name: 'Prąd' });
+    await user.click(prad);
+    expect(prad).toHaveAccessibleName('Prąd'); // licznik tylko tam, gdzie jest kolejka
+    expect(prad).not.toHaveAttribute('aria-current');
+    await user.click(prad);
     cleanup();
 
     renderuj(Zwijany);
@@ -84,6 +95,19 @@ describe('PasekBoczny', () => {
     await user.click(screen.getByRole('button', { name: 'Rozwiń pasek' }));
     await user.click(nav().getByRole('button', { name: /^Finanse/ }));
     expect(nav().getByRole('link', { name: 'Budżety' })).toBeInTheDocument();
+  });
+
+  it('zwinięty moduł bez sieci nie pokazuje licznika', async () => {
+    localStorage.setItem('nawigacja_zwiniete_moduly', '["wydatki"]');
+    renderuj(Zwijany, { isOffline: true });
+    expect(nav().getByRole('button', { name: 'Finanse' })).toHaveAttribute('aria-expanded', 'false');
+    expect(nav().queryByText('5')).not.toBeInTheDocument();
+  });
+
+  it.each(['{zły', '"wydatki"', 'null', '{"a":1}'])('uszkodzony zapis %s: wszystko rozwinięte', (zapis) => {
+    localStorage.setItem('nawigacja_zwiniete_moduly', zapis);
+    renderuj(Zwijany);
+    expect(nav().getByRole('button', { name: 'Finanse' })).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('zwinięcie zostawia nazwy i licznik, stan jest zapamiętany', async () => {

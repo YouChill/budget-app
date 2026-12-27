@@ -6,7 +6,6 @@ import { Icons } from '../components/Icons';
 import { NAWIGACJA, USTAWIENIA, adresPozycji } from './konfiguracja';
 import PozycjaNawigacji, { Plakietka } from './PozycjaNawigacji';
 import SekcjaModulu from './SekcjaModulu';
-import { useZwinieteModuly } from './useZwinieteModuly';
 import Ikona from './ikony';
 
 const W_MENU = new Set([...NAWIGACJA.wiecej.flatMap(m => m.pozycje), USTAWIENIA].map(p => p.id));
@@ -42,9 +41,8 @@ function Skrot({ pozycja, adres, aktywna, niedostepny }) {
 }
 
 // Dolny pasek (< 1024 px): 4 najczęstsze widoki i „Więcej" z resztą.
-export default function PasekDolny({ user, onLogout, isOffline, kolejkaLiczba, aktywnaId, okresy }) {
+export default function PasekDolny({ user, onLogout, isOffline, kolejkaLiczba, aktywnaId, okresy, zwinieteModuly, onZwinModul }) {
   const [otwarte, setOtwarte] = useState(false);
-  const [zwinieteModuly, przelaczModul] = useZwinieteModuly();
   const navigate = useNavigate();
   const liczba = isOffline ? null : kolejkaLiczba;
   const zamknij = () => setOtwarte(false);
@@ -133,7 +131,7 @@ export default function PasekDolny({ user, onLogout, isOffline, kolejkaLiczba, a
                   idListy={`wiecej-${modul.id}`}
                   poziom="h3"
                   zwinieta={zwinieteModuly.includes(modul.id)}
-                  onZwin={przelaczModul}
+                  onZwin={onZwinModul}
                   aktywnaId={aktywnaId}
                   liczba={liczba}
                 >

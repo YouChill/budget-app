@@ -2,13 +2,11 @@ import { Icons } from '../components/Icons';
 import { NAWIGACJA, PULPIT, USTAWIENIA, adresPozycji } from './konfiguracja';
 import PozycjaNawigacji from './PozycjaNawigacji';
 import SekcjaModulu from './SekcjaModulu';
-import { useZwinieteModuly } from './useZwinieteModuly';
 import Ikona from './ikony';
 
 // Stały lewy pasek (≥ 1024 px): moduły z widokami, ustawienia i konto.
 // Zwinięty pokazuje same ikony — z licznikiem i podpowiedzią.
-export default function PasekBoczny({ user, onLogout, isOffline, kolejkaLiczba, aktywnaId, okresy, zwiniety, onZwin }) {
-  const [zwinieteModuly, przelaczModul] = useZwinieteModuly();
+export default function PasekBoczny({ user, onLogout, isOffline, kolejkaLiczba, aktywnaId, okresy, zwiniety, onZwin, zwinieteModuly, onZwinModul }) {
   const wiersz = (pozycja) => (
     <li key={pozycja.id}>
       <PozycjaNawigacji
@@ -54,7 +52,7 @@ export default function PasekBoczny({ user, onLogout, isOffline, kolejkaLiczba, 
             idListy={`modul-${modul.id}`}
             poziom="h2"
             zwinieta={zwinieteModuly.includes(modul.id)}
-            onZwin={przelaczModul}
+            onZwin={onZwinModul}
             aktywnaId={aktywnaId}
             liczba={isOffline ? null : kolejkaLiczba}
           >

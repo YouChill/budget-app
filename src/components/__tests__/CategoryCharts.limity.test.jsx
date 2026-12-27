@@ -22,3 +22,9 @@ it('wspólny limit obok limitu osoby jest podpisany', () => {
   expect(wiersz([limit('Osoba B', 200), limit('', 1000)]))
     .toBe('Jedzenie400 złWszyscy: 400 zł,40% z 1000 złOsoba B: 100 zł,50% z 200 zł');
 });
+
+it('skąd jest limit: roczny albo miesięczny zamiast rocznego', () => {
+  const roczny = { ...limit('Osoba A', 1000), zakres: 'yearly', miesiac: null, zrodlo: 'yearly' };
+  expect(wiersz([roczny, { ...limit('Osoba B', 200), rocznyLimit: 300 }]))
+    .toBe('Jedzenie400 złOsoba A: 300 zł,30% z 1000 zł(roczny)Osoba B: 100 zł,50% z 200 zł(nadpisany, roczny: 300 zł)');
+});

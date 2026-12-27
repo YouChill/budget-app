@@ -15,6 +15,7 @@ export default function SekcjaModulu({ modul, idListy, poziom: Naglowek, zwiniet
           onClick={() => onZwin(id)}
           aria-expanded={!zwinieta}
           aria-controls={idListy}
+          aria-current={aktywna || undefined}
           aria-label={czeka > 0 ? `${etykieta} (do rozliczenia: ${czeka})` : undefined}
           className={`w-full min-h-11 lg:min-h-9 px-3 flex items-center gap-2 rounded-xl text-xs font-semibold uppercase tracking-wide hover:bg-gray-100 transition-colors ${aktywna ? 'text-indigo-700' : 'text-gray-500'}`}
         >

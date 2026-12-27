@@ -209,6 +209,18 @@ describe('App — adresy i historia', () => {
     expect(dolny().getByRole('link', { name: 'Energia' })).toHaveAttribute('aria-current', 'page');
   });
 
+  it('moduł zwinięty w lewym pasku jest zwinięty także w „Więcej"', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByText('Transakcje (3)');
+    await user.click(pasek().getByRole('button', { name: 'Finanse' }));
+    await user.click(dolny().getByRole('button', { name: /^Więcej/ }));
+    const menu = within(screen.getByRole('dialog', { name: 'Więcej' }));
+    expect(menu.getByRole('button', { name: 'Finanse' })).toHaveAttribute('aria-expanded', 'false');
+    await user.click(menu.getByRole('button', { name: 'Prąd' }));
+    expect(JSON.parse(localStorage.getItem('nawigacja_zwiniete_moduly'))).toEqual(['wydatki', 'prad']);
+  });
+
   it('rok z adresu; niepoprawny → bieżący rok', async () => {
     renderApp('/wydatki/rok/2024');
     expect(await screen.findByText('podsumowanie 2024')).toBeInTheDocument();
