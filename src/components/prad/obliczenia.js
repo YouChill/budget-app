@@ -30,6 +30,26 @@ export function ciagMiesiecy(miesieczne) {
   return ciag;
 }
 
+/**
+ * Ostatni miesiąc z kompletem odczytów licznika albo null. `rokTemu`: pobór tego
+ * samego miesiąca rok wcześniej, tylko gdy też był pełny. Pompa ma własne źródło,
+ * więc w pełnym miesiącu może jej brakować dni (`pompaNiepelna`).
+ */
+export function ostatniPelnyMiesiac(miesieczne) {
+  const pelne = miesieczne.filter(pelnyMiesiac);
+  const m = pelne.at(-1);
+  if (!m) return null;
+  const rokWczesniej = `${Number(m.miesiac.slice(0, 4)) - 1}${m.miesiac.slice(4)}`;
+  const przed = pelne.find(p => p.miesiac === rokWczesniej);
+  const pompa = sumaZnanych([m.ogrzewanie_kwh, m.cwu_kwh]);
+  const dniPompy = Math.min(m.dni_ogrzewanie ?? 0, m.dni_cwu ?? 0);
+  return {
+    miesiac: m.miesiac, pobor: poborMiesiaca(m), oddanie: oddanieMiesiaca(m), pompa,
+    dniPompy, dniMiesiaca: m.dni_miesiaca, pompaNiepelna: pompa !== null && dniPompy < m.dni_miesiaca,
+    rokTemu: przed ? poborMiesiaca(przed) : null,
+  };
+}
+
 const DZIEN = 864e5;
 const naCzas = (data) => Date.parse(`${data}T00:00:00Z`);
 const naDate = (czas) => new Date(czas).toISOString().slice(0, 10);
@@ -37,6 +57,10 @@ export const dodajDni = (data, ile) => naDate(naCzas(data) + ile * DZIEN);
 export const ileDni = (od, doDnia) => Math.round((naCzas(doDnia) - naCzas(od)) / DZIEN);
 export const koniecMiesiaca = (miesiac) =>
   naDate(Date.UTC(Number(miesiac.slice(0, 4)), Number(miesiac.slice(5, 7)), 0));
+
+export const NIESWIEZE_DNI = 14;
+/** Źródło z getStanDanych bez danych albo z ostatnimi sprzed ponad NIESWIEZE_DNI. */
+export const nieswieze = (zrodlo, dzis) => !zrodlo.do || ileDni(zrodlo.do, dzis) > NIESWIEZE_DNI;
 
 /** IRR (ułamek, 0.08 = 8%) z przepływów rocznych; null, gdy nie istnieje. */
 export function irr(przeplywy) {
@@ -92,7 +116,7 @@ export function miesiaceBezFaktury(okresy, rok, dzis) {
 }
 
 /**
- * Stan inwestycji do nagłówka pulpitu:
+ * Stan inwestycji do nagłówka podsumowania:
  *   'zwrocona' – rok zwrotu ma pełne dane albo wyliczona data już minęła,
  *   'przed'    – data zwrotu dopiero nadejdzie,
  *   'poza'     – zwrotu nie ma do końca horyzontu,

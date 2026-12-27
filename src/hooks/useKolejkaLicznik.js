@@ -16,7 +16,7 @@ const iso = (rok, miesiac, dzien) =>
  */
 export function useKolejkaLicznik({ month, year, enabled = true }) {
   const klucz = `${year}-${month}`;
-  const { dane, ostatnie, blad, refresh } = useDaneOkresu({
+  const { dane, ostatnie, isLoading, blad, refresh } = useDaneOkresu({
     klucz,
     pobierz: async () => {
       const ostatni = new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -35,5 +35,5 @@ export function useKolejkaLicznik({ month, year, enabled = true }) {
   if (dane && miesiace[klucz] !== dane.wMiesiacu) setMiesiace({ ...miesiace, [klucz]: dane.wMiesiacu });
 
   // Licznik całej kolejki nie zależy od miesiąca, więc nie znika przy zmianie.
-  return { wszystkie: ostatnie?.wszystkie ?? null, wMiesiacu: (dane ? dane.wMiesiacu : miesiace[klucz]) ?? null, blad, refresh };
+  return { wszystkie: ostatnie?.wszystkie ?? null, wMiesiacu: (dane ? dane.wMiesiacu : miesiace[klucz]) ?? null, isLoading, blad, refresh };
 }

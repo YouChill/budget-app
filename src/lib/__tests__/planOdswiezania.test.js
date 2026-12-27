@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { utworzPlan } from '../planOdswiezania';
-import { TABELE } from '../zmianyDanych';
+import { WSZYSTKO } from '../zmianyDanych';
 
 let oglos, wolno, plan;
 beforeEach(() => {
@@ -42,7 +42,7 @@ describe('wszystko', () => {
     vi.advanceTimersByTime(60_000);
     for (let i = 0; i < 3; i++) plan.wszystko();
     vi.advanceTimersByTime(100);
-    expect(oglos.mock.calls).toEqual([[TABELE]]);
+    expect(oglos.mock.calls).toEqual([[WSZYSTKO]]);
     plan.wszystko();
     vi.advanceTimersByTime(9_999);
     expect(oglos).toHaveBeenCalledTimes(1);
@@ -77,7 +77,7 @@ describe('wszystko', () => {
     vi.advanceTimersByTime(9_500);
     plan.zmiana('osoby');
     vi.advanceTimersByTime(100);
-    expect(oglos.mock.calls[1]).toEqual([TABELE]);
+    expect(oglos.mock.calls[1]).toEqual([WSZYSTKO]);
     vi.advanceTimersByTime(5_000);
     expect(oglos).toHaveBeenCalledTimes(2);
   });

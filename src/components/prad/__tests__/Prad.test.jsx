@@ -74,9 +74,9 @@ afterEach(async () => {
   await new Promise(r => setTimeout(r, 20));
 });
 
-describe('Pulpit', () => {
+describe('Podsumowanie', () => {
   it('kafelki pokazują wynik modelu zwrotu', async () => {
-    renderuj('prad-pulpit');
+    renderuj('prad-podsumowanie');
     expect(await kafelek('Zwrot inwestycji')).toBe('Zwrot inwestycjipaździernik 2030prognoza, po 9,8 roku');
     expect(await kafelek('Zostało do zwrotu')).toBe('Zostało do zwrotu36 800 złstan na koniec 2025');
     expect(await kafelek('IRR')).toBe('IRR6,7%rocznie, z prognozą do 2035');
@@ -85,7 +85,7 @@ describe('Pulpit', () => {
 
   it('data zwrotu minęła, rok zwrotu niepełny: „Zwróciła się" z prognozą i zysk', async () => {
     zModelem({ koszt: 31000 });
-    renderuj('prad-pulpit');
+    renderuj('prad-podsumowanie');
     expect(await kafelek('Zwrot inwestycji')).toMatch(/^Zwrot inwestycjiZwróciła się: lipiec 2026prognoza, po/);
     expect(await kafelek('Zysk po zwrocie')).toBe('Zysk po zwrocie3 480 złna koniec 2026, prognoza');
     expect(screen.queryByText('Zostało do zwrotu')).not.toBeInTheDocument();
@@ -93,36 +93,36 @@ describe('Pulpit', () => {
 
   it('rok zwrotu z pełnymi danymi: bez dopisku „prognoza"', async () => {
     zModelem({ koszt: 25000 });
-    renderuj('prad-pulpit');
+    renderuj('prad-podsumowanie');
     expect(await kafelek('Zwrot inwestycji')).toMatch(/Zwróciła się: wrzesień 2025po 4,7 roku$/);
   });
 
   it('brak zwrotu do horyzontu i luka w cenach nie udają daty ani zera', async () => {
     zModelem({ koszt: 900000 });
-    const { unmount } = renderuj('prad-pulpit');
+    const { unmount } = renderuj('prad-podsumowanie');
     expect(await kafelek('Zwrot inwestycji')).toContain('po 2035 roku');
     unmount();
     const { model, podsumowanie } = modelZwrotu();
     baza.wiersze.model_zwrotu = model.map(w => ({ ...w, oszczednosc: null, skumulowana: null, pozostalo: null }));
     baza.wiersze.model_zwrotu_podsumowanie = [{ ...podsumowanie, data_zwrotu: null, pozostalo: null, oszczednosc_roczna: null, przeplywy: [-1, null] }];
-    renderuj('prad-pulpit');
+    renderuj('prad-podsumowanie');
     expect(await kafelek('Zwrot inwestycji')).toContain('—brakuje ceny');
     for (const nazwa of ['Zostało do zwrotu', 'IRR', 'Oszczędność roczna']) expect(await kafelek(nazwa)).toContain(`${nazwa}—`);
   });
 
   it('nieświeże źródła przypominają o synchronizacji', async () => {
-    renderuj('prad-pulpit');
+    renderuj('prad-podsumowanie');
     expect(await screen.findByText(/Brak danych z ostatnich 14 dni: Pogoda\./)).toBeInTheDocument();
   });
 
   it('wejście na telefonie do widoków spoza dolnego paska', async () => {
-    renderuj('prad-pulpit');
+    renderuj('prad-podsumowanie');
     const nav = await screen.findByRole('navigation', { name: 'Pozostałe widoki modułu Prąd' });
-    expect(within(nav).getAllByRole('link').map(l => l.getAttribute('href'))).toEqual(['/prad/zuzycie', '/prad/pompa', '/prad/dziennik', '/prad/taryfy']);
+    expect(within(nav).getAllByRole('link').map(l => l.getAttribute('href'))).toEqual(['/prad/wydajnosc', '/prad/zuzycie', '/prad/pompa', '/prad/dziennik', '/prad/taryfy']);
   });
 
   it('bez sieci wejścia są wyszarzone i nie prowadzą nigdzie', async () => {
-    renderuj('prad-pulpit');
+    renderuj('prad-podsumowanie');
     await screen.findByRole('link', { name: 'Zużycie' });
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     act(() => { window.dispatchEvent(new Event('offline')); });
@@ -139,20 +139,20 @@ describe('Pulpit', () => {
       { id: 'f', typ: 'rozliczeniowa', okres_od: '2026-10-01', okres_do: '2026-10-31', kwota_brutto: 3000 },
       { id: 's', typ: 'rozliczeniowa', okres_od: '2026-09-01', okres_do: '2026-09-30', kwota_brutto: 1 },
     ];
-    renderuj('prad-pulpit');
+    renderuj('prad-podsumowanie');
     const karta = (await screen.findByRole('heading', { name: 'Ostatni rachunek' })).closest('section');
     expect(tekst(karta)).toBe('Ostatni rachunek01.10.2026 – 31.10.20261 999,50 zł');
   });
 
   it('niepełne lata sprzed ostatniego roku danych są podane przy kwocie', async () => {
     baza.wiersze.model_zwrotu_podsumowanie = [{ ...baza.wiersze.model_zwrotu_podsumowanie[0], lat_prognozy_w_historii: 2 }];
-    renderuj('prad-pulpit');
+    renderuj('prad-podsumowanie');
     expect(await kafelek('Zostało do zwrotu')).toContain('stan na koniec 2025, lata oszacowane: 2');
   });
 
   it('stan danych: źródło bez danych i przeterminowane w przypomnieniu, świeże nie', async () => {
     baza.wiersze.pompa_dzienna = [];
-    renderuj('prad-pulpit');
+    renderuj('prad-podsumowanie');
     expect(await screen.findByText(/Brak danych z ostatnich 14 dni: Aquarea, Pogoda\./)).toBeInTheDocument();
     expect(tekst(screen.getByText('brak danych').closest('li'))).toBe('Aquarea: brak danych');
   });
@@ -160,7 +160,7 @@ describe('Pulpit', () => {
   it('są odczyty, brak inwestycji: instrukcja zamiast kafelków, reszta działa', async () => {
     baza.wiersze.model_zwrotu = [];
     baza.wiersze.model_zwrotu_podsumowanie = [];
-    renderuj('prad-pulpit');
+    renderuj('prad-podsumowanie');
     expect(await screen.findByText(/Nie da się go policzyć bez kosztu inwestycji/)).toBeInTheDocument();
     expect(screen.getByText('Ostatni pełny miesiąc')).toBeInTheDocument();
   });
@@ -300,7 +300,7 @@ it('Wydajność: brak mocy instalacji to instrukcja, nie wykres', async () => {
   expect(screen.queryByText(/nasłonecznienie/)).not.toBeInTheDocument();
 });
 
-describe.each(['prad-pulpit', 'prad-zuzycie', 'prad-wydajnosc', 'prad-pompa'])('%s: stany', (widok) => {
+describe.each(['prad-podsumowanie', 'prad-zuzycie', 'prad-wydajnosc', 'prad-pompa'])('%s: stany', (widok) => {
   it('nowe gospodarstwo: instrukcja', async () => {
     baza.wiersze = {};
     renderuj(widok);

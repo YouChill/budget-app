@@ -1,4 +1,4 @@
-import { TABELE } from './zmianyDanych';
+import { WSZYSTKO } from './zmianyDanych';
 
 // Import i zatwierdzanie kolejki to setki zdarzeń: czekamy na chwilę ciszy,
 // ale przy długiej serii nie dłużej niż 2 s.
@@ -31,7 +31,7 @@ export function utworzPlan({ oglos, czyWolno }) {
     if (!czyWolno()) return;
     const teraz = Date.now();
     const calosc = terminWszystkiego <= teraz;
-    const tabele = calosc ? TABELE : [...zmienione];
+    const tabele = calosc ? WSZYSTKO : [...zmienione];
     zmienione.clear();
     pierwsza = null;
     terminZmian = Infinity;

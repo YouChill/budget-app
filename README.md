@@ -9,7 +9,8 @@ Aplikacja do śledzenia domowych wydatków i przychodów. Stworzona z myślą o 
 
 ## Funkcjonalności
 
-- **Dashboard** — podsumowanie miesiąca (przychody, wydatki, bilans)
+- **Pulpit** — strona startowa z jednym kafelkiem na obszar: wydatki bieżącego miesiąca z budżetem, operacje do rozliczenia, prąd
+- **Miesiąc** — podsumowanie miesiąca (przychody, wydatki, bilans)
 - **Dodawanie i edycja transakcji** — z kategorią, podkategorią, osobą i komentarzem; edycja zapisuje tylko pola zmienione od otwarcia formularza (typ, kategoria i podkategoria idą razem), więc zmiany różnych pól z dwóch urządzeń zostają obie, także z kolejki offline (`src/lib/zmianyTransakcji.js`)
 - **Nawigacja** — lewy pasek z modułami (zwijany do ikon), na telefonie dolny pasek z „Więcej”; każdy widok i okres ma swój adres
 - **Nawigacja miesięczna** — przeglądanie różnych miesięcy
@@ -206,6 +207,7 @@ budget-app/
 │   │   ├── YearlySummary.jsx    # Podsumowanie roczne z wykresami
 │   │   ├── CSVImport.jsx        # Import CSV (drag-and-drop + AI)
 │   │   ├── csvImport/           # Kroki importu CSV (plik → kolumny → kolejka)
+│   │   ├── pulpit/              # Strona startowa: kafelki obszarów
 │   │   ├── kolejka/             # Widok „Do rozliczenia” (kolejka importu)
 │   │   ├── settings/            # Panel ustawień (kategorie, osoby)
 │   │   ├── AppHeader.jsx        # Nagłówek widoku i nawigacja okresu
@@ -263,13 +265,18 @@ więc ponowiony „Zapisz” po zerwanym połączeniu nie robi duplikatu (#251, 
 
 | Adres | Widok |
 |---|---|
-| `/` i nieznane | przekierowanie do bieżącego miesiąca |
-| `/wydatki/miesiac/2026-12` | Miesiąc |
+| `/pulpit` | Pulpit; tu prowadzą też `/` (start aplikacji) i adresy nieznane |
+| `/wydatki/miesiac/2026-12` | Miesiąc; bez miesiąca albo z niepoprawnym: ostatnio oglądany |
 | `/wydatki/rok/2026` | Rok |
 | `/wydatki/do-rozliczenia`, `/wydatki/budzety`, `/wydatki/import` | Do rozliczenia, Budżety, Import CSV |
 | `/ustawienia` | kategorie i osoby |
-| `/prad/pulpit`, `/prad/wydajnosc`, `/prad/zuzycie`, `/prad/pompa`, `/prad/dziennik`, `/prad/taryfy` | moduł Prąd |
+| `/prad/podsumowanie`, `/prad/wydajnosc`, `/prad/zuzycie`, `/prad/pompa`, `/prad/dziennik`, `/prad/taryfy` | moduł Prąd (dawny `/prad/pulpit` przekierowuje do podsumowania) |
 
+- Nowy moduł dopisany do `MODULY` sam pojawia się w lewym pasku i w „Więcej”. Pozycje
+  z `zPodsumowania` są na telefonie w podsumowaniu modułu, a nie w „Więcej”.
+- Pulpit (`src/components/pulpit`): każdy obszar to osobny kafelek na wspólnym
+  `KafelekObszaru`, z własnym wczytywaniem i błędem. Wydatki są z tych samych danych co
+  Miesiąc. Bez sieci widać je tylko wtedy, gdy wczytały się przed jej utratą.
 - Zmiana miesiąca lub roku strzałkami podmienia adres, więc „wstecz” wraca do
   poprzedniego widoku. Otwarty modal „wstecz” zamyka (`src/lib/historiaModali.js`).
 - Wyjście z kolejki z niezatwierdzonymi zmianami blokuje `useBlocker`

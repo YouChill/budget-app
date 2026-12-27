@@ -3,9 +3,11 @@ import { Link, useNavigate } from 'react-router';
 import ModalShell from '../components/ModalShell';
 import { poZamknieciuModali } from '../lib/historiaModali';
 import { Icons } from '../components/Icons';
-import { NAWIGACJA, adresPozycji } from './konfiguracja';
+import { NAWIGACJA, USTAWIENIA, adresPozycji } from './konfiguracja';
 import PozycjaNawigacji, { Plakietka } from './PozycjaNawigacji';
 import Ikona from './ikony';
+
+const W_MENU = new Set([...NAWIGACJA.wiecej.flatMap(m => m.pozycje), USTAWIENIA].map(p => p.id));
 
 const KLASA = 'relative flex flex-col items-center justify-center gap-0.5 w-full min-h-14 text-[11px] font-medium transition-colors';
 const kolor = (aktywna) => (aktywna ? 'text-indigo-700' : 'text-gray-500 hover:text-gray-800');
@@ -60,6 +62,22 @@ export default function PasekDolny({ user, onLogout, isOffline, kolejkaLiczba, a
     poZamknieciuModali(() => onLogout());
   };
 
+  const wiersz = (pozycja) => {
+    const adres = adresPozycji(pozycja, okresy);
+    return (
+      <li key={pozycja.id}>
+        <PozycjaNawigacji
+          pozycja={pozycja}
+          adres={adres}
+          aktywna={pozycja.id === aktywnaId}
+          isOffline={isOffline}
+          liczba={kolejkaLiczba}
+          onClick={przejdz(adres)}
+        />
+      </li>
+    );
+  };
+
   return (
     <>
       <nav
@@ -83,7 +101,7 @@ export default function PasekDolny({ user, onLogout, isOffline, kolejkaLiczba, a
               aria-haspopup="dialog"
               aria-expanded={otwarte}
               aria-label={liczba > 0 ? `Więcej (do rozliczenia: ${liczba})` : 'Więcej'}
-              className={`${KLASA} ${kolor(NAWIGACJA.wiecej.some(p => p.id === aktywnaId))}`}
+              className={`${KLASA} ${kolor(W_MENU.has(aktywnaId))}`}
             >
               <span className="relative">
                 <Ikona nazwa="wiecej" />
@@ -105,23 +123,13 @@ export default function PasekDolny({ user, onLogout, isOffline, kolejkaLiczba, a
           </div>
           <div className="overflow-y-auto p-3">
             <nav aria-label="Pozostałe widoki">
-              <ul className="space-y-1">
-                {NAWIGACJA.wiecej.map((pozycja) => {
-                  const adres = adresPozycji(pozycja, okresy);
-                  return (
-                    <li key={pozycja.id}>
-                      <PozycjaNawigacji
-                        pozycja={pozycja}
-                        adres={adres}
-                        aktywna={pozycja.id === aktywnaId}
-                        isOffline={isOffline}
-                        liczba={kolejkaLiczba}
-                        onClick={przejdz(adres)}
-                      />
-                    </li>
-                  );
-                })}
-              </ul>
+              {NAWIGACJA.wiecej.map(({ id, etykieta, pozycje }) => (
+                <div key={id} className="pb-2">
+                  <h3 id={`wiecej-${id}`} className="px-3 pb-1 text-xs font-semibold uppercase tracking-wide text-gray-500">{etykieta}</h3>
+                  <ul aria-labelledby={`wiecej-${id}`} className="space-y-1">{pozycje.map(wiersz)}</ul>
+                </div>
+              ))}
+              <ul className="border-t border-gray-100 pt-2">{wiersz(USTAWIENIA)}</ul>
             </nav>
             <section aria-label="Konto" className="mt-3 border-t border-gray-100 pt-3 flex items-center gap-3 px-3">
               <span className="text-indigo-600"><Icons.User /></span>

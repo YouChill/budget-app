@@ -1,5 +1,5 @@
 import { Icons } from '../components/Icons';
-import { NAWIGACJA, USTAWIENIA, adresPozycji } from './konfiguracja';
+import { NAWIGACJA, PULPIT, USTAWIENIA, adresPozycji } from './konfiguracja';
 import PozycjaNawigacji from './PozycjaNawigacji';
 import Ikona from './ikony';
 
@@ -40,8 +40,9 @@ export default function PasekBoczny({ user, onLogout, isOffline, kolejkaLiczba, 
       </div>
 
       <nav id="nawigacja-glowna" aria-label="Główna nawigacja" className="flex-1 overflow-y-auto px-3 pb-3 flex flex-col">
+        <ul className="pb-3">{wiersz(PULPIT)}</ul>
         {NAWIGACJA.moduly.map(({ id, etykieta, pozycje }) => (
-          <div key={id} className={zwiniety ? 'border-t border-gray-200 py-2 first:border-t-0' : 'pb-4'}>
+          <div key={id} className={zwiniety ? 'border-t border-gray-200 py-2' : 'pb-4'}>
             <h2 id={`modul-${id}`} className={zwiniety ? 'sr-only' : 'px-3 pb-1 text-xs font-semibold uppercase tracking-wide text-gray-500'}>
               {etykieta}
             </h2>
