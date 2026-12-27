@@ -20,6 +20,9 @@ const MONTH_NAMES = [
   'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień'
 ];
 
+// Kategoria może mieć kilka limitów, więc sama nazwa nie mówi, który to.
+const czyj = (budzet) => budzet.osoba || 'Wszyscy';
+
 export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = [] }) {
   const expenseCats = Object.keys(kategorie['Wydatek'] || {});
   const { addToast } = useToast();
@@ -379,7 +382,7 @@ export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = 
                             onClick={() => handleLoadExisting(entry.yearly)}
                             className="rounded-lg p-2.5 text-gray-400 hover:bg-indigo-100 hover:text-indigo-600 transition-all"
                             title="Edytuj"
-                            aria-label={`Edytuj budżet roczny ${entry.kategoria}`}
+                            aria-label={`Edytuj budżet roczny ${entry.kategoria} (${czyj(entry)})`}
                           >
                             <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
                           </button>
@@ -387,7 +390,7 @@ export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = 
                             onClick={() => handleDelete(entry.yearly)}
                             className="rounded-lg p-2.5 text-gray-400 hover:bg-rose-100 hover:text-rose-600 transition-all"
                             title="Usuń"
-                            aria-label={`Usuń budżet roczny ${entry.kategoria}`}
+                            aria-label={`Usuń budżet roczny ${entry.kategoria} (${czyj(entry)})`}
                           >
                             <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
                           </button>
@@ -416,7 +419,7 @@ export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = 
                             onClick={() => handleLoadExisting(mb)}
                             className="rounded-lg p-2.5 text-gray-400 hover:bg-indigo-100 hover:text-indigo-600 transition-all"
                             title="Edytuj"
-                            aria-label={`Edytuj budżet ${entry.kategoria} — ${MONTH_NAMES[mb.miesiac]}`}
+                            aria-label={`Edytuj budżet ${entry.kategoria} (${czyj(entry)}) — ${MONTH_NAMES[mb.miesiac]}`}
                           >
                             <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
                           </button>
@@ -424,7 +427,7 @@ export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = 
                             onClick={() => handleDelete(mb)}
                             className="rounded-lg p-2.5 text-gray-400 hover:bg-rose-100 hover:text-rose-600 transition-all"
                             title="Usuń"
-                            aria-label={`Usuń budżet ${entry.kategoria} — ${MONTH_NAMES[mb.miesiac]}`}
+                            aria-label={`Usuń budżet ${entry.kategoria} (${czyj(entry)}) — ${MONTH_NAMES[mb.miesiac]}`}
                           >
                             <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
                           </button>
@@ -455,7 +458,7 @@ export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = 
       {confirmDelete && (
         <ConfirmDialog
           title="Usunąć budżet?"
-          message={`Czy na pewno chcesz usunąć budżet ${confirmDelete.zakres === 'yearly' ? 'roczny' : 'miesięczny'} dla "${confirmDelete.kategoria}"?`}
+          message={`Czy na pewno chcesz usunąć budżet ${confirmDelete.zakres === 'yearly' ? 'roczny' : 'miesięczny'} dla "${confirmDelete.kategoria}" (${czyj(confirmDelete)})?`}
           onConfirm={() => {
             const budget = confirmDelete;
             setConfirmDelete(null);

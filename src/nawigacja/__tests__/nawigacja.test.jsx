@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router';
 import PasekBoczny from '../PasekBoczny';
 import PasekDolny from '../PasekDolny';
 import { useZwinietyPasek } from '../useZwinietyPasek';
+import { useZwinieteModuly } from '../useZwinieteModuly';
 import { NAWIGACJA, POZYCJE, PRZENIESIONE, USTAWIENIA, adresPozycji, czytajMiesiac, czytajRok, pozycjaDlaAdresu } from '../konfiguracja';
 
 const okresy = { miesiac: { month: 3, year: 2026 }, rok: 2025 };
@@ -17,7 +18,11 @@ const Zwijany = (props) => {
 
 const renderuj = (Komponent, props = {}) => {
   const wszystkie = { user: { email: 'a@test' }, onLogout: vi.fn(), isOffline: false, kolejkaLiczba: 5, aktywnaId: 'miesiac', okresy, ...props };
-  render(<MemoryRouter><Komponent {...wszystkie} /><Adres /></MemoryRouter>);
+  const ZModulami = () => {
+    const [zwinieteModuly, onZwinModul] = useZwinieteModuly();
+    return <Komponent {...wszystkie} zwinieteModuly={zwinieteModuly} onZwinModul={onZwinModul} />;
+  };
+  render(<MemoryRouter><ZModulami /><Adres /></MemoryRouter>);
   return wszystkie;
 };
 
@@ -62,6 +67,47 @@ describe('PasekBoczny', () => {
       'Podsumowanie', 'Wydajność', 'Zużycie', 'Pompa ciepła', 'Dziennik ustawień', 'Taryfy i faktury', 'Ustawienia',
     ]);
     expect(nav().getAllByRole('link', { current: 'page' })).toEqual([nav().getByRole('link', { name: 'Budżety' })]);
+  });
+
+  it('moduł zwija się po kliknięciu nagłówka, a stan jest zapamiętany', async () => {
+    const user = userEvent.setup();
+    renderuj(Zwijany, { aktywnaId: 'budzety' });
+    const finanse = nav().getByRole('button', { name: 'Finanse' });
+    expect(finanse).toHaveAttribute('aria-expanded', 'true');
+    await user.click(finanse);
+    expect(nav().queryByRole('link', { name: 'Budżety' })).not.toBeInTheDocument();
+    expect(nav().getByRole('link', { name: 'Zużycie' })).toBeInTheDocument();
+    const zwiniete = nav().getByRole('button', { name: 'Finanse (do rozliczenia: 5)' });
+    expect(zwiniete).toHaveAttribute('aria-expanded', 'false');
+    expect(zwiniete).toHaveAttribute('aria-current', 'true'); // w środku jest otwarty widok
+    const prad = nav().getByRole('button', { name: 'Prąd' });
+    await user.click(prad);
+    expect(prad).toHaveAccessibleName('Prąd'); // licznik tylko tam, gdzie jest kolejka
+    expect(prad).not.toHaveAttribute('aria-current');
+    await user.click(prad);
+    cleanup();
+
+    renderuj(Zwijany);
+    expect(nav().queryByRole('link', { name: 'Budżety' })).not.toBeInTheDocument();
+    // Pasek zwinięty do ikon nie ma nagłówków, więc pokazuje wszystko.
+    await user.click(screen.getByRole('button', { name: 'Zwiń pasek' }));
+    expect(nav().getByRole('link', { name: 'Budżety' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Rozwiń pasek' }));
+    await user.click(nav().getByRole('button', { name: /^Finanse/ }));
+    expect(nav().getByRole('link', { name: 'Budżety' })).toBeInTheDocument();
+  });
+
+  it('zwinięty moduł bez sieci nie pokazuje licznika', async () => {
+    localStorage.setItem('nawigacja_zwiniete_moduly', '["wydatki"]');
+    renderuj(Zwijany, { isOffline: true });
+    expect(nav().getByRole('button', { name: 'Finanse' })).toHaveAttribute('aria-expanded', 'false');
+    expect(nav().queryByText('5')).not.toBeInTheDocument();
+  });
+
+  it.each(['{zły', '"wydatki"', 'null', '{"a":1}'])('uszkodzony zapis %s: wszystko rozwinięte', (zapis) => {
+    localStorage.setItem('nawigacja_zwiniete_moduly', zapis);
+    renderuj(Zwijany);
+    expect(nav().getByRole('button', { name: 'Finanse' })).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('zwinięcie zostawia nazwy i licznik, stan jest zapamiętany', async () => {
@@ -123,13 +169,22 @@ describe('PasekDolny', () => {
     const menu = screen.getByRole('dialog', { name: 'Więcej' });
     expect(within(menu).getByRole('link', { current: 'page' })).toHaveTextContent('Ustawienia');
     expect(within(menu).getByText('a@test')).toBeInTheDocument();
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 12; i++) {
       await user.tab();
       expect(menu).toContainElement(document.activeElement);
     }
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(wiecej).toHaveFocus();
+  });
+
+  it('moduły w menu też się zwijają, menu zostaje otwarte', async () => {
+    const user = userEvent.setup();
+    renderuj(PasekDolny);
+    await user.click(screen.getByRole('button', { name: /^Więcej/ }));
+    const menu = within(screen.getByRole('dialog'));
+    await user.click(menu.getByRole('button', { name: 'Finanse' }));
+    expect(nazwy(menu)).toEqual(['Wydajność', 'Ustawienia']);
   });
 
   it('wybór pozycji zamyka menu i zmienia widok', async () => {

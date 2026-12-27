@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { wykorzystanieBudzetow } from '../utils/budzety';
+import { limityMiesiaca, wykorzystanieBudzetow } from '../utils/budzety';
 
 const okres = { month: 12, year: 2026 };
 const tx = (kategoria, kwota, typ = 'Wydatek') => ({ kategoria, kwota, typ });
@@ -20,5 +20,21 @@ describe('wykorzystanieBudzetow', () => {
   it('bez limitów nie ma wykorzystania', () => {
     expect(wykorzystanieBudzetow([tx('Jedzenie', 10)], [], okres)).toBeNull();
     expect(wykorzystanieBudzetow([tx('Jedzenie', 10)], [mies('Jedzenie', 0)], okres)).toBeNull();
+  });
+});
+
+describe('limity osób', () => {
+  const kto = (osoba, wpis) => ({ ...wpis, osoba });
+  const transakcje = [kto('A', tx('Jedzenie', 300)), kto('B', tx('Jedzenie', 100)), kto(null, tx('Jedzenie', 50))];
+
+  it('każda osoba ma swój limit i tylko swoje wydatki, „Wszyscy" wszystkie', () => {
+    const budzety = [kto('B', mies('Jedzenie', 200)), kto('A', mies('Jedzenie', 300)), kto('', mies('Jedzenie', 1000))];
+    expect(limityMiesiaca(transakcje, budzety, okres).map(l => [l.osoba, l.wydano, l.limit])).toEqual([['', 450, 1000], ['A', 300, 300], ['B', 100, 200]]);
+    expect(wykorzystanieBudzetow(transakcje, budzety, okres)).toEqual({ wydano: 450, limit: 1000, przekroczone: ['Jedzenie (A)'] });
+  });
+
+  it('bez limitu dla wszystkich sumują się limity osób', () => {
+    const budzety = [kto('A', mies('Jedzenie', 400)), kto('B', mies('Jedzenie', 200)), mies('Transport', 100)];
+    expect(wykorzystanieBudzetow(transakcje, budzety, okres)).toEqual({ wydano: 400, limit: 700, przekroczone: [] });
   });
 });

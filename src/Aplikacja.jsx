@@ -52,6 +52,7 @@ import PasekDolny from './nawigacja/PasekDolny';
 import TylkoOnline from './nawigacja/TylkoOnline';
 import { leniwy } from './nawigacja/leniwy';
 import { useZwinietyPasek } from './nawigacja/useZwinietyPasek';
+import { useZwinieteModuly } from './nawigacja/useZwinieteModuly';
 
 // Ciężkie widoki (recharts, papaparse, parsery bankowe) w osobnych chunkach —
 // ekran logowania i lista transakcji ładują się bez nich. Service worker
@@ -148,6 +149,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   const przejdzDo = (id) => navigate(adresPozycji(POZYCJA[id], okresy));
 
   const [zwiniety, przelaczPasek] = useZwinietyPasek();
+  const [zwinieteModuly, przelaczModul] = useZwinieteModuly();
   const [showForm, setShowForm] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
@@ -465,7 +467,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     </TylkoOnline>
   );
 
-  const nawigacja = { user, onLogout: wyloguj, isOffline, kolejkaLiczba: kolejka.wszystkie, aktywnaId: widok?.id, okresy };
+  const nawigacja = { user, onLogout: wyloguj, isOffline, kolejkaLiczba: kolejka.wszystkie, aktywnaId: widok?.id, okresy, zwinieteModuly, onZwinModul: przelaczModul };
   // Jedno okno dla zmiany widoku i wylogowania. Przy zablokowanej nawigacji
   // historię przestawia router, więc okno nie dokłada wtedy własnego wpisu.
   // Skok o kilka wpisów wstecz przy pytaniu o wylogowanie zatrzymuje blokada,

@@ -12,7 +12,7 @@ Aplikacja do śledzenia domowych wydatków i przychodów. Stworzona z myślą o 
 - **Pulpit** — strona startowa z jednym kafelkiem na obszar: wydatki bieżącego miesiąca z budżetem, operacje do rozliczenia, prąd
 - **Miesiąc** — podsumowanie miesiąca (przychody, wydatki, bilans)
 - **Dodawanie i edycja transakcji** — z kategorią, podkategorią, osobą i komentarzem; edycja zapisuje tylko pola zmienione od otwarcia formularza (typ, kategoria i podkategoria idą razem), więc zmiany różnych pól z dwóch urządzeń zostają obie, także z kolejki offline (`src/lib/zmianyTransakcji.js`)
-- **Nawigacja** — lewy pasek z modułami (zwijany do ikon), na telefonie dolny pasek z „Więcej”; każdy widok i okres ma swój adres
+- **Nawigacja** — lewy pasek z modułami (zwijany do ikon; każdy moduł zwija się też osobno po kliknięciu nagłówka), na telefonie dolny pasek z „Więcej”; każdy widok i okres ma swój adres
 - **Nawigacja miesięczna** — przeglądanie różnych miesięcy
 - **Usuwanie transakcji** — swipe na mobile lub przycisk
 - **Wieloosobowe** — oznaczanie kto wprowadził transakcję
@@ -21,7 +21,7 @@ Aplikacja do śledzenia domowych wydatków i przychodów. Stworzona z myślą o 
 - **Real-time sync** — automatyczna aktualizacja danych między urządzeniami w czasie rzeczywistym
 - **Wykresy** — wykresy kołowe i słupkowe wydatków wg kategorii (Recharts)
 - **Import CSV z AI** — wyciąg trafia do kolejki „Do rozliczenia”, a kategorie (reguły, słownik, AI na pgvector, parowanie z fakturami) przypisujesz później, z dowolnego urządzenia
-- **Budżety** — ustawianie miesięcznych limitów wydatków wg kategorii (z powtarzalnością roczną/miesięczną)
+- **Budżety** — ustawianie miesięcznych limitów wydatków wg kategorii (z powtarzalnością roczną/miesięczną), dla wszystkich i osobno dla osób; limit osoby liczy tylko jej wydatki
 - **Podsumowanie roczne** — KPI roczne, wykresy miesięczne przychody vs wydatki, oszczędności skumulowane, porównanie rok do roku, podział wydatków na osoby
 - **Offline mode** — kolejka operacji offline z automatyczną synchronizacją po powrocie do sieci; pasek i lista niewysłanych zmian z powodem, ponowieniem i usuwaniem (aplikacja sama nie usuwa żadnej; wyjątek: edycja transakcji, której już nie ma, znika razem z czekającym za nią udanym usunięciem); po starcie bez sieci formularz używa kategorii i osób zapamiętanych na urządzeniu. Bez sieci aplikacja otwiera się jako ostatnio zalogowana osoba także po wygaśnięciu tokenu, bez limitu dni, dopóki ta osoba się nie wyloguje; niczego wtedy nie wysyła, a po powrocie sieci najpierw odświeża token (`src/lib/odswiezanieTokenu.js`). Zapis, który czekał na token i go nie dostał (awaria albo odrzucona sesja), trafia do niewysłanych zmian osoby, która go kliknęła
 - **REST API** — pełny CRUD (`/api/v1`) dla transakcji, kategorii, osób i budżetów z autoryzacją JWT i izolacją gospodarstw ([dokumentacja](./docs/API.md))
