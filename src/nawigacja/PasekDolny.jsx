@@ -5,6 +5,8 @@ import { poZamknieciuModali } from '../lib/historiaModali';
 import { Icons } from '../components/Icons';
 import { NAWIGACJA, USTAWIENIA, adresPozycji } from './konfiguracja';
 import PozycjaNawigacji, { Plakietka } from './PozycjaNawigacji';
+import SekcjaModulu from './SekcjaModulu';
+import { useZwinieteModuly } from './useZwinieteModuly';
 import Ikona from './ikony';
 
 const W_MENU = new Set([...NAWIGACJA.wiecej.flatMap(m => m.pozycje), USTAWIENIA].map(p => p.id));
@@ -42,6 +44,7 @@ function Skrot({ pozycja, adres, aktywna, niedostepny }) {
 // Dolny pasek (< 1024 px): 4 najczęstsze widoki i „Więcej" z resztą.
 export default function PasekDolny({ user, onLogout, isOffline, kolejkaLiczba, aktywnaId, okresy }) {
   const [otwarte, setOtwarte] = useState(false);
+  const [zwinieteModuly, przelaczModul] = useZwinieteModuly();
   const navigate = useNavigate();
   const liczba = isOffline ? null : kolejkaLiczba;
   const zamknij = () => setOtwarte(false);
@@ -123,11 +126,19 @@ export default function PasekDolny({ user, onLogout, isOffline, kolejkaLiczba, a
           </div>
           <div className="overflow-y-auto p-3">
             <nav aria-label="Pozostałe widoki">
-              {NAWIGACJA.wiecej.map(({ id, etykieta, pozycje }) => (
-                <div key={id} className="pb-2">
-                  <h3 id={`wiecej-${id}`} className="px-3 pb-1 text-xs font-semibold uppercase tracking-wide text-gray-500">{etykieta}</h3>
-                  <ul aria-labelledby={`wiecej-${id}`} className="space-y-1">{pozycje.map(wiersz)}</ul>
-                </div>
+              {NAWIGACJA.wiecej.map((modul) => (
+                <SekcjaModulu
+                  key={modul.id}
+                  modul={modul}
+                  idListy={`wiecej-${modul.id}`}
+                  poziom="h3"
+                  zwinieta={zwinieteModuly.includes(modul.id)}
+                  onZwin={przelaczModul}
+                  aktywnaId={aktywnaId}
+                  liczba={liczba}
+                >
+                  {modul.pozycje.map(wiersz)}
+                </SekcjaModulu>
               ))}
               <ul className="border-t border-gray-100 pt-2">{wiersz(USTAWIENIA)}</ul>
             </nav>

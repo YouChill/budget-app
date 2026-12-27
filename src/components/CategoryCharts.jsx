@@ -4,7 +4,7 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid
 } from 'recharts';
 import { formatOsKwot } from '../utils/format';
-import { budzetyKategorii, limitBudzetu } from '../utils/budzety';
+import { limityMiesiaca } from '../utils/budzety';
 
 // ============================================
 // PALETA KOLORÓW DLA KATEGORII
@@ -142,6 +142,38 @@ const ChartIcon = () => (
 );
 
 // ============================================
+// PASEK LIMITU (kategoria może mieć kilka: dla wszystkich i dla osób)
+// ============================================
+function PasekLimitu({ czyj, limit, wydano, zrodlo, rocznyLimit }) {
+  const ratio = wydano / limit;
+  const barColor = ratio >= 1 ? 'bg-rose-500' : ratio >= 0.8 ? 'bg-amber-400' : 'bg-emerald-400';
+  return (
+    <div className="mt-2">
+      <div className="w-full bg-gray-100 rounded-full h-2 overflow-hidden">
+        <div className={`${barColor} h-2`} style={{ width: `${Math.min(ratio * 100, 100)}%` }} />
+      </div>
+      <div className="flex items-center justify-between gap-2 text-xs text-gray-500 mt-1">
+        <div className="flex flex-wrap items-center gap-x-1.5">
+          {czyj && <span className="font-medium text-gray-700">{czyj}: {formatCurrency(wydano)},</span>}
+          <span>{Math.round(ratio * 100)}% z {formatCurrency(limit)}</span>
+          {zrodlo === 'monthly' && rocznyLimit !== null && (
+            <span className="text-amber-600">(nadpisany, roczny: {formatCurrency(rocznyLimit)})</span>
+          )}
+          {zrodlo === 'yearly' && (
+            <span className="text-purple-500">(roczny)</span>
+          )}
+        </div>
+        {ratio >= 1 ? (
+          <span className="shrink-0 text-rose-600 font-semibold">Przekroczono</span>
+        ) : ratio >= 0.8 ? (
+          <span className="shrink-0 text-amber-600 font-semibold">Blisko limitu</span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+// ============================================
 // GŁÓWNY KOMPONENT: CategoryCharts
 // ============================================
 // Props:
@@ -204,7 +236,7 @@ export default function CategoryCharts({
 
   const totalWydatki = pieData.reduce((s, d) => s + d.value, 0);
 
-  const budgetByCategory = useMemo(() => budzetyKategorii(budgets, currentPeriod), [budgets, currentPeriod]);
+  const limity = useMemo(() => limityMiesiaca(transakcje, budgets, currentPeriod), [transakcje, budgets, currentPeriod]);
 
   // ---- Stan pusty ----
   if (pieData.length === 0) {
@@ -343,18 +375,6 @@ export default function CategoryCharts({
         {/* ---- Szczegółowa lista kategorii ---- */}
         <div className="mt-6 space-y-2">
           {pieData.map((item, index) => {
-            const budgetForCat = budgetByCategory.get(item.name);
-            const limit = limitBudzetu(budgetForCat);
-            const ratio = limit !== null ? item.value / limit : null;
-            const percent = ratio !== null ? Math.min(ratio, 1) : null;
-            const zrodlo = budgetForCat ? budgetForCat.zrodlo : null;
-            const rocznyLimit = budgetForCat ? budgetForCat.rocznyLimit : null;
-            let barColor = 'bg-emerald-400';
-            if (percent !== null) {
-              if (percent >= 1) barColor = 'bg-rose-500';
-              else if (percent >= 0.8) barColor = 'bg-amber-400';
-            }
-
             const isSelected = selectedCategory === item.name;
             const rowStateClasses = isSelected
               ? 'bg-indigo-50 ring-1 ring-indigo-200'
@@ -389,29 +409,9 @@ export default function CategoryCharts({
                     <span className="text-sm text-gray-700 font-medium">{item.name}</span>
                     <span className="text-sm font-semibold text-gray-800">{formatCurrency(item.value)}</span>
                   </div>
-                  {limit !== null && (
-                    <div className="mt-2">
-                      <div className="w-full bg-gray-100 rounded-full h-2 overflow-hidden">
-                        <div className={`${barColor} h-2`} style={{ width: `${Math.min(ratio * 100, 100)}%` }} />
-                      </div>
-                      <div className="flex items-center justify-between text-xs text-gray-500 mt-1">
-                        <div className="flex items-center gap-1.5">
-                          <span>{Math.round(ratio * 100)}% z {formatCurrency(limit)}</span>
-                          {zrodlo === 'monthly' && rocznyLimit !== null && (
-                            <span className="text-amber-600">(nadpisany, roczny: {formatCurrency(rocznyLimit)})</span>
-                          )}
-                          {zrodlo === 'yearly' && (
-                            <span className="text-purple-500">(roczny)</span>
-                          )}
-                        </div>
-                        {ratio >= 1 ? (
-                          <span className="text-rose-600 font-semibold">Przekroczono</span>
-                        ) : ratio >= 0.8 ? (
-                          <span className="text-amber-600 font-semibold">Blisko limitu</span>
-                        ) : null}
-                      </div>
-                    </div>
-                  )}
+                  {limity.filter(l => l.kategoria === item.name).map((l, _, kilka) => (
+                    <PasekLimitu key={l.osoba} {...l} czyj={l.osoba || (kilka.length > 1 && 'Wszyscy')} />
+                  ))}
                 </div>
               </div>
             );

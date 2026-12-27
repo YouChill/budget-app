@@ -19,6 +19,8 @@ const ROWNOLEGLE = 4;
 // [nazwa, adres, { dane: scenariusz z src/test/atrapaEnergii.js | 'blad', szerokosci, akcja, offline }]
 const EKRANY = [
   ['pulpit', '/pulpit'],
+  ['miesiac-limity', '/wydatki/miesiac/2026-12'],
+  ['nawigacja-zwinieta', '/pulpit', { szerokosci: [1280], akcja: (s) => s.getByRole('button', { name: 'Finanse' }).click() }],
   ['pulpit-pusty', '/pulpit', { dane: 'pusto' }],
   ['pulpit-blad', '/pulpit', { dane: 'blad' }],
   ['pulpit-bez-sieci', '/pulpit', { offline: true }],
@@ -55,9 +57,10 @@ const sesja = () => ({
 const tx = (id, dzien, typ, kwota, kategoria) => ({ id, data: `2026-12-${dzien}`, typ, kwota, kategoria, podkategoria: null, osoba: 'Osoba A', komentarz: null });
 const TRANSAKCJE = [
   tx('t1', '01', 'Przychód', 5000, 'Wynagrodzenie'), tx('t2', '03', 'Wydatek', 820, 'Jedzenie'),
+  { ...tx('t5', '05', 'Wydatek', 410, 'Jedzenie'), osoba: 'Osoba B' },
   tx('t3', '08', 'Wydatek', 315.5, 'Transport'), tx('t4', '12', 'Wydatek', 1200, 'Mieszkanie'),
 ];
-const LIMITY = [['Jedzenie', 1500], ['Transport', 300]].map(([kategoria, limit_kwota]) => ({ kategoria, limit_kwota, zakres: 'yearly', miesiac: null, rok: 2026, osoba: null }));
+const LIMITY = [['Jedzenie', 1000, 'Osoba A'], ['Jedzenie', 400, 'Osoba B'], ['Transport', 500, null]].map(([kategoria, limit_kwota, osoba]) => ({ kategoria, limit_kwota, zakres: 'yearly', miesiac: null, rok: 2026, osoba }));
 const budzet = (adres) => {
   const tabela = adres.pathname.split('/').pop();
   if (tabela === 'transakcje') return [TRANSAKCJE, TRANSAKCJE.length];

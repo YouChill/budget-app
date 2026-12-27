@@ -17,7 +17,7 @@ export const PULPIT = { id: 'pulpit', etykieta: 'Pulpit', sciezka: '/pulpit' };
 export const MODULY = [
   {
     id: 'wydatki',
-    etykieta: 'Wydatki',
+    etykieta: 'Finanse',
     pozycje: [
       { id: 'miesiac', etykieta: 'Miesiąc', sciezka: '/wydatki/miesiac', okres: 'miesiac' },
       { id: 'rok', etykieta: 'Rok', sciezka: '/wydatki/rok', okres: 'rok' },

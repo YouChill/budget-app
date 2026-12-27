@@ -1,11 +1,14 @@
 import { Icons } from '../components/Icons';
 import { NAWIGACJA, PULPIT, USTAWIENIA, adresPozycji } from './konfiguracja';
 import PozycjaNawigacji from './PozycjaNawigacji';
+import SekcjaModulu from './SekcjaModulu';
+import { useZwinieteModuly } from './useZwinieteModuly';
 import Ikona from './ikony';
 
 // Stały lewy pasek (≥ 1024 px): moduły z widokami, ustawienia i konto.
 // Zwinięty pokazuje same ikony — z licznikiem i podpowiedzią.
 export default function PasekBoczny({ user, onLogout, isOffline, kolejkaLiczba, aktywnaId, okresy, zwiniety, onZwin }) {
+  const [zwinieteModuly, przelaczModul] = useZwinieteModuly();
   const wiersz = (pozycja) => (
     <li key={pozycja.id}>
       <PozycjaNawigacji
@@ -41,16 +44,23 @@ export default function PasekBoczny({ user, onLogout, isOffline, kolejkaLiczba, 
 
       <nav id="nawigacja-glowna" aria-label="Główna nawigacja" className="flex-1 overflow-y-auto px-3 pb-3 flex flex-col">
         <ul className="pb-3">{wiersz(PULPIT)}</ul>
-        {NAWIGACJA.moduly.map(({ id, etykieta, pozycje }) => (
-          <div key={id} className={zwiniety ? 'border-t border-gray-200 py-2' : 'pb-4'}>
-            <h2 id={`modul-${id}`} className={zwiniety ? 'sr-only' : 'px-3 pb-1 text-xs font-semibold uppercase tracking-wide text-gray-500'}>
-              {etykieta}
-            </h2>
-            <ul aria-labelledby={`modul-${id}`} className="space-y-0.5">
-              {pozycje.map(wiersz)}
-            </ul>
-          </div>
-        ))}
+        {NAWIGACJA.moduly.map((modul) => (zwiniety ? (
+          // Same ikony: bez nagłówka nie byłoby czym rozwinąć, więc widać wszystkie.
+          <ul key={modul.id} aria-label={modul.etykieta} className="border-t border-gray-200 py-2 space-y-0.5">{modul.pozycje.map(wiersz)}</ul>
+        ) : (
+          <SekcjaModulu
+            key={modul.id}
+            modul={modul}
+            idListy={`modul-${modul.id}`}
+            poziom="h2"
+            zwinieta={zwinieteModuly.includes(modul.id)}
+            onZwin={przelaczModul}
+            aktywnaId={aktywnaId}
+            liczba={isOffline ? null : kolejkaLiczba}
+          >
+            {modul.pozycje.map(wiersz)}
+          </SekcjaModulu>
+        )))}
         <ul className="mt-auto border-t border-gray-200 pt-2">{wiersz(USTAWIENIA)}</ul>
       </nav>
 

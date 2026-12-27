@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router';
 import PasekBoczny from '../PasekBoczny';
@@ -64,6 +64,28 @@ describe('PasekBoczny', () => {
     expect(nav().getAllByRole('link', { current: 'page' })).toEqual([nav().getByRole('link', { name: 'Budżety' })]);
   });
 
+  it('moduł zwija się po kliknięciu nagłówka, a stan jest zapamiętany', async () => {
+    const user = userEvent.setup();
+    renderuj(Zwijany, { aktywnaId: 'budzety' });
+    const finanse = nav().getByRole('button', { name: 'Finanse' });
+    expect(finanse).toHaveAttribute('aria-expanded', 'true');
+    await user.click(finanse);
+    expect(nav().queryByRole('link', { name: 'Budżety' })).not.toBeInTheDocument();
+    expect(nav().getByRole('link', { name: 'Zużycie' })).toBeInTheDocument();
+    const zwiniete = nav().getByRole('button', { name: 'Finanse (do rozliczenia: 5)' });
+    expect(zwiniete).toHaveAttribute('aria-expanded', 'false');
+    cleanup();
+
+    renderuj(Zwijany);
+    expect(nav().queryByRole('link', { name: 'Budżety' })).not.toBeInTheDocument();
+    // Pasek zwinięty do ikon nie ma nagłówków, więc pokazuje wszystko.
+    await user.click(screen.getByRole('button', { name: 'Zwiń pasek' }));
+    expect(nav().getByRole('link', { name: 'Budżety' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Rozwiń pasek' }));
+    await user.click(nav().getByRole('button', { name: /^Finanse/ }));
+    expect(nav().getByRole('link', { name: 'Budżety' })).toBeInTheDocument();
+  });
+
   it('zwinięcie zostawia nazwy i licznik, stan jest zapamiętany', async () => {
     const user = userEvent.setup();
     renderuj(Zwijany);
@@ -123,13 +145,22 @@ describe('PasekDolny', () => {
     const menu = screen.getByRole('dialog', { name: 'Więcej' });
     expect(within(menu).getByRole('link', { current: 'page' })).toHaveTextContent('Ustawienia');
     expect(within(menu).getByText('a@test')).toBeInTheDocument();
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 12; i++) {
       await user.tab();
       expect(menu).toContainElement(document.activeElement);
     }
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(wiecej).toHaveFocus();
+  });
+
+  it('moduły w menu też się zwijają, menu zostaje otwarte', async () => {
+    const user = userEvent.setup();
+    renderuj(PasekDolny);
+    await user.click(screen.getByRole('button', { name: /^Więcej/ }));
+    const menu = within(screen.getByRole('dialog'));
+    await user.click(menu.getByRole('button', { name: 'Finanse' }));
+    expect(nazwy(menu)).toEqual(['Wydajność', 'Ustawienia']);
   });
 
   it('wybór pozycji zamyka menu i zmienia widok', async () => {
