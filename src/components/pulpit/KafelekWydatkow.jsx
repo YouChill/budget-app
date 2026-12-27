@@ -33,7 +33,13 @@ export default function KafelekWydatkow({ okres, isOffline, miesiac, budzety, ko
     if (kolejka.blad) kolejka.refresh();
   };
   const dlaczego = isOffline ? brakPolaczenia() : powod;
-  const brakuje = [budzety.blad && 'limitów budżetów', kolejka.blad && 'liczby operacji do rozliczenia'].filter(Boolean);
+  // Bez sieci liczy się to, czego nie wczytano wcześniej: brak limitu i zastrzeżenia
+  // wyglądałby jak miesiąc bez limitów i z kompletną sumą.
+  const brakLimitow = isOffline ? !budzety.wczytane : budzety.blad;
+  const brakLicznika = isOffline ? kolejka.wMiesiacu === null : kolejka.blad;
+  const brakuje = [brakLimitow && 'limitów budżetów', brakLicznika && 'liczby operacji do rozliczenia'].filter(Boolean);
+  const czegoBrakuje = brakuje.length > 0 && `${niePobrano(brakuje)}${brakLicznika ? ' Sumy mogą być niepełne.' : ''}`;
+  const sprawdza = !isOffline && ((!budzety.wczytane && budzety.isLoading) || (kolejka.wMiesiacu === null && kolejka.isLoading));
   const czeka = kolejka.wMiesiacu ?? 0;
   const budzet = wykorzystanieBudzetow(transakcje, budzety.budgets, okres);
 
@@ -61,9 +67,11 @@ export default function KafelekWydatkow({ okres, isOffline, miesiac, budzety, ko
         </Uwaga>
       )}
       {isOffline || niepobrany ? (
-        <Uwaga onPonow={onPonow}>Dane mogą być nieaktualne.{dlaczego && ` ${dlaczego}`}</Uwaga>
-      ) : brakuje.length > 0 && (
-        <Uwaga onPonow={onPonow}>{niePobrano(brakuje)}{kolejka.blad && ' Sumy mogą być niepełne.'}</Uwaga>
+        <Uwaga onPonow={onPonow}>Dane mogą być nieaktualne.{dlaczego && ` ${dlaczego}`}{czegoBrakuje && ` ${czegoBrakuje}`}</Uwaga>
+      ) : czegoBrakuje ? (
+        <Uwaga onPonow={onPonow}>{czegoBrakuje}</Uwaga>
+      ) : sprawdza && (
+        <p className="text-xs text-gray-500">Sprawdzam limity i operacje do rozliczenia…</p>
       )}
     </KafelekObszaru>
   );

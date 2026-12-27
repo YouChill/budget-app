@@ -1,9 +1,9 @@
 import * as api from '../../services/energia';
-import { brakPolaczenia } from '../../lib/bladPobrania';
 import { POZYCJE } from '../../nawigacja/konfiguracja';
 import { nieswieze, ostatniPelnyMiesiac } from '../prad/obliczenia';
 import { dataPl, kwh, miesiacRok, zeZnakiem } from '../prad/format';
 import { useDanePradu } from '../prad/useDanePradu';
+import { bezSieci } from './bezSieci';
 import KafelekObszaru, { Liczba, Uwaga } from './KafelekObszaru';
 
 const PRAD = POZYCJE.find(p => p.id === 'prad-podsumowanie');
@@ -46,7 +46,7 @@ export default function KafelekPradu({ isOffline }) {
       ikona="prad-podsumowanie"
       link={isOffline ? null : { adres: PRAD.sciezka, etykieta: 'Zobacz podsumowanie' }}
       wczytywanie={!dane && isLoading}
-      brak={isOffline ? { tekst: `Te dane wymagają sieci. ${brakPolaczenia()}` }
+      brak={isOffline ? bezSieci('Te dane wymagają sieci.')
         : !dane && !isLoading && { tekst: 'Nie udało się wczytać danych o prądzie.', onPonow: refresh }}
     >
       {m ? <Miesiac m={m} /> : (

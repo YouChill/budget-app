@@ -1,6 +1,6 @@
-import { brakPolaczenia } from '../../lib/bladPobrania';
 import { POZYCJE } from '../../nawigacja/konfiguracja';
 import { odmiana } from '../../utils/format';
+import { bezSieci } from './bezSieci';
 import KafelekObszaru, { Liczba, Uwaga } from './KafelekObszaru';
 
 const KOLEJKA = POZYCJE.find(p => p.id === 'kolejka');
@@ -19,7 +19,7 @@ export default function KafelekKolejki({ isOffline, kolejka }) {
       wyciszony={pusta}
       link={isOffline || pusta ? null : { adres: KOLEJKA.sciezka, etykieta: 'Rozlicz' }}
       wczytywanie={nieznane && isLoading}
-      brak={isOffline ? { tekst: `Ta liczba wymaga sieci. ${brakPolaczenia()}` }
+      brak={isOffline ? bezSieci('Ta liczba wymaga sieci.')
         : nieznane && blad && !isLoading && { tekst: 'Nie udało się pobrać liczby operacji.', onPonow: refresh }}
     >
       {pusta ? <p className="text-sm text-gray-500">Nic nie czeka na rozliczenie.</p> : (

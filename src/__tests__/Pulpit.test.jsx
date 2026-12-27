@@ -25,6 +25,8 @@ vi.mock('../components/CategoryCharts', () => ({ default: () => null }));
 import * as api from '../services/api';
 import * as energia from '../services/energia';
 import { oglosZmiany } from '../lib/zmianyDanych';
+import { ustawBezTokenu } from '../lib/odswiezanieTokenu';
+import { getQueuedOperations } from '../services/offlineQueue';
 import { ToastProvider } from '../contexts/ToastContext';
 import { trasy } from '../nawigacja/trasy';
 import { utworzRouter } from '../nawigacja/router';
@@ -65,6 +67,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   router?.dispose();
+  act(() => ustawBezTokenu(false));
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -84,10 +87,12 @@ describe('Pulpit', () => {
 
   it('po obejrzeniu innego miesiąca nadal bieżący, a Miesiąc wraca do oglądanego', async () => {
     api.getAllData.mockImplementation(async (m) => ({ transakcje: m === 12 ? TRANSAKCJE : [tx('9', 7)], ...slowniki }));
+    api.getBudgets.mockImplementation(async (m) => [{ kategoria: 'Jedzenie', limit: m === 12 ? 600 : 7, zakres: 'monthly', miesiac: m, rok: 2026 }]);
+    api.getLicznikKolejki.mockImplementation(async ({ od } = {}) => (!od ? 5 : od === '2026-12-01' ? 2 : 4));
     otworz('/wydatki/miesiac/2026-03');
     await screen.findByText('Transakcje (1)');
     await act(() => router.navigate('/pulpit'));
-    await maTekst('Wydatki', /grudzień 2026400,00 zł/);
+    await maTekst('Wydatki', /grudzień 2026400,00 zł.*Budżet: 50%.*2 operacje z tego miesiąca/);
     const pasek = within(screen.getByRole('navigation', { name: 'Główna nawigacja' }));
     await userEvent.click(pasek.getByRole('link', { name: 'Miesiąc' }));
     expect(await screen.findByText('Transakcje (1)')).toBeInTheDocument();
@@ -174,7 +179,71 @@ describe('Pulpit', () => {
     await maTekst('Wydatki', /55,00 zł/);
     expect(energia.getMiesieczne).toHaveBeenCalledTimes(1);
     energia.getMiesieczne.mockResolvedValue([odczyt('2026-11-01', 310)]);
-    await act(async () => { oglosZmiany(['energia']); });
+    vi.setSystemTime(new Date('2026-12-20T12:01:00Z'));
+    window.dispatchEvent(new Event('focus'));
+    vi.setSystemTime(new Date('2026-12-20T12:01:01Z'));
     await maTekst('Prąd', /310 kWh/);
+  });
+
+  it('nieudane odświeżenie: zastrzeżenie w kafelku, bez ogólnego paska błędu', async () => {
+    otworz();
+    await maTekst('Wydatki', /400,00 zł/);
+    api.getAllData.mockRejectedValue(new Error('500'));
+    await act(async () => { oglosZmiany(['transakcje']); });
+    await maTekst('Wydatki', /400,00 zł.*Dane mogą być nieaktualne/);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('limity i licznik w drodze albo niewczytane bez sieci: suma nie udaje kompletnej', async () => {
+    api.getBudgets.mockReturnValue(new Promise(() => {}));
+    api.getLicznikKolejki.mockReturnValue(new Promise(() => {}));
+    otworz();
+    await maTekst('Wydatki', /400,00 zł.*Sprawdzam limity i operacje do rozliczenia/);
+    siec(false);
+    expect(tekst('Wydatki')).toMatch(/400,00 zł.*Nie udało się pobrać limitów budżetów i liczby operacji do rozliczenia\. Sumy mogą być niepełne\./);
+  });
+
+  it('brak samego tokenu: przyczyna i ponowienie w każdym kafelku', async () => {
+    otworz();
+    await maTekst('Prąd', /300 kWh/);
+    act(() => ustawBezTokenu(true));
+    for (const tytul of ['Wydatki', 'Prąd', 'Do rozliczenia']) {
+      expect(tekst(tytul)).toMatch(/Serwer logowania nie odpowiada\./);
+      expect(tekst(tytul)).not.toMatch(/sieci/);
+      expect(within(kafelek(tytul)).getByRole('button', { name: 'Spróbuj ponownie' })).toBeInTheDocument();
+    }
+  });
+
+  it('nowy miesiąc przy otwartym Pulpicie: „Miesiąc" w pasku też prowadzi do nowego', async () => {
+    otworz();
+    await maTekst('Wydatki', /grudzień 2026/);
+    vi.setSystemTime(new Date('2027-01-01T09:00:00Z'));
+    await act(async () => { oglosZmiany(['transakcje']); });
+    await maTekst('Wydatki', /styczeń 2027/);
+    const pasek = within(screen.getByRole('navigation', { name: 'Główna nawigacja' }));
+    expect(pasek.getByRole('link', { name: 'Miesiąc' })).toHaveAttribute('href', '/wydatki/miesiac/2027-01');
+  });
+
+  it('cofnięcie niewysłanego usunięcia z Pulpitu przywraca transakcję w jej miesiącu', async () => {
+    const marcowa = { ...tx('9', 7), data: '2026-03-02' };
+    api.getAllData.mockImplementation(async (m) => ({ transakcje: m === 12 ? TRANSAKCJE : [marcowa], ...slowniki }));
+    otworz('/pulpit');
+    await maTekst('Wydatki', /400,00 zł/);
+    await act(() => router.navigate('/wydatki/miesiac/2026-03'));
+    await screen.findByText('Transakcje (1)');
+    siec(false);
+    const klik = (nazwa) => userEvent.click(screen.getByRole('button', { name: nazwa }));
+    await klik(/^Usuń transakcję/);
+    await klik('Usuń');
+    await screen.findByText('Transakcje (0)');
+    await act(() => router.navigate('/pulpit'));
+    await klik(/1 do synchronizacji/);
+    await klik(/^Usuń: Usunięcie/);
+    await klik('Usuń');
+    await waitFor(() => expect(getQueuedOperations('u1')).toEqual([]));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Usuń' })).not.toBeInTheDocument());
+    expect(tekst('Wydatki')).toMatch(/400,00 zł/);
+    await act(() => router.navigate('/wydatki/miesiac/2026-03'));
+    expect(await screen.findByText('Transakcje (1)')).toBeInTheDocument();
   });
 });

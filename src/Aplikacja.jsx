@@ -132,11 +132,13 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   const widok = pozycjaDlaAdresu(pathname);
   const miesiacZAdresu = czytajMiesiac(useMatch(`${MIESIAC}/:okres`)?.params.okres);
   const rokZAdresu = czytajRok(useMatch(`${ROK}/:okres`)?.params.okres);
-  const [currentPeriod, setCurrentPeriod] = useState(() => miesiacZAdresu ?? getCurrentMonth());
+  // Dopóki nikt nie otworzył Miesiąca, jest nim bieżący, także po północy.
+  const [ogladanyMiesiac, setOgladanyMiesiac] = useState(miesiacZAdresu);
   const [selectedYear, setSelectedYear] = useState(() => rokZAdresu ?? new Date().getFullYear());
-  if (miesiacZAdresu && (miesiacZAdresu.month !== currentPeriod.month || miesiacZAdresu.year !== currentPeriod.year)) {
-    setCurrentPeriod(miesiacZAdresu);
+  if (miesiacZAdresu && (miesiacZAdresu.month !== ogladanyMiesiac?.month || miesiacZAdresu.year !== ogladanyMiesiac?.year)) {
+    setOgladanyMiesiac(miesiacZAdresu);
   }
+  const currentPeriod = ogladanyMiesiac ?? getCurrentMonth();
   if (rokZAdresu && rokZAdresu !== selectedYear) setSelectedYear(rokZAdresu);
   const okresy = { miesiac: currentPeriod, rok: selectedYear };
   // Pulpit pokazuje bieżący miesiąc z tych samych danych co Miesiąc. Okres
@@ -165,6 +167,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     niepobraneSlowniki,
     listyFormularza,
     setTransakcje,
+    zmienOkresy,
     setKategorie,
     setOsoby,
     ukryjBlad,
@@ -195,11 +198,13 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   };
 
   // Budżety dla bieżącego okresu — własny hook, niezależny od fetchData
-  const { budgets, blad: bladBudzetow, refresh: refreshBudgets } = useBudgets({
+  const budzety = useBudgets({
     month: okresDanych.month,
     year: okresDanych.year,
     enabled: !isOffline,
   });
+
+  const { budgets, blad: bladBudzetow, refresh: refreshBudgets } = budzety;
 
   const kolejka = useKolejkaLicznik({
     month: okresDanych.month,
@@ -227,7 +232,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     const usuniete = await usun(id);
     if (isOffline && usuniete.length > 0) {
       const czekaja = getQueuedOperations(user?.id);
-      setTransakcje(lista => cofnijUsuniete(lista, usuniete, czekaja, okresDanych));
+      zmienOkresy((lista, okres) => cofnijUsuniete(lista, usuniete, czekaja, okres));
     }
   };
 
@@ -544,7 +549,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
                     okres={okresDanych}
                     isOffline={isOffline}
                     miesiac={{ transakcje, isLoading, wczytany: miesiacWczytany, niepobrany: miesiacNiepobrany, powod, refresh: fetchData }}
-                    budzety={{ budgets, blad: bladBudzetow, refresh: refreshBudgets }}
+                    budzety={budzety}
                     kolejka={kolejka}
                   />
                 )}
