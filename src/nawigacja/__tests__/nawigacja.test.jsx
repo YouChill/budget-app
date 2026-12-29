@@ -63,7 +63,7 @@ describe('PasekBoczny', () => {
   it('struktura z #173, dokładnie jedna pozycja aktywna', () => {
     renderuj(Zwijany, { aktywnaId: 'budzety' });
     expect(nav().getAllByRole('link').map(l => l.getAttribute('aria-label'))).toEqual([
-      'Pulpit', 'Miesiąc', 'Rok', 'Do rozliczenia (5)', 'Budżety', 'Import CSV',
+      'Pulpit', 'Miesiąc', 'Rok', 'Do rozliczenia (5)', 'Budżety', 'Oszczędności', 'Import CSV',
       'Podsumowanie', 'Wydajność', 'Zużycie', 'Pompa ciepła', 'Dziennik ustawień', 'Taryfy i faktury', 'Ustawienia',
     ]);
     expect(nav().getAllByRole('link', { current: 'page' })).toEqual([nav().getByRole('link', { name: 'Budżety' })]);
@@ -125,7 +125,7 @@ describe('PasekBoczny', () => {
 
   it('offline: wyszarzone pozycje bez adresu i licznika', () => {
     renderuj(Zwijany, { isOffline: true });
-    for (const nazwa of ['Do rozliczenia', 'Budżety', 'Import CSV', 'Podsumowanie', 'Wydajność', 'Zużycie', 'Ustawienia']) {
+    for (const nazwa of ['Do rozliczenia', 'Budżety', 'Oszczędności', 'Import CSV', 'Podsumowanie', 'Wydajność', 'Zużycie', 'Ustawienia']) {
       const link = nav().getByRole('link', { name: `${nazwa} — niedostępne offline` });
       expect(link).toHaveAttribute('aria-disabled', 'true');
       expect(link).not.toHaveAttribute('href');
@@ -151,7 +151,7 @@ describe('PasekDolny', () => {
     const wiecej = nav().getByRole('button', { name: 'Więcej (do rozliczenia: 5)' });
     expect(wiecej).toHaveTextContent('5');
     await userEvent.click(wiecej);
-    expect(nazwy(within(screen.getByRole('dialog')))).toEqual(['Do rozliczenia (5)', 'Budżety', 'Import CSV', 'Wydajność', 'Ustawienia']);
+    expect(nazwy(within(screen.getByRole('dialog')))).toEqual(['Do rozliczenia (5)', 'Budżety', 'Oszczędności', 'Import CSV', 'Wydajność', 'Ustawienia']);
   });
 
   it('offline: skróty bez sieci wyszarzone, bez licznika', () => {

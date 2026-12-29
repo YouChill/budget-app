@@ -23,6 +23,7 @@ export const MODULY = [
       { id: 'rok', etykieta: 'Rok', sciezka: '/wydatki/rok', okres: 'rok' },
       { id: 'kolejka', etykieta: 'Do rozliczenia', sciezka: '/wydatki/do-rozliczenia', offline: false, licznik: true },
       { id: 'budzety', etykieta: 'Budżety', sciezka: '/wydatki/budzety', offline: false },
+      { id: 'oszczednosci', etykieta: 'Oszczędności', sciezka: '/wydatki/oszczednosci', offline: false },
       { id: 'import', etykieta: 'Import CSV', sciezka: '/wydatki/import', offline: false },
     ],
   },

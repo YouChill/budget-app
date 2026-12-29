@@ -9,7 +9,8 @@ Aplikacja do śledzenia domowych wydatków i przychodów. Stworzona z myślą o 
 
 ## Funkcjonalności
 
-- **Pulpit** — strona startowa z jednym kafelkiem na obszar: wydatki bieżącego miesiąca z budżetem, operacje do rozliczenia, prąd
+- **Pulpit** — strona startowa z jednym kafelkiem na obszar: wydatki bieżącego miesiąca z budżetem, operacje do rozliczenia, prąd, oszczędności (kwoty zasłonięte do dotknięcia)
+- **Oszczędności** — konta, lokaty i inwestycje z saldem wpisywanym raz w miesiącu: stan łączny, przyrost, część emerytalna (IKE, IKZE, PPE, PPK), historia
 - **Miesiąc** — podsumowanie miesiąca (przychody, wydatki, bilans)
 - **Dodawanie i edycja transakcji** — z kategorią, podkategorią, osobą i komentarzem; edycja zapisuje tylko pola zmienione od otwarcia formularza (typ, kategoria i podkategoria idą razem), więc zmiany różnych pól z dwóch urządzeń zostają obie, także z kolejki offline (`src/lib/zmianyTransakcji.js`)
 - **Nawigacja** — lewy pasek z modułami (zwijany do ikon; każdy moduł zwija się też osobno po kliknięciu nagłówka), na telefonie dolny pasek z „Więcej”; każdy widok i okres ma swój adres
@@ -22,7 +23,7 @@ Aplikacja do śledzenia domowych wydatków i przychodów. Stworzona z myślą o 
 - **Wykresy** — wykresy kołowe i słupkowe wydatków wg kategorii (Recharts)
 - **Import CSV z AI** — wyciąg trafia do kolejki „Do rozliczenia”, a kategorie (reguły, słownik, AI na pgvector, parowanie z fakturami) przypisujesz później, z dowolnego urządzenia
 - **Budżety** — ustawianie miesięcznych limitów wydatków wg kategorii (z powtarzalnością roczną/miesięczną), dla wszystkich i osobno dla osób; limit osoby liczy tylko jej wydatki
-- **Podsumowanie roczne** — KPI roczne, wykresy miesięczne przychody vs wydatki, oszczędności skumulowane, porównanie rok do roku, podział wydatków na osoby
+- **Podsumowanie roczne** — KPI roczne, wykresy miesięczne przychody vs wydatki, nadwyżka skumulowana, porównanie rok do roku, podział wydatków na osoby
 - **Offline mode** — kolejka operacji offline z automatyczną synchronizacją po powrocie do sieci; pasek i lista niewysłanych zmian z powodem, ponowieniem i usuwaniem (aplikacja sama nie usuwa żadnej; wyjątek: edycja transakcji, której już nie ma, znika razem z czekającym za nią udanym usunięciem); po starcie bez sieci formularz używa kategorii i osób zapamiętanych na urządzeniu. Bez sieci aplikacja otwiera się jako ostatnio zalogowana osoba także po wygaśnięciu tokenu, bez limitu dni, dopóki ta osoba się nie wyloguje; niczego wtedy nie wysyła, a po powrocie sieci najpierw odświeża token (`src/lib/odswiezanieTokenu.js`). Zapis, który czekał na token i go nie dostał (awaria albo odrzucona sesja), trafia do niewysłanych zmian osoby, która go kliknęła
 - **REST API** — pełny CRUD (`/api/v1`) dla transakcji, kategorii, osób i budżetów z autoryzacją JWT i izolacją gospodarstw ([dokumentacja](./docs/API.md))
 
@@ -269,6 +270,7 @@ więc ponowiony „Zapisz” po zerwanym połączeniu nie robi duplikatu (#251, 
 | `/wydatki/miesiac/2026-12` | Miesiąc; bez miesiąca albo z niepoprawnym: ostatnio oglądany |
 | `/wydatki/rok/2026` | Rok |
 | `/wydatki/do-rozliczenia`, `/wydatki/budzety`, `/wydatki/import` | Do rozliczenia, Budżety, Import CSV |
+| `/wydatki/oszczednosci` | Oszczędności (`src/components/oszczednosci`, dane w `src/services/oszczednosci.js`) |
 | `/ustawienia` | kategorie i osoby |
 | `/prad/podsumowanie`, `/prad/wydajnosc`, `/prad/zuzycie`, `/prad/pompa`, `/prad/dziennik`, `/prad/taryfy` | moduł Prąd (dawny `/prad/pulpit` przekierowuje do podsumowania) |
 
@@ -365,7 +367,10 @@ Widok `v_oszczednosci_miesieczne` liczy stan łączny, a jego zmianę dzieli na:
 `komplet = false` oznacza miesiąc bez części sald, a `przyrost_pewny = false`
 przyrost, na który wpływa brakujące saldo z tego lub poprzedniego miesiąca.
 Konto bez żadnego salda jest dla widoków niewidoczne i nie zmienia `komplet`,
-więc aplikacja ma wymagać salda przy dodawaniu konta albo o nim ostrzegać.
+więc aplikacja wymaga salda przy dodawaniu konta i przypomina o kontach bez niego.
+Pokazuje ostatni miesiąc z jakimkolwiek wpisem: samo zamknięcie konta nie obniża
+stanu, dopóki nie ma nowych sald. Tabel nie ma w publikacji realtime, więc zmiany
+z innego urządzenia widać po powrocie do aplikacji.
 
 ## Zmienne środowiskowe
 

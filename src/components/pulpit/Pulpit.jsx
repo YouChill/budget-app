@@ -1,5 +1,6 @@
 import KafelekWydatkow from './KafelekWydatkow';
 import KafelekKolejki from './KafelekKolejki';
+import KafelekOszczednosci from './KafelekOszczednosci';
 import KafelekPradu from './KafelekPradu';
 
 /**
@@ -11,6 +12,7 @@ export default function Pulpit({ okres, isOffline, miesiac, budzety, kolejka }) 
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
       <KafelekWydatkow className="md:col-span-2" okres={okres} isOffline={isOffline} miesiac={miesiac} budzety={budzety} kolejka={kolejka} />
       <KafelekPradu isOffline={isOffline} />
+      <KafelekOszczednosci isOffline={isOffline} />
       <KafelekKolejki isOffline={isOffline} kolejka={kolejka} />
     </div>
   );

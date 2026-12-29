@@ -7,6 +7,7 @@ export const OBIEKTY = {
     tabele: [
       'transakcje', 'transakcje_dowody', 'budzety', 'kategorie', 'osoby',
       'category_rules', 'reguly_rozpoznawania', 'kontrahenci_aliasy', 'zobowiazania',
+      'konta_oszczednosci', 'salda_oszczednosci', 'v_oszczednosci_miesieczne',
     ],
     rpc: [
       'importuj_transakcje', 'istniejace_odciski', 'kolejka_dodaj',

@@ -20,10 +20,13 @@ vi.mock('../services/api', () => ({
   getLicznikKolejki: vi.fn(),
 }));
 vi.mock('../services/energia', () => ({ getMiesieczne: vi.fn(), getStanDanych: vi.fn(), dzis: () => '2026-12-20' }));
+vi.mock('../services/oszczednosci', () => ({ getOszczednosci: vi.fn() }));
 vi.mock('../components/CategoryCharts', () => ({ default: () => null }));
 
 import * as api from '../services/api';
 import * as energia from '../services/energia';
+import * as oszczednosci from '../services/oszczednosci';
+import { widokMiesieczny } from '../test/atrapaOszczednosci';
 import { oglosZmiany } from '../lib/zmianyDanych';
 import { ustawBezTokenu } from '../lib/odswiezanieTokenu';
 import { getQueuedOperations } from '../services/offlineQueue';
@@ -40,6 +43,11 @@ const odczyt = (miesiac, pobor, inne = {}) => ({
 });
 const MIESIECZNE = [odczyt('2025-11-01', 400), odczyt('2026-11-01', 300, { dni_cwu: 25 }), odczyt('2026-12-01', 99, { kompletnosc_bil_proc: 60 })];
 const stan = (licznik, pompa) => [{ zrodlo: 'eLicznik', do: licznik }, { zrodlo: 'Aquarea', do: pompa }, { zrodlo: 'Pogoda', do: null }];
+
+const KONTA = [{ id: 'k1', nazwa: 'Konto 1', zamkniete_od: null }, { id: 'k2', nazwa: 'Konto 2', zamkniete_od: null }];
+const salda = (...wiersze) => wiersze.map(([konto_id, miesiac, saldo]) => ({ konto_id, miesiac, saldo }));
+const zSaldami = (s, konta = KONTA) => ({ konta, salda: s, miesiace: widokMiesieczny(konta, s) });
+const OSZCZEDNOSCI = zSaldami(salda(['k1', '2026-10-01', 1000], ['k2', '2026-10-01', 500], ['k1', '2026-11-01', 1200], ['k2', '2026-11-01', 500]));
 
 let router;
 const otworz = (adres = '/') => {
@@ -61,6 +69,7 @@ beforeEach(() => {
   api.getAllData.mockReset().mockResolvedValue({ transakcje: TRANSAKCJE, ...slowniki });
   api.getBudgets.mockReset().mockResolvedValue([{ kategoria: 'Jedzenie', limit: 600, zakres: 'yearly', miesiac: null, rok: 2026 }]);
   api.getLicznikKolejki.mockReset().mockImplementation(async (zakres) => (zakres ? 2 : 5));
+  oszczednosci.getOszczednosci.mockReset().mockResolvedValue(OSZCZEDNOSCI);
   energia.getMiesieczne.mockReset().mockResolvedValue(MIESIECZNE);
   energia.getStanDanych.mockReset().mockResolvedValue(stan('2026-12-18', '2026-12-17'));
 });
@@ -102,13 +111,14 @@ describe('Pulpit', () => {
   it.each([
     ['Wydatki', () => api.getAllData, /Nie udało się wczytać tego miesiąca/, /400,00 zł/],
     ['Do rozliczenia', () => api.getLicznikKolejki, /Nie udało się pobrać liczby operacji/, /5 operacji/],
+    ['Oszczędności', () => oszczednosci.getOszczednosci, /Nie udało się wczytać oszczędności/, /listopad 2026/],
     ['Prąd', () => energia.getMiesieczne, /Nie udało się wczytać danych o prądzie/, /300 kWh/],
   ])('błąd kafelka %s nie psuje reszty, ponowienie go wczytuje', async (tytul, fn, komunikat, liczba) => {
     fn().mockRejectedValueOnce(new Error('500'));
     otworz();
     await maTekst(tytul, komunikat);
     expect(tekst(tytul)).not.toMatch(liczba);
-    for (const [inny, wzor] of [['Wydatki', /400,00 zł/], ['Do rozliczenia', /5 operacji/], ['Prąd', /300 kWh/]]) {
+    for (const [inny, wzor] of [['Wydatki', /400,00 zł/], ['Do rozliczenia', /5 operacji/], ['Prąd', /300 kWh/], ['Oszczędności', /listopad 2026/]]) {
       if (inny !== tytul) await maTekst(inny, wzor);
     }
     expect(screen.getAllByRole('alert')).toHaveLength(1);
@@ -148,6 +158,7 @@ describe('Pulpit', () => {
     expect(tekst('Wydatki')).not.toMatch(/0,00/);
     expect(api.getAllData).not.toHaveBeenCalled();
     expect(energia.getMiesieczne).not.toHaveBeenCalled();
+    expect(oszczednosci.getOszczednosci).not.toHaveBeenCalled();
   });
 
   it('pusty miesiąc, pusta kolejka i brak danych o prądzie: zdania zamiast zer', async () => {
@@ -245,5 +256,43 @@ describe('Pulpit', () => {
     expect(tekst('Wydatki')).toMatch(/400,00 zł/);
     await act(() => router.navigate('/wydatki/miesiac/2026-03'));
     expect(await screen.findByText('Transakcje (1)')).toBeInTheDocument();
+  });
+
+  describe('kafelek oszczędności', () => {
+    const pokaz = () => userEvent.click(within(kafelek('Oszczędności')).getByRole('button', { name: 'Pokaż kwoty oszczędności' }));
+
+    it('kwoty są zasłonięte, jedno dotknięcie je pokazuje, wyjście z aplikacji zasłania', async () => {
+      otworz();
+      await maTekst('Oszczędności', /listopad 2026/);
+      expect(kafelek('Oszczędności').innerHTML).not.toMatch(/1\s?700|200,00/);
+      await pokaz();
+      expect(tekst('Oszczędności')).toMatch(/1700,00 złprzyrost w miesiącu: \+200,00 zł/);
+      vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(tekst('Oszczędności')).not.toMatch(/1700/);
+      expect(tekst('Oszczędności')).not.toMatch(/uzupełnić/);
+    });
+
+    it('brak salda za poprzedni miesiąc: przypomnienie i poprzedni stan', async () => {
+      oszczednosci.getOszczednosci.mockResolvedValue(zSaldami(salda(['k1', '2026-10-01', 1000], ['k2', '2026-10-01', 500])));
+      otworz();
+      await maTekst('Oszczędności', /październik 2026.*Czas uzupełnić salda za listopad 2026\.Wpisz salda/);
+    });
+
+    it('zamknięcie konta bez nowych sald nie wygląda jak spadek', async () => {
+      const konta = [KONTA[0], { ...KONTA[1], zamkniete_od: '2026-12-01' }];
+      oszczednosci.getOszczednosci.mockResolvedValue(zSaldami(OSZCZEDNOSCI.salda, konta));
+      otworz();
+      await maTekst('Oszczędności', /listopad 2026/);
+      await pokaz();
+      expect(tekst('Oszczędności')).toMatch(/1700,00 zł/);
+    });
+
+    it('bez kont: zdanie zamiast zera i przejście do dodania', async () => {
+      oszczednosci.getOszczednosci.mockResolvedValue({ konta: [], salda: [], miesiace: [] });
+      otworz();
+      await maTekst('Oszczędności', /Nie ma jeszcze kont\.Dodaj konto/);
+      expect(within(kafelek('Oszczędności')).getByRole('link')).toHaveAttribute('href', '/wydatki/oszczednosci');
+    });
   });
 });
