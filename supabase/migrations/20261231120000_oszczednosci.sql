@@ -114,6 +114,8 @@ COMMENT ON VIEW budzet.v_oszczednosci_konta IS
 --   zamkniete  ostatnie saldo kont, których od tego miesiąca nie ma
 -- Konto bez wpisu ma w tym miesiącu przyrost 0, a cała zmiana trafia do miesiąca
 -- następnego wpisu. przyrost_pewny = false oznacza oba takie miesiące.
+-- Konto, które nie ma jeszcze żadnego salda, w ogóle się nie liczy i nie psuje
+-- `komplet`: baza nie wie, od kiedy istnieje. Pilnuje tego aplikacja (#292).
 CREATE VIEW budzet.v_oszczednosci_miesieczne WITH (security_invoker = true) AS
 WITH zmiany AS (
   -- Konto w swoim miesiącu (teraz) i to samo konto miesiąc później (poprzednio).
@@ -156,7 +158,7 @@ SELECT household_id, miesiac, stan,
   FROM miesiace
 WINDOW w AS (PARTITION BY household_id ORDER BY miesiac);
 COMMENT ON VIEW budzet.v_oszczednosci_miesieczne IS
-  'Stan łączny i przyrost po miesiącach. komplet = false: część sald to ostatnie znane. przyrost NULL w pierwszym miesiącu';
+  'Stan łączny i przyrost po miesiącach. komplet = false: część sald to ostatnie znane (kont bez żadnego salda nie liczy). przyrost NULL w pierwszym miesiącu';
 
 REVOKE ALL ON budzet.v_oszczednosci_konta, budzet.v_oszczednosci_miesieczne FROM PUBLIC, anon;
 GRANT SELECT ON budzet.v_oszczednosci_konta, budzet.v_oszczednosci_miesieczne TO authenticated, service_role;

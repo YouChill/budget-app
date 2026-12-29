@@ -361,6 +361,8 @@ Widok `v_oszczednosci_miesieczne` liczy stan łączny, a jego zmianę dzieli na:
 
 `komplet = false` oznacza miesiąc bez części sald, a `przyrost_pewny = false`
 przyrost, na który wpływa brakujące saldo z tego lub poprzedniego miesiąca.
+Konto bez żadnego salda jest dla widoków niewidoczne i nie zmienia `komplet`,
+więc aplikacja ma wymagać salda przy dodawaniu konta albo o nim ostrzegać.
 
 ## Zmienne środowiskowe
 

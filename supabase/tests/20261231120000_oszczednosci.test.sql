@@ -47,6 +47,8 @@ SELECT set_config('request.jwt.claim.sub', 'bbbbbbbb-0000-0000-0000-00000000000b
 -- B: jedyne konto, zamknięte po dwóch miesiącach bez wpisu.
 INSERT INTO budzet.konta_oszczednosci (id, household_id, nazwa, zamkniete_od)
   VALUES ('b1000000-0000-0000-0000-000000000000', '22222222-2222-2222-2222-222222222222', 'Konto 1', '2020-04-01');
+-- Ta sama nazwa co otwarte konto A: gospodarstwa sobie nie przeszkadzają.
+INSERT INTO budzet.konta_oszczednosci (household_id, nazwa) VALUES ('22222222-2222-2222-2222-222222222222', 'Konto 1');
 INSERT INTO budzet.salda_oszczednosci (household_id, konto_id, miesiac, saldo)
   VALUES ('22222222-2222-2222-2222-222222222222', 'b1000000-0000-0000-0000-000000000000', '2020-01-01', 70);
 
@@ -89,6 +91,28 @@ UPDATE budzet.konta_oszczednosci SET zamkniete_od = (date_trunc('month', now()) 
 DO $$ BEGIN
   ASSERT (SELECT stan = 1060 AND przyrost = -300 AND komplet AND miesiac = '2020-07-01'
             FROM budzet.v_oszczednosci_miesieczne ORDER BY miesiac DESC LIMIT 1), 'zero, saldo po zamknięciu, przyszłe zamknięcie';
+  ASSERT (SELECT max(miesiac) = '2020-07-01' FROM budzet.v_oszczednosci_konta), 'widok kont: przyszłe zamknięcie nie dopisuje miesięcy';
+  ASSERT (SELECT max(miesiac) = '2020-03-01' FROM budzet.v_oszczednosci_konta WHERE konto_id = 'a2000000-0000-0000-0000-000000000000'),
+    'widok kont: nic od miesiąca zamknięcia';
+  UPDATE budzet.salda_oszczednosci SET saldo = 0.25 WHERE konto_id = 'a3000000-0000-0000-0000-000000000000' AND miesiac = '2020-07-01';
+  ASSERT (SELECT stan = 1060.25 FROM budzet.v_oszczednosci_miesieczne WHERE miesiac = '2020-07-01'), 'grosze zostają';
+END $$;
+ROLLBACK;
+
+-- Bez WHERE polityka SELECT nie pomaga, więc liczą się same polityki UPDATE i DELETE.
+BEGIN;
+DO $$
+DECLARE t text; moje bigint; n bigint;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['salda_oszczednosci', 'konta_oszczednosci'] LOOP
+    EXECUTE format('SELECT count(*) FROM budzet.%I', t) INTO moje;
+    EXECUTE format('UPDATE budzet.%I SET created_at = ''2020-01-01''', t);
+    GET DIAGNOSTICS n = ROW_COUNT;
+    ASSERT n = moje AND moje > 0, t || ': UPDATE bez WHERE zmienia tylko własne';
+    EXECUTE format('DELETE FROM budzet.%I', t);
+    GET DIAGNOSTICS n = ROW_COUNT;
+    ASSERT n = moje, t || ': DELETE bez WHERE usuwa tylko własne';
+  END LOOP;
 END $$;
 ROLLBACK;
 
@@ -120,6 +144,9 @@ BEGIN
   FOR r IN SELECT * FROM (VALUES
     ('konto w cudzym gospodarstwie', '42501', format('INSERT INTO budzet.konta_oszczednosci (household_id, nazwa) VALUES (%L, ''x'')', hb)),
     ('saldo w cudzym gospodarstwie', '42501', format('INSERT INTO budzet.salda_oszczednosci (household_id, konto_id, miesiac, saldo) VALUES (%L, %L, ''2020-08-01'', 1)', hb, b1)),
+    -- bez WHERE, bo inaczej chroni też polityka SELECT i test nie sprawdza WITH CHECK
+    ('przeniesienie konta do B', '42501', format('UPDATE budzet.konta_oszczednosci SET household_id = %L', hb)),
+    ('przeniesienie salda do B', '42501', format('UPDATE budzet.salda_oszczednosci SET household_id = %L', hb)),
     ('własne saldo na cudzym koncie', '23503', format('INSERT INTO budzet.salda_oszczednosci (household_id, konto_id, miesiac, saldo) VALUES (%L, %L, ''2020-08-01'', 1)', ha, b1)),
     ('drugie saldo w miesiącu', '23505', format('INSERT INTO budzet.salda_oszczednosci (household_id, konto_id, miesiac, saldo) VALUES (%L, %L, ''2020-07-01'', 1)', ha, a1)),
     ('miesiąc nie od 1. dnia', '23514', format('INSERT INTO budzet.salda_oszczednosci (household_id, konto_id, miesiac, saldo) VALUES (%L, %L, ''2020-08-15'', 1)', ha, a1)),
@@ -164,6 +191,15 @@ DO $$ BEGIN
      AND NOT EXISTS (SELECT 1 FROM budzet.v_oszczednosci_miesieczne), 'bez auth.uid() → brak wierszy';
 END $$;
 RESET ROLE;
+
+-- Bez RLS (service_role) gospodarstwa też się nie mieszają.
+DO $$ BEGIN
+  ASSERT (SELECT array_agg(stan::int ORDER BY miesiac) = ARRAY[70, 70, 70, 0] AND array_agg(przyrost::int ORDER BY miesiac) = ARRAY[NULL, 0, 0, 0]
+            FROM budzet.v_oszczednosci_miesieczne WHERE household_id = '22222222-2222-2222-2222-222222222222'), 'B bez RLS';
+  ASSERT (SELECT array_agg(stan::int ORDER BY miesiac) = ARRAY[1500, 1600, 1600, 1300, 1300, 1360, 1370]
+                 AND array_agg(przyrost::int ORDER BY miesiac) = ARRAY[NULL, 100, 0, 200, -300, 60, 10]
+            FROM budzet.v_oszczednosci_miesieczne WHERE household_id = '11111111-1111-1111-1111-111111111111'), 'A bez RLS';
+END $$;
 
 -- Usunięcie gospodarstwa zabiera konta razem z saldami, mimo blokady wyżej.
 DO $$
