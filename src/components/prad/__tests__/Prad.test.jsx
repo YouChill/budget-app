@@ -127,7 +127,7 @@ describe('Podsumowanie', () => {
     await screen.findByRole('link', { name: 'Zużycie' });
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     act(() => { window.dispatchEvent(new Event('offline')); });
-    const link = screen.getByRole('link', { name: 'Zużycie — niedostępne offline' });
+    const link = await screen.findByRole('link', { name: 'Zużycie — niedostępne offline' });
     expect(link).toHaveAttribute('aria-disabled', 'true');
     expect(link).not.toHaveAttribute('href');
     vi.restoreAllMocks();
