@@ -23,7 +23,7 @@ export const OBIEKTY = {
 /**
  * Atrapa modułu src/lib/supabase.js ({ supabase, db }) znająca schematy.
  * Tabela albo RPC wołane przez zły schemat rzuca błąd — atrapa nie może
- * przepuścić `supabase.from('transakcje')`, bo po #164 na produkcji by padło.
+ * przepuścić `supabase.from('transakcje')`, bo na produkcji to 404 (#164).
  *
  *   vi.mock('../../lib/supabase', async () =>
  *     (await import('../../test/mocks/supabase')).mockSupabase({ from: … }));

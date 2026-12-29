@@ -1,5 +1,5 @@
 /**
- * Kształt pozycji dla RPC public.importuj_transakcje (migracja 014).
+ * Kształt pozycji dla RPC budzet.importuj_transakcje (migracja 014).
  *
  * Wspólny dla CSVImport (przez api.importujTransakcje), /api/v1/transakcje
  * i migration/import_do_aplikacji.mjs — wszystkie trzy wysyłają płaskie
