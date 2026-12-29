@@ -12,10 +12,10 @@ port = 54321
 # endpoints. `public` and `graphql_public` schemas are included by default.
 # public zostaje, i to pierwszy: profiles i households; klient bez Accept-Profile
 # (energia sync, keep-alive) dostaje pierwszy schemat z listy.
-# budzet i energia (#162, epik #172) — na produkcji ręcznie: Project Settings → Data API → Exposed schemas
+# budzet, energia i pojazdy (#162, #288) — na produkcji ręcznie: Project Settings → Data API → Exposed schemas
 # (budzet wystawiony 2026-12-09;
-# energia dopiero po wdrożeniu #165 — README → „Schematy budzet i energia”).
-schemas = ["public", "graphql_public", "budzet", "energia"]
+# energia dopiero po wdrożeniu #165, pojazdy po wdrożeniu #288 — README → „Schematy budzet i energia”).
+schemas = ["public", "graphql_public", "budzet", "energia", "pojazdy"]
 # Extra schemas to add to the search_path of every request.
 extra_search_path = ["public", "extensions"]
 # The maximum number of rows returns from a view, table, or stored procedure. Limits payload size
