@@ -1,6 +1,6 @@
 // Strażnik schematów (#163): tabele i RPC modułu wydatków tylko przez schemat
-// budzet, w public wyłącznie część wspólna. Bez tego `supabase.from('transakcje')`
-// działałoby po cichu przez widok zgodności i padło dopiero po #164.
+// budzet, w public wyłącznie część wspólna. Od #164 w public nie ma już
+// widoków zgodności, więc `supabase.from('transakcje')` na produkcji zwraca 404.
 //
 // Zasada „zamknięte domyślnie”: nieznana nazwa, nazwa ze zmiennej i nieznany
 // odbiorca też są błędem. Nowy obiekt → dopisz go do OBIEKTY w src/test/mocks/supabase.js.
