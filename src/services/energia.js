@@ -1,6 +1,6 @@
 import { db } from '../lib/supabase';
 import { fetchAll } from '../lib/fetchAll';
-import { LIMIT_CZASU } from '../lib/limitCzasu';
+import { wynikNieznany } from '../lib/limitCzasu';
 import { getHouseholdId, getUserProfile, handleAuthError } from './api';
 
 // Dane modułu Prąd: widoki z #168, funkcje modelu z #169 i tabele schematu
@@ -130,9 +130,7 @@ const TABELE = {
   faktury: () => db.energia.from('faktury'),
 };
 
-/** Zapis mógł dotrzeć albo nie: limit czasu, a zerwane połączenie i odpowiedź bramki nie mają kodu. */
-export const wynikNieznany = (err) =>
-  err?.code === LIMIT_CZASU || (!err?.code && !err?.brakSesji && !(err instanceof RangeError));
+export { wynikNieznany };
 
 // `autor` to zalogowany w chwili kliknięcia: po zmianie konta zapis rzuca ZmianaKonta (#200).
 

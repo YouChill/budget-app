@@ -82,7 +82,7 @@ export function Dymek({ active, payload, tytul, wiersze }) {
 }
 
 /** Dane, ładowanie albo błąd z ponowieniem — nigdy zera zamiast błędu (#219). */
-export function Stan({ zapytanie, children }) {
+export function Stan({ zapytanie, czego = 'danych o prądzie', children }) {
   if (zapytanie.dane !== undefined) {
     return (
       <>
@@ -101,7 +101,7 @@ export function Stan({ zapytanie, children }) {
   }
   return (
     <div role="alert" className="rounded-3xl bg-white/80 border border-gray-100 shadow-sm px-6 py-16 text-center space-y-4">
-      <p className="text-sm text-gray-600">Nie udało się wczytać danych o prądzie.</p>
+      <p className="text-sm text-gray-600">Nie udało się wczytać {czego}.</p>
       <Button onClick={zapytanie.refresh}>Spróbuj ponownie</Button>
     </div>
   );

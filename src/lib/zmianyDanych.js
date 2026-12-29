@@ -3,9 +3,10 @@
 // Ogłasza useSynchronizacja: po zdarzeniach z bazy i po powrocie do aplikacji.
 
 export const TABELE = ['transakcje', 'kategorie', 'osoby', 'transakcje_dowody', 'budzety', 'zobowiazania'];
-// Schemat `energia` nie ma zdarzeń na żywo (dane dopisuje synchronizacja na
-// Macu), więc ogłasza go tylko odświeżenie wszystkiego, np. powrót do aplikacji.
-export const WSZYSTKO = [...TABELE, 'energia'];
+// Bez zdarzeń na żywo: ogłasza je tylko odświeżenie wszystkiego, np. powrót do
+// aplikacji. `energia` dopisuje synchronizacja na Macu, a salda oszczędności
+// wpisuje się raz w miesiącu.
+export const WSZYSTKO = [...TABELE, 'energia', 'oszczednosci'];
 
 const sluchacze = new Set();
 

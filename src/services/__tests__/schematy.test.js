@@ -6,7 +6,7 @@ import { OBIEKTY } from '../../test/mocks/supabase';
 
 const TOKEN = 'token-sesji-testowej';
 const zadania = [];
-let api, ai, modul;
+let api, ai, oszczednosci, modul;
 
 const odpowiedz = (dane) => new Response(JSON.stringify(dane), {
   status: 200, headers: { 'Content-Type': 'application/json', 'Content-Range': '0-0/1' },
@@ -39,6 +39,7 @@ beforeAll(async () => {
   });
   api = await import('../api');
   ai = await import('../categoryAI');
+  oszczednosci = await import('../oszczednosci');
 });
 
 beforeEach(() => {
@@ -88,6 +89,11 @@ const PRZYPADKI = {
   getAllBudgetsForYear: () => api.getAllBudgetsForYear(2026),
   setBudget: () => api.setBudget(budzet),
   deleteBudget: () => api.deleteBudget(budzet),
+  getOszczednosci: () => oszczednosci.getOszczednosci(),
+  zapiszSalda: () => oszczednosci.zapiszSalda([{ konto_id: 'k1', miesiac: '2026-01-01', saldo: 1 }, { konto_id: 'k2', miesiac: '2026-01-01', saldo: null }]),
+  dodajKonto: () => oszczednosci.dodajKonto('k1', { nazwa: 'K' }, { miesiac: '2026-01-01', saldo: 1 }),
+  zmienKonto: () => oszczednosci.zmienKonto('k1', { nazwa: 'K' }),
+  usunKonto: () => oszczednosci.usunKonto('k1'),
   saveCategoryRule: () => ai.saveCategoryRule('opis', 'K'),
   saveCategoryRulesBatch: () => ai.saveCategoryRulesBatch([{ opis: 'opis', kategoria: 'K' }]),
   categorizeWithAI: () => ai.categorizeWithAI(['opis']),

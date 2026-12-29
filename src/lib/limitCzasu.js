@@ -7,6 +7,10 @@ export const LIMIT_CZASU = 'LIMIT_CZASU';
 /** Limit minął: zapis mógł dotrzeć albo nie. */
 export const czyLimitCzasu = (err) => err?.code === LIMIT_CZASU;
 
+/** Zapis mógł dotrzeć albo nie: limit czasu, a zerwane połączenie i odpowiedź bramki nie mają kodu. */
+export const wynikNieznany = (err) =>
+  czyLimitCzasu(err) || (!err?.code && !err?.brakSesji && !(err instanceof RangeError));
+
 const S = 1000;
 export const LIMIT_AI_MS = 60 * S; // do 100 opisów naraz przez zewnętrzne API
 export const LIMIT_HMAC_MS = 30 * S;

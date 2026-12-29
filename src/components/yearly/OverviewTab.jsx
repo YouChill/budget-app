@@ -54,7 +54,7 @@ export default function OverviewTab({
       </div>
 
       <div className="rounded-3xl bg-white/50 backdrop-blur border border-gray-100 shadow-sm p-6">
-        <h3 className="text-lg font-semibold text-gray-800 mb-4">Oszczędności skumulowane</h3>
+        <h3 className="text-lg font-semibold text-gray-800 mb-4">Nadwyżka skumulowana</h3>
         <ResponsiveContainer width="100%" height={250}>
           <AreaChart data={cumulativeSavings} margin={{ top: 5, right: 5, left: 5, bottom: 5 }}>
             <defs>
@@ -68,7 +68,7 @@ export default function OverviewTab({
             <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false}
               tickFormatter={formatOsKwot} width={45} />
             <Tooltip content={<AreaTooltip />} />
-            <Area type="monotone" dataKey="savings" name="Oszczędności" stroke="#6366f1" strokeWidth={2}
+            <Area type="monotone" dataKey="savings" name="Nadwyżka" stroke="#6366f1" strokeWidth={2}
               fill="url(#savingsGradient)" />
           </AreaChart>
         </ResponsiveContainer>

@@ -5,6 +5,7 @@ const SCIEZKI = {
   rok: <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />,
   kolejka: <><path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></>,
   budzety: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1" /></>,
+  oszczednosci: <><ellipse cx="12" cy="6" rx="8" ry="3" /><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6" /><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" /></>,
   import: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M7 10l5 5 5-5M12 15V3" /></>,
   'prad-podsumowanie': <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />,
   'prad-zuzycie': <path d="M3 12h4l3-9 4 18 3-9h4" />,

@@ -63,6 +63,7 @@ const CSVImport = leniwy('CSVImport', () => import('./components/CSVImport'));
 const YearlySummary = leniwy('YearlySummary', () => import('./components/YearlySummary'));
 const Kolejka = leniwy('Kolejka', () => import('./components/kolejka/Kolejka'));
 const SettingsPanel = leniwy('SettingsPanel', () => import('./components/settings/SettingsPanel'));
+const Oszczednosci = leniwy('Oszczednosci', () => import('./components/oszczednosci/Oszczednosci'));
 const Prad = leniwy('Prad', () => import('./components/prad/Prad'));
 
 const POZYCJA = Object.fromEntries(POZYCJE.map(p => [p.id, p]));
@@ -596,6 +597,10 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
                 element={zeSlownikami(
                   <CSVImport osoby={osoby} onSaved={kolejka.refresh} onOpenKolejka={() => przejdzDo('kolejka')} />
                 )}
+              />
+              <Route
+                path={POZYCJA.oszczednosci.sciezka}
+                element={<TylkoOnline isOffline={isOffline}><Oszczednosci /></TylkoOnline>}
               />
               <Route
                 path={USTAWIENIA.sciezka}
