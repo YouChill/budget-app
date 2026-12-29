@@ -39,6 +39,7 @@ export default function FormularzKonta({ konto, kolejnosc, salda, miesiacStartow
   const [noweId] = useState(() => (konto ? null : crypto.randomUUID()));
   // Po nieudanej próbie nie wiadomo, co jest w bazie, więc wysyłamy wszystkie pola.
   const bylaProbaRef = useRef(false);
+  const miesiaceProbRef = useRef(new Set()); // pierwsze saldo mogło się już zapisać w innym miesiącu
   const ustaw = (pole) => (v) => setPola(p => ({ ...p, [pole]: v }));
 
   const jego = konto ? salda.filter(s => s.konto_id === konto.id) : [];
@@ -56,7 +57,9 @@ export default function FormularzKonta({ konto, kolejnosc, salda, miesiacStartow
       if (kwota === null) return zapis.setBlad('Uzupełnij pole „Saldo”. Jeśli konto jest puste, wpisz 0.');
       if (Number.isNaN(kwota)) return zapis.setBlad('W polu „Saldo” wpisz kwotę, np. 1234,56.');
       if (kwota < 0) return zapis.setBlad('Saldo nie może być ujemne.');
-      return zapis.wykonaj((autor) => api.dodajKonto(noweId, { ...rekord, kolejnosc }, { miesiac, saldo: kwota }, autor), 'Konto dodane');
+      miesiaceProbRef.current.add(miesiac);
+      const pierwsze = [...miesiaceProbRef.current].map(m => ({ miesiac: m, saldo: m === miesiac ? kwota : null }));
+      return zapis.wykonaj((autor) => api.dodajKonto(noweId, { ...rekord, kolejnosc }, pierwsze, autor), 'Konto dodane');
     }
     const wszystkie = { ...rekord, zamkniete_od: pola.zamkniete_od || null };
     const zmiany = Object.fromEntries(Object.entries(wszystkie).filter(([pole, w]) => bylaProbaRef.current || (w ?? '') !== poczatkowe[pole]));

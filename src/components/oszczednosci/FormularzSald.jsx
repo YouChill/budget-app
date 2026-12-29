@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import * as api from '../../services/oszczednosci';
 import { useToast } from '../../contexts/ToastContext';
-import { formatCurrency } from '../../utils/calculations';
+import { formatCurrency, roundTo2 } from '../../utils/calculations';
 import { liczbaZPola } from '../prad/obliczenia';
 import { miesiacRok } from '../prad/format';
 import { istniejeW, miesiaceWstecz, przesun, saldoDo } from './obliczenia';
@@ -11,7 +11,12 @@ import { useZapis } from './useZapis';
 const LATA_WSTECZ = 10;
 const doPola = (saldo) => String(saldo).replace('.', ',');
 const klucz = (miesiac, kontoId) => `${miesiac} ${kontoId}`;
-const BLEDY = { 23503: 'Jednego z tych kont już nie ma. Mogło zostać usunięte na innym urządzeniu. Zamknij okno i spróbuj jeszcze raz.' };
+const NIEDOSTEPNE = 'Jedno z tych kont usunięto albo zamknięto na innym urządzeniu. Nic nie zapisano. Zapisz jeszcze raz, żeby zachować pozostałe kwoty.';
+const BLEDY = {
+  23503: NIEDOSTEPNE,
+  KONTO_NIEDOSTEPNE: NIEDOSTEPNE,
+  ZMIENIONY_OBOK: 'Któreś z tych sald zmieniono na innym urządzeniu. Nic nie zapisano. Zamknij okno i otwórz je jeszcze raz, żeby zobaczyć aktualne kwoty.',
+};
 
 /**
  * Salda wszystkich kont za jeden miesiąc. Po zmianie miesiąca wpisane kwoty zostają
@@ -22,14 +27,22 @@ export default function FormularzSald({ konta, salda, miesiacStartowy, biezacy, 
   const { addToast } = useToast();
   const zapis = useZapis({ onZamknij, onZmiana, bledy: BLEDY });
   // Lista pod oknem odświeża się w trakcie: porównujemy ze stanem z chwili otwarcia.
-  const [naStarcie] = useState(() => new Map(salda.map(s => [klucz(s.miesiac, s.konto_id), doPola(s.saldo)])));
+  const [naStarcie] = useState(() => new Map(salda.map(s => [klucz(s.miesiac, s.konto_id), s.saldo])));
+  const [nazwy] = useState(() => new Map(konta.map(k => [k.id, k.nazwa])));
   const [miesiac, setMiesiac] = useState(miesiacStartowy);
   const [teksty, setTeksty] = useState({});
-  // Po próbie o nieznanym wyniku w bazie może być już nowa kwota, więc wysyłamy także przywrócone.
-  const [wyslane, setWyslane] = useState([]);
+  // Kwoty z wcześniejszych prób: mogą być już w bazie, więc wysyłamy także przywrócone.
+  const [proby, setProby] = useState({}); // klucz → [saldo]
 
-  const wartosc = (k) => teksty[k] ?? naStarcie.get(k) ?? '';
-  const zmienione = Object.keys(teksty).filter(k => teksty[k].trim() !== (naStarcie.get(k) ?? '') || wyslane.includes(k));
+  const wartosc = (k) => teksty[k] ?? (naStarcie.has(k) ? doPola(naStarcie.get(k)) : '');
+  const doZapisu = Object.keys(teksty).filter(k => teksty[k].trim() !== (naStarcie.has(k) ? doPola(naStarcie.get(k)) : '') || proby[k]);
+  // Konto mogło zniknąć albo zostać zamknięte na innym urządzeniu już po otwarciu okna.
+  const dostepne = (k) => {
+    const [m, id] = k.split(' ');
+    return konta.some(x => x.id === id && istniejeW(x, m));
+  };
+  const zmienione = doZapisu.filter(dostepne);
+  const pominiete = [...new Set(doZapisu.filter(k => !dostepne(k)).map(k => nazwy.get(k.split(' ')[1])))];
   const inneMiesiace = [...new Set(zmienione.map(k => k.split(' ')[0]))].filter(m => m !== miesiac).sort();
   const widoczne = konta.filter(k => istniejeW(k, miesiac));
   const od = [przesun(biezacy, -12 * LATA_WSTECZ), salda[0]?.miesiac ?? biezacy].sort()[0];
@@ -38,17 +51,18 @@ export default function FormularzSald({ konta, salda, miesiacStartowy, biezacy, 
     const zmiany = [];
     for (const k of zmienione) {
       const [m, konto_id] = k.split(' ');
-      const saldo = liczbaZPola(teksty[k]);
+      const wpisane = liczbaZPola(teksty[k]);
+      const saldo = wpisane === null || Number.isNaN(wpisane) ? wpisane : roundTo2(wpisane);
       const gdzie = `${konta.find(x => x.id === konto_id).nazwa}, ${miesiacRok(m)}`;
       if (Number.isNaN(saldo)) return zapis.setBlad(`${gdzie}: wpisz kwotę, np. 1234,56.`);
       if (saldo < 0) return zapis.setBlad(`${gdzie}: saldo nie może być ujemne.`);
-      zmiany.push({ konto_id, miesiac: m, saldo });
+      zmiany.push({ konto_id, miesiac: m, saldo, mozliwe: [naStarcie.get(k) ?? null, ...(proby[k] ?? [])] });
     }
     if (!zmiany.length) {
       addToast('Nic nie zmieniono', 'info');
       return onZamknij();
     }
-    setWyslane(zmienione);
+    setProby(p => ({ ...p, ...Object.fromEntries(zmiany.map(z => [klucz(z.miesiac, z.konto_id), [...(p[klucz(z.miesiac, z.konto_id)] ?? []), z.saldo]])) }));
     return zapis.wykonaj((autor) => api.zapiszSalda(zmiany, autor), 'Salda zapisane');
   };
 
@@ -84,6 +98,9 @@ export default function FormularzSald({ konta, salda, miesiacStartowy, biezacy, 
         );
       })}
       {!widoczne.length && <p className="text-sm text-gray-600">W tym miesiącu nie było otwartych kont.</p>}
+      {pominiete.length > 0 && (
+        <p role="status" className="text-sm text-amber-800">Nie zapiszą się kwoty kont usuniętych albo zamkniętych na innym urządzeniu: {pominiete.join(', ')}.</p>
+      )}
       {inneMiesiace.length > 0 && (
         <p className="text-sm text-gray-600">Zapiszą się też zmiany za: {inneMiesiace.map(miesiacRok).join(', ')}.</p>
       )}

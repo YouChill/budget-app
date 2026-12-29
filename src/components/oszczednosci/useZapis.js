@@ -20,9 +20,10 @@ export function useZapis({ onZamknij, onZmiana, bledy = {} }) {
     return () => { otwartyRef.current = false; };
   }, []);
 
-  const opisBledu = (err) => bledy[err?.code]
+  const powod = (err) => bledy[err?.code]
     ?? (/^(22...|23514)$/.test(err?.code ?? '') ? 'Baza odrzuciła te wartości. Sprawdź kwoty i miesiące.' : null)
     ?? `${wynikNieznany(err) ? 'Nie wiadomo, czy zmiana dotarła.' : 'Nie udało się zapisać.'} ${radaPoBledzie(err)}`;
+  const opisBledu = (err) => `${powod(err)}${err?.czesciowo && !wynikNieznany(err) ? ' Część zmian jest już zapisana.' : ''}`;
 
   const wykonaj = async (operacja, potwierdzenie) => {
     const autor = biezacyUzytkownik(); // przed pierwszym await — wpis jest jego

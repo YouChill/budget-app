@@ -23,7 +23,9 @@ const SALDA = [
 
 /** To samo co widok budzet.v_oszczednosci_miesieczne (jego SQL ma własne testy). */
 export function widokMiesieczny(konta, salda, biezacy = '2026-12-01') {
-  const daty = salda.map(s => s.miesiac);
+  // Jak w SQL: konto liczy się od pierwszego salda sprzed zamknięcia, późniejsze pomijamy.
+  konta = konta.filter(k => salda.some(s => s.konto_id === k.id && (!k.zamkniete_od || s.miesiac < k.zamkniete_od)));
+  const daty = salda.filter(s => konta.some(k => k.id === s.konto_id && (!k.zamkniete_od || s.miesiac < k.zamkniete_od))).map(s => s.miesiac);
   if (!daty.length) return [];
   const koniec = [...daty, ...konta.map(k => k.zamkniete_od).filter(z => z && z <= biezacy)].sort().at(-1);
   const stan = (k, m) => (k.zamkniete_od && k.zamkniete_od <= m ? undefined : salda.filter(s => s.konto_id === k.id && s.miesiac <= m).sort((a, b) => a.miesiac.localeCompare(b.miesiac)).at(-1));

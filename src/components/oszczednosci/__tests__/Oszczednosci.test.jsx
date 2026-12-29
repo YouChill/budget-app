@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('../../../lib/supabase', () => ({ supabase: {}, db: {} }));
 vi.mock('../../../services/oszczednosci', () => ({ getOszczednosci: vi.fn(), zapiszSalda: vi.fn(), dodajKonto: vi.fn(), zmienKonto: vi.fn(), usunKonto: vi.fn() }));
 
 import * as api from '../../../services/oszczednosci';
+import { ustawBiezacego } from '../../../lib/wlasciciel';
 import { ToastProvider } from '../../../contexts/ToastContext';
 import { widokMiesieczny } from '../../../test/atrapaOszczednosci';
 import Oszczednosci from '../Oszczednosci';
@@ -34,6 +35,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   cleanup();
+  ustawBiezacego(undefined);
   vi.useRealTimers();
   await new Promise(r => setTimeout(r, 20)); // popstate po zamkniętym oknie
 });
@@ -114,7 +116,7 @@ describe('salda za miesiąc', () => {
     await user.click(okno().getByRole('button', { name: 'Bez zmian: Obligacje B' }));
     await zapisz();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(api.zapiszSalda.mock.calls[0][0]).toEqual([{ konto_id: 'b', miesiac: '2026-11-01', saldo: 500 }]);
+    expect(api.zapiszSalda.mock.calls[0][0]).toEqual([{ konto_id: 'b', miesiac: '2026-11-01', saldo: 500, mozliwe: [null] }]);
     expect(api.getOszczednosci).toHaveBeenCalledTimes(2);
   });
 
@@ -128,7 +130,7 @@ describe('salda za miesiąc', () => {
     expect(okno().getByText('Zapiszą się też zmiany za: grudzień 2026.')).toBeInTheDocument();
     await zapisz();
     expect(api.zapiszSalda.mock.calls[0][0]).toEqual([
-      { konto_id: 'a', miesiac: '2026-12-01', saldo: 1300.25 }, { konto_id: 'a', miesiac: '2026-09-01', saldo: 0 },
+      { konto_id: 'a', miesiac: '2026-12-01', saldo: 1300.25, mozliwe: [null] }, { konto_id: 'a', miesiac: '2026-09-01', saldo: 0, mozliwe: [null] },
     ]);
   });
 
@@ -144,7 +146,7 @@ describe('salda za miesiąc', () => {
     await user.clear(okno().getByLabelText('Konto A'));
     await user.type(okno().getByLabelText('Konto A'), '1200,5');
     await zapisz();
-    expect(api.zapiszSalda.mock.calls[0][0]).toEqual([{ konto_id: 'b', miesiac: '2026-11-01', saldo: null }]);
+    expect(api.zapiszSalda.mock.calls[0][0]).toEqual([{ konto_id: 'b', miesiac: '2026-11-01', saldo: null, mozliwe: [510] }]);
   });
 
   it('po nieudanym zapisie kwoty zostają, a przywrócona też się wysyła', async () => {
@@ -160,7 +162,58 @@ describe('salda za miesiąc', () => {
     await user.clear(pole);
     await user.type(pole, '1200,5');
     await zapisz();
-    expect(api.zapiszSalda.mock.calls[1][0]).toEqual([{ konto_id: 'a', miesiac: '2026-11-01', saldo: 1200.5 }]);
+    expect(api.zapiszSalda.mock.calls[1][0]).toEqual([{ konto_id: 'a', miesiac: '2026-11-01', saldo: 1200.5, mozliwe: [1200.5, 1] }]);
+    expect(api.getOszczednosci).toHaveBeenCalledTimes(3); // start, po błędzie, po zapisie
+  });
+
+  it('konto usunięte obok: komunikat, a ponowiony zapis zachowuje resztę', async () => {
+    api.zapiszSalda.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'KONTO_NIEDOSTEPNE' }));
+    await otworzSalda();
+    await user.type(okno().getByLabelText('Konto A'), '5');
+    await user.type(okno().getByLabelText('Obligacje B'), '6');
+    ustaw([A], PELNE.filter(s => s.konto_id === 'a'));
+    await zapisz();
+    expect(await okno().findByRole('status')).toHaveTextContent('Nie zapiszą się kwoty kont usuniętych albo zamkniętych na innym urządzeniu: Obligacje B.');
+    await zapisz();
+    expect(api.zapiszSalda.mock.calls[1][0]).toEqual([{ konto_id: 'a', miesiac: '2026-12-01', saldo: 5, mozliwe: [null, 5] }]);
+  });
+
+  it('zapis dostaje osobę z chwili kliknięcia; po zmianie konta nie ma komunikatu ani zamknięcia', async () => {
+    ustawBiezacego('u1');
+    let dokoncz;
+    api.zapiszSalda.mockReturnValueOnce(new Promise(r => { dokoncz = r; }));
+    await otworzSalda();
+    await user.type(okno().getByLabelText('Konto A'), '5');
+    await zapisz();
+    expect(api.zapiszSalda.mock.calls[0][1]).toBe('u1');
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' }); // w trakcie zapisu nic nie zamyka
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    ustawBiezacego('u2');
+    await act(async () => dokoncz());
+    expect(screen.queryByText('Salda zapisane')).not.toBeInTheDocument();
+    expect(api.getOszczednosci).toHaveBeenCalledTimes(1);
+  });
+
+  it('okno zamknięte przez „wstecz”: błąd trafia do powiadomienia, a nowe okno zostaje otwarte', async () => {
+    let odrzuc;
+    let dokoncz;
+    api.zapiszSalda.mockReturnValueOnce(new Promise((_, r) => { odrzuc = r; })).mockReturnValueOnce(new Promise(r => { dokoncz = r; }));
+    await otworzSalda();
+    const wstecz = async () => {
+      await user.type(okno().getByLabelText('Konto A'), '5');
+      await zapisz();
+      window.history.back();
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    };
+    await wstecz();
+    await act(async () => odrzuc(new Error('Failed to fetch')));
+    expect(screen.getByText(/Nie wiadomo, czy zmiana dotarła/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Wpisz salda za miesiąc' }));
+    await wstecz();
+    await user.click(screen.getByRole('button', { name: 'Wpisz salda za miesiąc' }));
+    await act(async () => dokoncz());
+    expect(screen.getByText('Salda zapisane')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
   it('zamkniętego konta nie ma w miesiącach po zamknięciu', async () => {
@@ -189,7 +242,29 @@ describe('konto', () => {
     await zapisz();
     const [pierwsze, drugie] = api.dodajKonto.mock.calls;
     expect(drugie[0]).toBe(pierwsze[0]);
-    expect(drugie.slice(1, 3)).toEqual([{ nazwa: 'ETF', rodzaj: 'etf', opakowanie: 'ikze', kolejnosc: 3 }, { miesiac: '2026-11-01', saldo: 10 }]);
+    expect(drugie.slice(1, 3)).toEqual([{ nazwa: 'ETF', rodzaj: 'etf', opakowanie: 'ikze', kolejnosc: 3 }, [{ miesiac: '2026-11-01', saldo: 10 }]]);
+    // Tamta próba mogła zapisać listopad, więc po zmianie miesiąca trzeba go usunąć.
+    await user.click(screen.getByRole('button', { name: 'Dodaj konto' }));
+    api.dodajKonto.mockRejectedValueOnce(new Error('Failed to fetch'));
+    await user.type(okno().getByLabelText(/^Nazwa/), 'X');
+    await user.type(okno().getByLabelText(/^Saldo\s*W/), '500');
+    await zapisz();
+    await okno().findByRole('alert');
+    await user.selectOptions(okno().getByLabelText('Saldo na koniec miesiąca'), '2026-10-01');
+    await zapisz();
+    expect(api.dodajKonto.mock.calls[3][2]).toEqual([{ miesiac: '2026-11-01', saldo: null }, { miesiac: '2026-10-01', saldo: 500 }]);
+  });
+
+  it('po nieudanej zmianie konta kolejna próba wysyła wszystkie pola', async () => {
+    api.zmienKonto.mockRejectedValueOnce(new Error('Failed to fetch'));
+    renderuj();
+    await user.click(await screen.findByRole('button', { name: 'Edytuj: Konto A' }));
+    await user.type(okno().getByLabelText(/^Nazwa/), 'x');
+    await zapisz();
+    await okno().findByRole('alert');
+    await user.type(okno().getByLabelText(/^Nazwa/), '{Backspace}');
+    await zapisz();
+    expect(api.zmienKonto.mock.calls.map(c => c[1])).toEqual([{ nazwa: 'Konto Ax' }, { nazwa: 'Konto A', rodzaj: 'konto', opakowanie: null, zamkniete_od: null }]);
   });
 
   it('zamknięcie: wysyła tylko to pole, ostrzega o późniejszych saldach, bez usuwania', async () => {
