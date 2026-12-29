@@ -168,6 +168,10 @@ INSERT INTO pojazdy.tankowania (id, household_id, auto_id, data, litry, przebieg
   ('d1000000-0000-0000-0000-000000000013', '11111111-1111-1111-1111-111111111111', 'c1000000-0000-0000-0000-000000000001', '2031-06-20', 25.00, 14400, true,  '2031-06-20 20:00:00+02');
 -- Usunięcie spiętego wydatku tylko rozpina transakcja_id (ON DELETE SET NULL), tankowanie zostaje.
 DELETE FROM budzet.transakcje WHERE id = 'f1000000-0000-0000-0000-000000000005';
+-- Spięcie z transakcją typu Przychód (lub zmiana typu wydatku na Przychód) nie udaje wydatku w widokach.
+UPDATE pojazdy.tankowania
+   SET transakcja_id = 'f1000000-0000-0000-0000-000000000009'
+ WHERE id = 'd1000000-0000-0000-0000-000000000000';
 DO $$ BEGIN
   ASSERT (SELECT spalanie_l_100km IS NULL AND dystans_odcinka_km IS NULL
             FROM pojazdy.v_tankowania WHERE id = 'd1000000-0000-0000-0000-000000000010'),
@@ -181,6 +185,12 @@ DO $$ BEGIN
   ASSERT (SELECT transakcja_id IS NULL AND litry = 20.00
             FROM pojazdy.tankowania WHERE id = 'd1000000-0000-0000-0000-000000000005'),
     'usunięcie wydatku zeruje transakcja_id bez kasowania tankowania';
+  ASSERT (SELECT wydatek_kwota IS NULL AND wydatek_data IS NULL
+            FROM pojazdy.v_tankowania WHERE id = 'd1000000-0000-0000-0000-000000000000'),
+    'przychód spięty z tankowaniem nie udaje wydatku w v_tankowania';
+  ASSERT (SELECT tankowania_bez_wydatku = 2 AND koszt_wydatkow = 0
+            FROM pojazdy.v_miesieczne WHERE miesiac = '2031-02-01'),
+    'przychód spięty z tankowaniem nie zmniejsza tankowania_bez_wydatku w v_miesieczne';
 END $$;
 ROLLBACK;
 

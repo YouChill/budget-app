@@ -112,7 +112,7 @@ WITH porzadek AS (
   SELECT t.*,
          tr.kwota AS wydatek_kwota,
          tr.data  AS wydatek_data,
-         CASE WHEN tr.id IS NOT NULL AND tr.typ = 'Wydatek'
+         CASE WHEN tr.id IS NOT NULL
               THEN COALESCE(t.kwota_paragonu, tr.kwota)
          END AS koszt_paliwa,
          t.do_pelna AND t.przebieg_km IS NOT NULL AS czy_kotwica,
@@ -124,7 +124,7 @@ WITH porzadek AS (
          END AS sort_przebieg
     FROM pojazdy.tankowania t
     LEFT JOIN budzet.transakcje tr
-      ON tr.id = t.transakcja_id AND tr.household_id = t.household_id
+      ON tr.id = t.transakcja_id AND tr.household_id = t.household_id AND tr.typ = 'Wydatek'
 ), szeregi AS (
   SELECT p.*,
          -- Liczba kotwic ściśle przed bieżącym wierszem: spina przedział (kotwica_{k-1}, kotwica_k]
@@ -228,7 +228,7 @@ WITH wydatki AS (
          date_trunc('month', vt.data)::date AS miesiac,
          sum(vt.litry) AS litry,
          count(*)::int AS liczba_tankowan,
-         (count(*) FILTER (WHERE vt.transakcja_id IS NULL))::int AS tankowania_bez_wydatku,
+         (count(*) FILTER (WHERE vt.wydatek_kwota IS NULL))::int AS tankowania_bez_wydatku,
          (count(*) FILTER (WHERE vt.dystans_odcinka_km IS NOT NULL))::int AS liczba_odcinkow,
          sum(vt.dystans_odcinka_km) AS dystans_odcinkow_km,
          sum(vt.litry_odcinka) AS litry_odcinkow,
