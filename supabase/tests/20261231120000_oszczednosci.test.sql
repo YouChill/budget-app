@@ -153,6 +153,7 @@ BEGIN
     ('ujemne saldo', '23514', format('INSERT INTO budzet.salda_oszczednosci (household_id, konto_id, miesiac, saldo) VALUES (%L, %L, ''2020-08-01'', -1)', ha, a1)),
     ('saldo bez kwoty', '23502', format('INSERT INTO budzet.salda_oszczednosci (household_id, konto_id, miesiac) VALUES (%L, %L, ''2020-08-01'')', ha, a1)),
     ('nieznany rodzaj', '23514', format('INSERT INTO budzet.konta_oszczednosci (household_id, nazwa, rodzaj) VALUES (%L, ''x'', ''karta'')', ha)),
+    ('nieznane opakowanie', '23514', format('INSERT INTO budzet.konta_oszczednosci (household_id, nazwa, opakowanie) VALUES (%L, ''x'', ''ofe'')', ha)),
     ('pusta nazwa', '23514', format('INSERT INTO budzet.konta_oszczednosci (household_id, nazwa) VALUES (%L, ''  '')', ha)),
     ('zamknięcie nie od 1. dnia', '23514', format('UPDATE budzet.konta_oszczednosci SET zamkniete_od = ''2020-08-15'' WHERE id = %L', a1)),
     ('ta sama nazwa otwartego konta', '23505', format('INSERT INTO budzet.konta_oszczednosci (household_id, nazwa) VALUES (%L, '' konto 1 '')', ha)),
@@ -165,6 +166,15 @@ BEGIN
     END;
     ASSERT v_kod = r.kod, format('%s: oczekiwany %s, jest %s', r.opis, r.kod, v_kod);
   END LOOP;
+
+  -- Każdy rodzaj z każdym opakowaniem i bez niego.
+  INSERT INTO budzet.konta_oszczednosci (household_id, nazwa, rodzaj, opakowanie)
+  SELECT ha, concat('kombinacja ', x, ' ', o), x, o
+    FROM unnest(ARRAY['konto', 'lokata', 'obligacje', 'akcje', 'etf', 'fundusz', 'zloto', 'srebro', 'mieszane', 'inne']) x,
+         unnest(ARRAY[NULL, 'ike', 'ikze', 'ppe', 'ppk']) o;
+  DELETE FROM budzet.konta_oszczednosci WHERE nazwa LIKE 'kombinacja %';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 50, 'rodzaj i opakowanie są niezależne';
 
   -- Nazwa zamkniętego konta jest wolna, a konto bez sald można usunąć.
   INSERT INTO budzet.konta_oszczednosci (household_id, nazwa) VALUES (ha, 'Lokata');

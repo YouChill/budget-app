@@ -4,7 +4,9 @@
 -- z budzet.transakcje i nie wchodzi do sum Miesiąca i Roku.
 --
 -- Decyzje właściciela (2026-12-29): salda widzi całe gospodarstwo, tylko PLN,
--- a konta dodane i zamknięte są osobną pozycją obok przyrostu.
+-- a konta dodane i zamknięte są osobną pozycją obok przyrostu. W co włożono
+-- pieniądze (rodzaj) i w jakim programie emerytalnym (opakowanie) to dwa osobne
+-- pola, bo np. ETF może być w IKE. Złoto czy akcje też mają saldo w złotych.
 --
 -- Tylko dodaje obiekty, więc działająca aplikacja nic nie zauważy.
 -- Rollback: supabase/rollbacks/20261231120000_oszczednosci.sql.
@@ -16,7 +18,9 @@ CREATE TABLE budzet.konta_oszczednosci (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   household_id  uuid NOT NULL REFERENCES public.households(id) ON DELETE CASCADE,
   nazwa         text NOT NULL CHECK (btrim(nazwa) <> ''),
-  rodzaj        text NOT NULL DEFAULT 'konto' CHECK (rodzaj IN ('konto', 'lokata', 'inne')),
+  rodzaj        text NOT NULL DEFAULT 'konto' CHECK (rodzaj IN (
+                  'konto', 'lokata', 'obligacje', 'akcje', 'etf', 'fundusz', 'zloto', 'srebro', 'mieszane', 'inne')),
+  opakowanie    text CHECK (opakowanie IN ('ike', 'ikze', 'ppe', 'ppk')),
   kolejnosc     integer NOT NULL DEFAULT 0,
   zamkniete_od  date CHECK (extract(day FROM zamkniete_od) = 1),
   created_at    timestamptz NOT NULL DEFAULT now(),
@@ -24,6 +28,8 @@ CREATE TABLE budzet.konta_oszczednosci (
   CONSTRAINT konta_oszczednosci_id_household UNIQUE (id, household_id)
 );
 COMMENT ON TABLE budzet.konta_oszczednosci IS 'Konta oszczędnościowe gospodarstwa (PLN). Bez numerów kont';
+COMMENT ON COLUMN budzet.konta_oszczednosci.rodzaj IS 'W co włożone są pieniądze; mieszane = kilka rzeczy na jednym koncie';
+COMMENT ON COLUMN budzet.konta_oszczednosci.opakowanie IS 'Program emerytalny; NULL = zwykłe konto, bez opakowania';
 COMMENT ON COLUMN budzet.konta_oszczednosci.zamkniete_od IS
   'Pierwszy miesiąc bez konta (1. dzień miesiąca); NULL = otwarte. Salda od tego miesiąca widoki pomijają';
 

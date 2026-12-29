@@ -347,8 +347,11 @@ kont, a nie przychody ani wydatki: nie wchodzą do sum Miesiąca i Roku.
 
 | Tabela | Pola |
 |------|-----|
-| `konta_oszczednosci` | `nazwa`, `rodzaj` (`konto` / `lokata` / `inne`), `kolejnosc`, `zamkniete_od` (pierwszy miesiąc bez konta). Bez numerów kont |
+| `konta_oszczednosci` | `nazwa`, `rodzaj` (`konto` / `lokata` / `obligacje` / `akcje` / `etf` / `fundusz` / `zloto` / `srebro` / `mieszane` / `inne`), `opakowanie` (`ike` / `ikze` / `ppe` / `ppk`, puste = zwykłe), `kolejnosc`, `zamkniete_od` (pierwszy miesiąc bez konta). Bez numerów kont |
 | `salda_oszczednosci` | `konto_id`, `miesiac` (1. dzień), `saldo` na koniec miesiąca, `uwagi`. Jedno na konto i miesiąc |
+
+Złoto, akcje itp. też mają saldo w złotych, bez ilości i kursów. `rodzaj` mówi, w co
+włożono pieniądze, a `opakowanie`, w jakim programie emerytalnym (ETF w IKE).
 
 Konta z saldami nie da się usunąć, tylko zamknąć. Brak salda to nie zero: widok
 `v_oszczednosci_konta` podaje wtedy ostatnie znane z datą (`saldo_z_miesiaca`).
