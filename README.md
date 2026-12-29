@@ -340,6 +340,33 @@ więc ponowiony „Zapisz” po zerwanym połączeniu nie robi duplikatu (#251, 
 | rok | INTEGER |
 | zakres | TEXT |
 
+### konta_oszczednosci, salda_oszczednosci (#291)
+
+Konta oszczędnościowe i ich salda, wpisywane raz w miesiącu, tylko w PLN. To stan
+kont, a nie przychody ani wydatki: nie wchodzą do sum Miesiąca i Roku.
+
+| Tabela | Pola |
+|------|-----|
+| `konta_oszczednosci` | `nazwa`, `rodzaj` (`konto` / `lokata` / `obligacje` / `akcje` / `etf` / `fundusz` / `zloto` / `srebro` / `mieszane` / `inne`), `opakowanie` (`ike` / `ikze` / `ppe` / `ppk`, puste = zwykłe), `kolejnosc`, `zamkniete_od` (pierwszy miesiąc bez konta). Bez numerów kont |
+| `salda_oszczednosci` | `konto_id`, `miesiac` (1. dzień), `saldo` na koniec miesiąca, `uwagi`. Jedno na konto i miesiąc |
+
+Złoto, akcje itp. też mają saldo w złotych, bez ilości i kursów. `rodzaj` mówi, w co
+włożono pieniądze, a `opakowanie`, w jakim programie emerytalnym (ETF w IKE).
+
+Konta z saldami nie da się usunąć, tylko zamknąć. Brak salda to nie zero: widok
+`v_oszczednosci_konta` podaje wtedy ostatnie znane z datą (`saldo_z_miesiaca`).
+Widok `v_oszczednosci_miesieczne` liczy stan łączny, a jego zmianę dzieli na:
+
+- `przyrost`: konta obecne w tym i poprzednim miesiącu, czyli wpłaty, wypłaty,
+  odsetki i zmiana wyceny razem, więc nie „odłożono”;
+- `dodane` i `zamkniete`: salda kont, które doszły albo zniknęły. Przelew na nową
+  lokatę to ujemny `przyrost` i taka sama kwota w `dodane`.
+
+`komplet = false` oznacza miesiąc bez części sald, a `przyrost_pewny = false`
+przyrost, na który wpływa brakujące saldo z tego lub poprzedniego miesiąca.
+Konto bez żadnego salda jest dla widoków niewidoczne i nie zmienia `komplet`,
+więc aplikacja ma wymagać salda przy dodawaniu konta albo o nim ostrzegać.
+
 ## Zmienne środowiskowe
 
 | Zmienna | Wymagana | Opis |
@@ -494,7 +521,7 @@ część wspólna: `profiles`, `households`.
 | Schemat | Zawartość |
 |---|---|
 | `public` | `profiles`, `households`, `handle_new_user`, `profiles_lock_household`. Nic z modułów |
-| `budzet` | tabele i funkcje modułu wydatków: `transakcje`, `transakcje_dowody`, `budzety`, `kategorie`, `osoby`, `category_rules`, `reguly_rozpoznawania`, `kontrahenci_aliasy`, `zobowiazania`, kopie `transakcje_backup_*`; RPC `importuj_transakcje`, `kolejka_*`, `istniejace_odciski`, `match_category_rules`, … |
+| `budzet` | tabele i funkcje modułu wydatków: `transakcje`, `transakcje_dowody`, `budzety`, `kategorie`, `osoby`, `category_rules`, `reguly_rozpoznawania`, `kontrahenci_aliasy`, `zobowiazania`, kopie `transakcje_backup_*`; oszczędności (#291): `konta_oszczednosci`, `salda_oszczednosci`, widoki `v_oszczednosci_konta`, `v_oszczednosci_miesieczne`; RPC `importuj_transakcje`, `kolejka_*`, `istniejace_odciski`, `match_category_rules`, … |
 | `energia` | moduł Prąd (#165); `odczyty_miesieczne` (#166). Widoki tylko do odczytu (#168): `v_dzienne`, `v_miesieczne`, `v_sezony`, `v_profil_godzinowy`, `v_zmiany_efekt` (+ `zmiany_efekt(p_dni)`), `v_wydajnosc`. Model zwrotu (#169): RPC `model_zwrotu(p_horyzont)`, `model_zwrotu_podsumowanie(p_horyzont)`. Import historii i synchronizacja `energia sync` (#167): [`scripts/energia/README.md`](scripts/energia/README.md) |
 
 Przenosiny szły w trybie expand → contract:
