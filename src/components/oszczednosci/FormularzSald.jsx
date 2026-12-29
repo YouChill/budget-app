@@ -15,7 +15,7 @@ const NIEDOSTEPNE = 'Jedno z tych kont usunięto albo zamknięto na innym urząd
 const BLEDY = {
   23503: NIEDOSTEPNE,
   KONTO_NIEDOSTEPNE: NIEDOSTEPNE,
-  ZMIENIONY_OBOK: 'Któreś z tych sald zmieniono na innym urządzeniu. Nic nie zapisano. Zamknij okno i otwórz je jeszcze raz, żeby zobaczyć aktualne kwoty.',
+  ZMIENIONY_OBOK: 'Okno pokazuje nieaktualne kwoty: któreś z tych sald już się zmieniło. Nic nie zapisano. Zamknij okno i otwórz je jeszcze raz.',
 };
 
 /**

@@ -166,6 +166,15 @@ describe('salda za miesiąc', () => {
     expect(api.getOszczednosci).toHaveBeenCalledTimes(3); // start, po błędzie, po zapisie
   });
 
+  it('kwota zaokrąglona do groszy jak w bazie; częściowy zapis jest nazwany', async () => {
+    api.zapiszSalda.mockRejectedValueOnce(Object.assign(new Error('x'), { code: '42501', czesciowo: true }));
+    await otworzSalda();
+    await user.type(okno().getByLabelText('Konto A'), '10,126');
+    await zapisz();
+    expect(api.zapiszSalda.mock.calls[0][0][0].saldo).toBe(10.13);
+    expect(await okno().findByRole('alert')).toHaveTextContent('Część zmian jest już zapisana.');
+  });
+
   it('konto usunięte obok: komunikat, a ponowiony zapis zachowuje resztę', async () => {
     api.zapiszSalda.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'KONTO_NIEDOSTEPNE' }));
     await otworzSalda();

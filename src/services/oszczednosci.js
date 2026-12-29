@@ -66,11 +66,11 @@ export async function zapiszSalda(zmiany, autor) {
     db.budzet.from('salda_oszczednosci').select('konto_id, miesiac, saldo').eq('household_id', household_id)
       .in('konto_id', ids).in('miesiac', [...new Set(zmiany.map(z => z.miesiac))]).then(wynik),
   ]);
-  for (const { konto_id, miesiac, mozliwe } of zmiany) {
+  for (const { konto_id, miesiac, saldo, mozliwe } of zmiany) {
     const konto = konta.find(k => k.id === konto_id);
     if (!konto || (konto.zamkniete_od && konto.zamkniete_od <= miesiac)) throw odmowa('KONTO_NIEDOSTEPNE', 'Konto usunięte albo zamknięte');
     const wBazie = salda.find(s => s.konto_id === konto_id && s.miesiac === miesiac)?.saldo ?? null;
-    if (!mozliwe.includes(wBazie)) throw odmowa('ZMIENIONY_OBOK', 'Saldo zmieniono obok');
+    if (wBazie !== saldo && !mozliwe.includes(wBazie)) throw odmowa('ZMIENIONY_OBOK', 'Saldo zmieniono obok');
   }
   await getHouseholdId(autor); // odczyt trwał, konto mogło się zmienić
   await wyslijSalda(zmiany, household_id);

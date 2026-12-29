@@ -92,6 +92,11 @@ describe('zapiszSalda', () => {
     expect(baza.zapisy).toEqual([]);
   });
 
+  it('ta sama kwota wpisana obok to nie konflikt', async () => {
+    await api.zapiszSalda([zmiana('a', '11', 200, [null])]);
+    expect(salda()).toContain('h1 a 11 200');
+  });
+
   it('przed zamknięciem konta saldo można poprawić', async () => {
     await api.zapiszSalda([zmiana('b', '10', 60, [50])]);
     expect(salda()).toContain('h1 b 10 60');
