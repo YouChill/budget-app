@@ -109,7 +109,7 @@ describe('Miesiąc', () => {
     await screen.findByText('Transakcje (1)');
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     act(() => { window.dispatchEvent(new Event('offline')); });
-    expect(screen.getByText('Brak połączenia — dane mogą być nieaktualne.')).toBeInTheDocument();
+    expect(await screen.findByText('Brak połączenia — dane mogą być nieaktualne.')).toBeInTheDocument();
     expect(screen.getByText('Transakcje (1)')).toBeInTheDocument();
   });
 });

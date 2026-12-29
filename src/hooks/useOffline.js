@@ -1,23 +1,21 @@
-import { useState, useEffect, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import { czyBezTokenu, poZmianieTokenu } from '../lib/odswiezanieTokenu';
 
+const poZmianieSieci = (fn) => {
+  window.addEventListener('offline', fn);
+  window.addEventListener('online', fn);
+  return () => {
+    window.removeEventListener('offline', fn);
+    window.removeEventListener('online', fn);
+  };
+};
+const brakSieci = () => !navigator.onLine;
+
 // Bez sieci albo bez tokenu (#258): w obu przypadkach nic nie jest wysyłane.
+// useSyncExternalStore sprawdza stan także tuż po rozpoczęciu nasłuchu, więc
+// zmiana sieci między narysowaniem a nasłuchem nie przepada.
 export function useOffline() {
-  const [brakSieci, setBrakSieci] = useState(!navigator.onLine);
+  const bezSieci = useSyncExternalStore(poZmianieSieci, brakSieci);
   const bezTokenu = useSyncExternalStore(poZmianieTokenu, czyBezTokenu);
-
-  useEffect(() => {
-    const handleOffline = () => setBrakSieci(true);
-    const handleOnline = () => setBrakSieci(false);
-
-    window.addEventListener('offline', handleOffline);
-    window.addEventListener('online', handleOnline);
-
-    return () => {
-      window.removeEventListener('offline', handleOffline);
-      window.removeEventListener('online', handleOnline);
-    };
-  }, []);
-
-  return { isOffline: brakSieci || bezTokenu };
+  return { isOffline: bezSieci || bezTokenu };
 }
