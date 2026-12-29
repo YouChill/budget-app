@@ -340,6 +340,28 @@ więc ponowiony „Zapisz” po zerwanym połączeniu nie robi duplikatu (#251, 
 | rok | INTEGER |
 | zakres | TEXT |
 
+### konta_oszczednosci, salda_oszczednosci (#291)
+
+Konta oszczędnościowe i ich salda, wpisywane raz w miesiącu, tylko w PLN. To stan
+kont, a nie przychody ani wydatki: nie wchodzą do sum Miesiąca i Roku.
+
+| Tabela | Pola |
+|------|-----|
+| `konta_oszczednosci` | `nazwa`, `rodzaj` (`konto` / `lokata` / `inne`), `kolejnosc`, `zamkniete_od` (pierwszy miesiąc bez konta). Bez numerów kont |
+| `salda_oszczednosci` | `konto_id`, `miesiac` (1. dzień), `saldo` na koniec miesiąca, `uwagi`. Jedno na konto i miesiąc |
+
+Konta z saldami nie da się usunąć, tylko zamknąć. Brak salda to nie zero: widok
+`v_oszczednosci_konta` podaje wtedy ostatnie znane z datą (`saldo_z_miesiaca`).
+Widok `v_oszczednosci_miesieczne` liczy stan łączny, a jego zmianę dzieli na:
+
+- `przyrost`: konta obecne w tym i poprzednim miesiącu, czyli wpłaty, wypłaty,
+  odsetki i zmiana wyceny razem, więc nie „odłożono”;
+- `dodane` i `zamkniete`: salda kont, które doszły albo zniknęły. Przelew na nową
+  lokatę to ujemny `przyrost` i taka sama kwota w `dodane`.
+
+`komplet = false` oznacza miesiąc bez części sald, a `przyrost_pewny = false`
+przyrost, na który wpływa brakujące saldo z tego lub poprzedniego miesiąca.
+
 ## Zmienne środowiskowe
 
 | Zmienna | Wymagana | Opis |
