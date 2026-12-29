@@ -67,6 +67,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date(`${DZIS}T12:00:00Z`), toFake: ['Date'] });
 });
 afterEach(async () => {
+  vi.restoreAllMocks(); // test, który padł bez sieci, nie może zabrać jej następnym
   vi.useRealTimers();
   cleanup();
   // Cofnięcie wpisu zamkniętego okna jest asynchroniczne — nie może wpaść do następnego testu.
