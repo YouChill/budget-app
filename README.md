@@ -372,6 +372,17 @@ Pokazuje ostatni miesiąc z jakimkolwiek wpisem: samo zamknięcie konta nie obni
 stanu, dopóki nie ma nowych sald. Tabel nie ma w publikacji realtime, więc zmiany
 z innego urządzenia widać po powrocie do aplikacji.
 
+### pojazdy.auta, pojazdy.tankowania (#288)
+
+Auta i tankowania w osobnym schemacie `pojazdy`. Kwoty wydatków żyją wyłącznie w `budzet.transakcje` (`Transport` → `Paliwo` oraz transakcje spięte przez `transakcja_id`).
+
+| Tabela / widok | Pola i zasady |
+|------|-----|
+| `pojazdy.auta` | `nazwa`, `paliwo` (`benzyna` / `diesel` / `lpg` / `inne`), `aktywne_od`, `aktywne_do`, `kolejnosc`. Bez numerów rejestracyjnych i VIN; auta z historią nie da się usunąć |
+| `pojazdy.tankowania` | `auto_id`, `data`, `litry`, `przebieg_km` (opcjonalny), `do_pelna`, `pominieto_poprzednie`, `kwota_paragonu` (tylko do parowania i kosztu km po spięciu wydatku), `transakcja_id` (`ON DELETE SET NULL`), `uwagi` |
+| `pojazdy.v_tankowania` | spalanie l/100 km liczone od pełna do pełna (tankowania częściowe i bez przebiegu wchodzą do kolejnego domknięcia; `pominieto_poprzednie` przerywa odcinek) oraz `koszt_km` (gdy cały odcinek ma spięte wydatki) |
+| `pojazdy.v_miesieczne` | miesięczny koszt z wydatków (nigdy z `kwota_paragonu`), suma litrów, ważone dystansem spalanie i `koszt_km` z kompletnych odcinków |
+
 ## Zmienne środowiskowe
 
 | Zmienna | Wymagana | Opis |
@@ -528,6 +539,7 @@ część wspólna: `profiles`, `households`.
 | `public` | `profiles`, `households`, `handle_new_user`, `profiles_lock_household`. Nic z modułów |
 | `budzet` | tabele i funkcje modułu wydatków: `transakcje`, `transakcje_dowody`, `budzety`, `kategorie`, `osoby`, `category_rules`, `reguly_rozpoznawania`, `kontrahenci_aliasy`, `zobowiazania`, kopie `transakcje_backup_*`; oszczędności (#291): `konta_oszczednosci`, `salda_oszczednosci`, widoki `v_oszczednosci_konta`, `v_oszczednosci_miesieczne`; RPC `importuj_transakcje`, `kolejka_*`, `istniejace_odciski`, `match_category_rules`, … |
 | `energia` | moduł Prąd (#165); `odczyty_miesieczne` (#166). Widoki tylko do odczytu (#168): `v_dzienne`, `v_miesieczne`, `v_sezony`, `v_profil_godzinowy`, `v_zmiany_efekt` (+ `zmiany_efekt(p_dni)`), `v_wydajnosc`. Model zwrotu (#169): RPC `model_zwrotu(p_horyzont)`, `model_zwrotu_podsumowanie(p_horyzont)`. Import historii i synchronizacja `energia sync` (#167): [`scripts/energia/README.md`](scripts/energia/README.md) |
+| `pojazdy` | moduł Paliwo (#288): `auta`, `tankowania`, widoki `v_tankowania` (spalanie l/100 km od pełna do pełna, koszt km) i `v_miesieczne` (koszty z `budzet.transakcje`, litry, ważone spalanie i koszt km) |
 
 Przenosiny szły w trybie expand → contract:
 
@@ -566,8 +578,9 @@ i keep-alive nie podają schematu, więc trafiają w pierwszy z listy.
   i wystawiony przed wdrożeniem #162, żeby API nie miało przerwy. Migracja ma
   `CREATE SCHEMA IF NOT EXISTS` i bezpiecznik (istniejący schemat musi być pusty);
   rollback zostawia pusty schemat, bo usunięcie wystawionego schematu psuje PostgREST.
-- `energia` — dopiero **po wdrożeniu #165 (PR #174)** (schemat musi już istnieć w bazie). Lokalnie oba wystawia `supabase/config.toml`. Sprawdzenie: zapytanie REST z nagłówkiem
-`Accept-Profile: budzet` nie zwraca błędu `PGRST106`.
+- `energia` — dopiero **po wdrożeniu #165 (PR #174)** (schemat musi już istnieć w bazie).
+- `pojazdy` — dopiero **po wdrożeniu #288**, przed wdrożeniem frontu #289 (`public` zostaje pierwszy). Lokalnie schematy wystawia `supabase/config.toml`. Sprawdzenie: zapytanie REST z nagłówkiem
+`Accept-Profile: budzet` (lub `pojazdy`) nie zwraca błędu `PGRST106`.
 
 Uprawnienia nowych tabel: reguła o `GRANT` w [Migracje bazy](#migracje-bazy-supabase-cli).
 
