@@ -20,6 +20,10 @@ export const OBIEKTY = {
     rpc: ['model_zwrotu', 'model_zwrotu_podsumowanie'],
   },
   pojazdy: { tabele: ['auta', 'tankowania', 'v_tankowania', 'v_miesieczne'], rpc: [] },
+  media: {
+    tabele: ['odczyty', 'v_faktury', 'v_zuzycie_miesieczne', 'v_koszty_miesieczne'],
+    rpc: ['kandydaci_wydatku', 'zapisz_fakture', 'rozlacz_fakture', 'usun_fakture'],
+  },
 };
 
 /**
@@ -48,6 +52,6 @@ export function mockSupabase({ from = () => ({}), rpc = async () => ({ data: nul
       ...klient('public'),
       auth: { getSession: getSession ?? vi.fn(async () => ({ data: { session: null }, error: null })) },
     },
-    db: { budzet: klient('budzet'), energia: klient('energia'), pojazdy: klient('pojazdy') },
+    db: { budzet: klient('budzet'), energia: klient('energia'), pojazdy: klient('pojazdy'), media: klient('media') },
   };
 }

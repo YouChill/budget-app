@@ -40,6 +40,13 @@ export const MODULY = [
     ],
   },
   {
+    id: 'media',
+    etykieta: 'Media',
+    pozycje: [
+      { id: 'gaz', etykieta: 'Gaz', sciezka: '/media/gaz', offline: false },
+    ],
+  },
+  {
     id: 'auto',
     etykieta: 'Auto',
     pozycje: [

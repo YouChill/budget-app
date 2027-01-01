@@ -22,12 +22,14 @@ vi.mock('../services/api', () => ({
 vi.mock('../services/energia', () => ({ getMiesieczne: vi.fn(), getStanDanych: vi.fn(), dzis: () => '2026-12-20' }));
 vi.mock('../services/oszczednosci', () => ({ getOszczednosci: vi.fn() }));
 vi.mock('../services/paliwo', () => ({ getPaliwo: vi.fn() }));
+vi.mock('../services/media', () => ({ getMedia: vi.fn() }));
 vi.mock('../components/CategoryCharts', () => ({ default: () => null }));
 
 import * as api from '../services/api';
 import * as energia from '../services/energia';
 import * as oszczednosci from '../services/oszczednosci';
 import * as paliwo from '../services/paliwo';
+import * as media from '../services/media';
 import { widokMiesieczny } from '../test/atrapaOszczednosci';
 import { oglosZmiany } from '../lib/zmianyDanych';
 import { ustawBezTokenu } from '../lib/odswiezanieTokenu';
@@ -57,6 +59,13 @@ const PALIWO = {
   miesiace: [{ miesiac: '2026-12-01', koszt_wydatkow: 250, tankowania_bez_wydatku: 1, wydatki_bez_tankowania: 1 }],
 };
 
+const zuzycieGazu = (miesiac, kwh, inne = {}) => ({ rodzaj: 'gaz', miesiac, zuzycie_m3: kwh / 11, zuzycie_kwh: kwh, pelny: true, szacowany: false, ...inne });
+const GAZ = {
+  faktury: [], odczyty: [], osoby: ['A'], sprzedawcy: [],
+  zuzycie: [zuzycieGazu('2025-11-01', 1000), zuzycieGazu('2026-11-01', 900), zuzycieGazu('2026-12-01', 50, { pelny: false })],
+  koszty: [{ rodzaj: 'gaz', miesiac: '2026-11-01', koszt: 310, czekaja_na_bank: 0 }, { rodzaj: 'gaz', miesiac: '2027-01-01', koszt: 77, czekaja_na_bank: 1 }],
+};
+
 let router;
 const otworz = (adres = '/') => {
   window.history.pushState(null, '', adres);
@@ -79,6 +88,7 @@ beforeEach(() => {
   api.getLicznikKolejki.mockReset().mockImplementation(async (zakres) => (zakres ? 2 : 5));
   oszczednosci.getOszczednosci.mockReset().mockResolvedValue(OSZCZEDNOSCI);
   paliwo.getPaliwo.mockReset().mockResolvedValue(PALIWO);
+  media.getMedia.mockReset().mockResolvedValue(GAZ);
   energia.getMiesieczne.mockReset().mockResolvedValue(MIESIECZNE);
   energia.getStanDanych.mockReset().mockResolvedValue(stan('2026-12-18', '2026-12-17'));
 });
@@ -122,13 +132,14 @@ describe('Pulpit', () => {
     ['Do rozliczenia', () => api.getLicznikKolejki, /Nie udało się pobrać liczby operacji/, /5 operacji/],
     ['Oszczędności', () => oszczednosci.getOszczednosci, /Nie udało się wczytać oszczędności/, /listopad 2026/],
     ['Paliwo', () => paliwo.getPaliwo, /Nie udało się wczytać danych o paliwie/, /250,00 zł/],
+    ['Gaz', () => media.getMedia, /Nie udało się wczytać danych o gazie/, /900 kWh/],
     ['Prąd', () => energia.getMiesieczne, /Nie udało się wczytać danych o prądzie/, /300 kWh/],
   ])('błąd kafelka %s nie psuje reszty, ponowienie go wczytuje', async (tytul, fn, komunikat, liczba) => {
     fn().mockRejectedValueOnce(new Error('500'));
     otworz();
     await maTekst(tytul, komunikat);
     expect(tekst(tytul)).not.toMatch(liczba);
-    for (const [inny, wzor] of [['Wydatki', /400,00 zł/], ['Do rozliczenia', /5 operacji/], ['Prąd', /300 kWh/], ['Oszczędności', /listopad 2026/], ['Paliwo', /250,00 zł/]]) {
+    for (const [inny, wzor] of [['Wydatki', /400,00 zł/], ['Do rozliczenia', /5 operacji/], ['Prąd', /300 kWh/], ['Oszczędności', /listopad 2026/], ['Paliwo', /250,00 zł/], ['Gaz', /900 kWh/]]) {
       if (inny !== tytul) await maTekst(inny, wzor);
     }
     expect(screen.getAllByRole('alert')).toHaveLength(1);
@@ -170,6 +181,7 @@ describe('Pulpit', () => {
     expect(energia.getMiesieczne).not.toHaveBeenCalled();
     expect(oszczednosci.getOszczednosci).not.toHaveBeenCalled();
     expect(paliwo.getPaliwo).not.toHaveBeenCalled();
+    expect(media.getMedia).not.toHaveBeenCalled();
   });
 
   it('pusty miesiąc, pusta kolejka i brak danych o prądzie: zdania zamiast zer', async () => {
@@ -178,7 +190,9 @@ describe('Pulpit', () => {
     energia.getMiesieczne.mockResolvedValue([]);
     energia.getStanDanych.mockResolvedValue(stan(null, null));
     paliwo.getPaliwo.mockResolvedValue({ ...PALIWO, tankowania: [], miesiace: [] });
+    media.getMedia.mockResolvedValue({ ...GAZ, zuzycie: [], koszty: [] });
     otworz();
+    await maTekst('Gaz', /Nie ma jeszcze danych o gazie\.Dodaj fakturę lub odczyt/);
     await maTekst('Paliwo', /W tym miesiącu nie ma jeszcze wydatków na paliwo/);
     await maTekst('Wydatki', /W tym miesiącu nie ma jeszcze żadnych transakcji/);
     await maTekst('Do rozliczenia', /Nic nie czeka na rozliczenie/);
@@ -306,6 +320,23 @@ describe('Pulpit', () => {
       otworz();
       await maTekst('Oszczędności', /Nie ma jeszcze kont\.Dodaj konto/);
       expect(within(kafelek('Oszczędności')).getByRole('link')).toHaveAttribute('href', '/wydatki/oszczednosci');
+    });
+  });
+
+  describe('gaz', () => {
+    it('ostatni pełny miesiąc i koszt najpóźniej z bieżącego; nowy wydatek odświeża kafelek', async () => {
+      otworz();
+      await maTekst('Gaz', /listopad 2026900 kWhzużycie, rok temu 1 000 kWh \(-10%\)Ostatni koszt: 310,00 zł \(listopad 2026\)/);
+      expect(within(kafelek('Gaz')).getByRole('link')).toHaveAttribute('href', '/media/gaz');
+      media.getMedia.mockResolvedValue({ ...GAZ, zuzycie: [], koszty: [{ ...GAZ.koszty[0], miesiac: '2026-12-01', koszt: 120 }] });
+      act(() => oglosZmiany(['transakcje']));
+      await maTekst('Gaz', /Nie ma jeszcze miesiąca z pełnym zużyciem\.Ostatni koszt: 120,00 zł \(grudzień 2026\)/);
+    });
+
+    it('zużycie szacowane jest oznaczone, a bez przelicznika pokazuje m³', async () => {
+      media.getMedia.mockResolvedValue({ ...GAZ, zuzycie: [zuzycieGazu('2026-11-01', 0, { zuzycie_m3: 81.5, zuzycie_kwh: null, szacowany: true })] });
+      otworz();
+      await maTekst('Gaz', /81,5 m³zużycie szacowane/);
     });
   });
 

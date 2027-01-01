@@ -1,4 +1,4 @@
-// Zrzuty ekranów Pulpitu (#285), oszczędności (#292), paliwa (#289) i modułu Prąd (#170) na zmyślonych danych, bez połączenia z jakąkolwiek bazą.
+// Zrzuty ekranów Pulpitu (#285), oszczędności (#292), paliwa (#289), gazu (#287) i modułu Prąd (#170) na zmyślonych danych, bez połączenia z jakąkolwiek bazą.
 //
 //   node scripts/zrzuty-prad.cjs            → zrzuty-prad/*.png (katalog poza gitem)
 //   node scripts/zrzuty-prad.cjs energia    → tylko pliki z „energia" w nazwie
@@ -14,6 +14,12 @@ const CEL = path.join(KORZEN, 'zrzuty-prad');
 const BAZA = 'https://przyklad.invalid';
 const SZEROKOSCI = [1280, 380];
 const ROWNOLEGLE = 4;
+
+const nowaFaktura = async (s) => {
+  await s.getByRole('button', { name: 'Dodaj fakturę' }).click();
+  for (const [pole, wartosc] of [[/^Numer/, 'FV/2026/12/17'], ['Okres od', '2026-12-01'], ['Okres do', '2026-12-31'], [/^Zużycie, m³/, '75,5'], [/^Zużycie, kWh/, '845'],
+    [/^Kwota do zapłaty/, '318,40'], [/^Data wystawienia/, '2026-12-05'], ['Termin płatności', '2026-12-28']]) await s.getByLabel(pole).fill(wartosc);
+};
 
 // Pulpit czeka na treść wszystkich kafelków, bo każdy wczytuje się osobno.
 // [nazwa, adres, { dane: scenariusz z src/test/atrapaEnergii.js | 'blad', szerokosci, akcja, offline }]
@@ -56,6 +62,29 @@ const EKRANY = [
   } }],
   ['paliwo-rozlacz', '/auto/paliwo', { szerokosci: [380], akcja: (s) => s.getByRole('button', { name: /^Połączony wydatek/ }).first().click() }],
   ['paliwo-auto', '/auto/paliwo', { szerokosci: [380], akcja: (s) => s.getByRole('button', { name: 'Edytuj: Auto miejskie' }).click() }],
+  ['gaz', '/media/gaz'],
+  ['gaz-pusto', '/media/gaz', { dane: 'pusto' }],
+  ['gaz-same-wydatki', '/media/gaz', { dane: 'same-wydatki', szerokosci: [380] }],
+  ['gaz-liczby', '/media/gaz', { szerokosci: [380], akcja: (s) => s.getByText('Pokaż liczby').click() }],
+  ['gaz-nowa-faktura', '/media/gaz', { akcja: nowaFaktura }],
+  ['gaz-wybor-wydatku', '/media/gaz', { akcja: async (s) => {
+    await nowaFaktura(s);
+    await s.getByRole('button', { name: 'Zapisz' }).click();
+    await s.getByRole('radio').first().check();
+  } }],
+  ['gaz-faktura-czeka', '/media/gaz', { szerokosci: [380], akcja: async (s) => {
+    await s.getByRole('button', { name: /^Edytuj: Rozliczenie/ }).first().click();
+    await s.getByRole('button', { name: 'Odłącz wydatek' }).scrollIntoViewIfNeeded();
+  } }],
+  ['gaz-faktura-potwierdzona', '/media/gaz', { szerokosci: [380], akcja: (s) => s.getByRole('button', { name: /^Edytuj: Rozliczenie/ }).nth(1).click() }],
+  ['gaz-usuwanie', '/media/gaz', { szerokosci: [380], akcja: async (s) => {
+    await s.getByRole('button', { name: /^Edytuj: Rozliczenie/ }).first().click();
+    await s.getByRole('button', { name: 'Usuń' }).click();
+  } }],
+  ['gaz-odczyt', '/media/gaz', { szerokosci: [380], akcja: async (s) => {
+    await s.getByRole('button', { name: 'Dodaj odczyt' }).click();
+    await s.getByLabel(/^Stan licznika/).fill('12,5');
+  } }],
   ['rok', '/wydatki/rok/2026', { szerokosci: [1280] }],
   ['energia', '/prad/podsumowanie'],
   ['energia-po-zwrocie', '/prad/podsumowanie', { dane: 'po-zwrocie' }],
@@ -109,7 +138,7 @@ const budzet = (adres, paliwo) => {
   return [[], 0];
 };
 
-const odpowiedz = (energia, oszczednosci, paliwo) => async (route) => {
+const odpowiedz = (energia, oszczednosci, paliwo, media) => async (route) => {
   const zadanie = route.request();
   const adres = new URL(zadanie.url());
   if (adres.hostname === 'localhost') return route.continue();
@@ -124,9 +153,9 @@ const odpowiedz = (energia, oszczednosci, paliwo) => async (route) => {
     const wiersze = energia[adres.pathname.split('/').pop()] ?? [];
     return route.fulfill({ status: 200, headers: { ...naglowki, 'content-range': `0-${wiersze.length}/${wiersze.length}` }, body: JSON.stringify(wiersze) });
   }
-  if (zadanie.method() !== 'OPTIONS' && profil === 'pojazdy') {
+  if (zadanie.method() !== 'OPTIONS' && ['pojazdy', 'media'].includes(profil)) {
     if (!energia) return route.fulfill({ status: 500, headers: naglowki, body: '{"message":"atrapa: błąd"}' });
-    const wiersze = paliwo[adres.pathname.split('/').pop()] ?? [];
+    const wiersze = (profil === 'media' ? media : paliwo)[adres.pathname.split('/').pop()] ?? [];
     return route.fulfill({ status: 200, headers: { ...naglowki, 'content-range': `0-${wiersze.length}/${wiersze.length}` }, body: JSON.stringify(wiersze) });
   }
   if (zadanie.method() !== 'OPTIONS' && profil === 'budzet') {
@@ -142,13 +171,13 @@ const odpowiedz = (energia, oszczednosci, paliwo) => async (route) => {
   return route.fulfill({ status: 200, headers: naglowki, body: JSON.stringify(tresc) });
 };
 
-async function zrzut(przegladarka, port, atrapa, atrapaOszczednosci, atrapaPaliwa, [nazwa, adres, { dane = 'dane', akcja, offline } = {}], szerokosc) {
+async function zrzut(przegladarka, port, { atrapa, atrapaOszczednosci, atrapaPaliwa, atrapaMediow }, [nazwa, adres, { dane = 'dane', akcja, offline } = {}], szerokosc) {
   const kontekst = await przegladarka.newContext({
     viewport: { width: szerokosc, height: 800 }, deviceScaleFactor: 2, locale: 'pl-PL', timezoneId: 'Europe/Warsaw',
     serviceWorkers: 'block', reducedMotion: 'reduce',
   });
   try {
-    await kontekst.route('**/*', odpowiedz(dane === 'blad' ? null : atrapa.odpowiedziBazy(['braki', 'same-wydatki'].includes(dane) ? 'dane' : dane), atrapaOszczednosci.oszczednosciZBazy(dane), atrapaPaliwa.paliwoZBazy(dane)));
+    await kontekst.route('**/*', odpowiedz(dane === 'blad' ? null : atrapa.odpowiedziBazy(['braki', 'same-wydatki'].includes(dane) ? 'dane' : dane), atrapaOszczednosci.oszczednosciZBazy(dane), atrapaPaliwa.paliwoZBazy(dane), atrapaMediow.mediaZBazy(dane)));
     await kontekst.addInitScript((s) => localStorage.setItem('sb-przyklad-auth-token', JSON.stringify(s)), sesja());
     const strona = await kontekst.newPage();
     await strona.clock.setFixedTime(new Date(`${atrapa.DZIS}T12:00:00+01:00`));
@@ -196,13 +225,14 @@ async function zrzut(przegladarka, port, atrapa, atrapaOszczednosci, atrapaPaliw
   const { runnerImport } = await import('vite');
   const { module: atrapaOszczednosci } = await runnerImport(path.join(KORZEN, 'src/test/atrapaOszczednosci.js'));
   const { module: atrapaPaliwa } = await runnerImport(path.join(KORZEN, 'src/test/atrapaPaliwa.js'));
+  const { module: atrapaMediow } = await runnerImport(path.join(KORZEN, 'src/test/atrapaMediow.js'));
   const przegladarka = await chromium.launch();
   const filtr = process.argv[2] ?? '';
   const zadania = EKRANY.filter(([n]) => n.includes(filtr)).flatMap(e => (e[2]?.szerokosci ?? SZEROKOSCI).map(s => [e, s]));
   let bylBlad = false;
   const pracownik = async () => {
     for (let z = zadania.shift(); z; z = zadania.shift()) {
-      const { plik, bledy } = await zrzut(przegladarka, port, atrapa, atrapaOszczednosci, atrapaPaliwa, ...z);
+      const { plik, bledy } = await zrzut(przegladarka, port, { atrapa, atrapaOszczednosci, atrapaPaliwa, atrapaMediow }, ...z);
       if (bledy.length) bylBlad = true;
       console.log(path.relative(KORZEN, plik), bledy.length ? `✗ ${bledy.join('; ')}` : '✓');
     }

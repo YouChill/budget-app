@@ -15,9 +15,9 @@ function osieWartosci(kod) {
     .map(m => ({ jsx: m[0], linia: kod.slice(0, m.index).split('\n').length }))
     .filter(({ jsx }) => !/\bdataKey=/.test(jsx) || /\btype=(?:"number"|\{'number'\})/.test(jsx));
 }
-// Formaty osi: kwoty w całej aplikacji; `naOsi` tylko w modułach Prąd (kWh, wskaźniki, °C) i Paliwo (l/100 km).
-const FORMATY = { kwota: ['formatOsKwot'], prad: ['formatOsKwot', 'naOsi', 'naOsiTemperatury'], paliwo: ['formatOsKwot', 'naOsi'] };
-const formatyDla = (plik) => FORMATY[plik.split(path.sep).join('/').match(/^components\/(prad|paliwo)\//)?.[1] ?? 'kwota'];
+// Formaty osi: kwoty w całej aplikacji; `naOsi` tylko w modułach Prąd (kWh, wskaźniki, °C), Paliwo (l/100 km) i media (kWh, m³).
+const FORMATY = { kwota: ['formatOsKwot'], prad: ['formatOsKwot', 'naOsi', 'naOsiTemperatury'], paliwo: ['formatOsKwot', 'naOsi'], media: ['formatOsKwot', 'naOsi'] };
+const formatyDla = (plik) => FORMATY[plik.split(path.sep).join('/').match(/^components\/(prad|paliwo|media)\//)?.[1] ?? 'kwota'];
 const bezFormatu = (kod, formaty = FORMATY.kwota) => osieWartosci(kod).filter(({ jsx }) => !formaty.includes(jsx.match(/\btickFormatter=\{(\w+)\}/)?.[1]));
 
 const pliki = fs.readdirSync(SRC, { recursive: true })
