@@ -181,6 +181,15 @@ DO $$ BEGIN
   PERFORM pg_temp.f('woda', '2068-05-01', '2068-05-31', 40); PERFORM pg_temp.f('woda', '2068-06-01', '2068-06-30', 20);
   PERFORM pg_temp.o('woda', '2068-07-01', 162);
   PERFORM pg_temp.rowne(pg_temp.m('woda', '2068-05-01'), '40.000|-|31|0|t|t', 'licznik 100, faktury razem 60');
+  -- Ostatni odczyt kilka dni po fakturach: nadwyżka z licznika nie może po cichu trafić w te dni.
+  PERFORM pg_temp.f('woda', '2070-05-01', '2070-05-31', 40); PERFORM pg_temp.f('woda', '2070-06-01', '2070-06-30', 20);
+  PERFORM pg_temp.o('woda', '2070-05-01', 0); PERFORM pg_temp.o('woda', '2070-07-05', 100); PERFORM pg_temp.o('woda', '2070-08-01', 127);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2070-05-01'), '40.000|-|31|0|t|t', 'maj');
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2070-06-01'), '20.000|-|30|0|t|t', 'czerwiec');
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2070-07-01'), '67.000|-|31|0|t|t', 'lipiec z nadwyżką');
+  -- Długi odczyt daje więcej niż faktura, która wystaje poza niego.
+  PERFORM pg_temp.f('woda', '2071-04-01', '2071-05-15', 200); PERFORM pg_temp.o('woda', '2071-02-01', 0); PERFORM pg_temp.o('woda', '2071-05-01', 890);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2071-04-01'), '200.000|-|30|0|t|t', 'rozkład z długiego odczytu to przypuszczenie');
   -- Próg 20% i 2 m³, ten sam dla kWh.
   PERFORM pg_temp.f('gaz', '2063-01-01', '2063-01-31', 100, 'rozliczenie', 1100); PERFORM pg_temp.o('gaz', '2063-01-01', 0); PERFORM pg_temp.o('gaz', '2063-02-01', 119);
   PERFORM pg_temp.rowne(pg_temp.m('gaz', '2063-01-01'), '100.000|1100.0|31|0|t|f', '19%');

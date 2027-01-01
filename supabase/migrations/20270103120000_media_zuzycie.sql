@@ -230,8 +230,8 @@ BEGIN
       -- a na dni bez odczytu nie ma już czego dać.
       v_stawka := 0;
       v_mnoznik := v_cel / v_ksuma;
-      v_szacuj := NOT v_dlugi AND (abs(v_ksuma - v_cel) > GREATEST(v_prog, 0.2 * v_cel)
-                                   OR v_wolne > 0 AND v_ksuma - v_cel > 0.01 * v_prog);
+      v_szacuj := (NOT v_dlugi AND abs(v_ksuma - v_cel) > GREATEST(v_prog, 0.2 * v_cel))
+                  OR (v_wolne > 0 AND v_ksuma - v_cel > 0.01 * v_prog);
     ELSE
       -- Według odczytów zero, według faktury nie: nie ma czego skalować.
       v_stawka := v_cel / (v_wolne + v_zksz);
@@ -239,6 +239,14 @@ BEGIN
       v_szacuj := v_cel > v_prog;
     END IF;
     v_szacuj := v_szacuj OR v_uzyte > s.razem + 0.01 * v_prog;
+    -- Odczyt wystaje za faktury o kilka dni, a te musiałyby zużyć ponad 3 razy więcej niż reszta:
+    -- różnica to sprzeczność z fakturami, więc oznaczamy cały okres odczytu.
+    IF s.przebieg = 3 AND v_wolne <= 10
+       AND v_stawka > 3 * v_uzyte / NULLIF(s.do_wyl - s.od - v_wolne, 0)
+       AND (v_stawka - v_uzyte / NULLIF(s.do_wyl - s.od - v_wolne, 0)) * v_wolne > v_prog THEN
+      v_szacuj := true;
+      FOR i IN s.od - v_pocz + 1 .. s.do_wyl - v_pocz LOOP v_szac[i] := true; END LOOP;
+    END IF;
 
     FOR i IN s.od - v_pocz + 1 .. s.do_wyl - v_pocz LOOP
       CONTINUE WHEN v_ilosc[i] IS NOT NULL;
