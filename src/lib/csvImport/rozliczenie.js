@@ -104,7 +104,7 @@ export function uwzglednijFaktury(lista, kontekst, kategorie) {
     const stare = tx._dedup;
     const wybrany = stare.akcja === 'dolacz' ? stare.dolaczDo : null;
     const bylo = stare.czekajacy || stare.wymagaWyboru;
-    if (tx._zapis || tx._rozliczony || stare.wybrano || !(bylo || nowe.czekajacy || nowe.wymagaWyboru)) return tx;
+    if (tx._zapis || tx._rozliczony || (stare.wybrano && !wybrany) || !(bylo || nowe.czekajacy || nowe.wymagaWyboru)) return tx;
     // Wskazany wpis nadal jest (albo nie ma nic wspólnego z fakturą).
     if (wybrany && (!bylo || nowe.czekajacy?.id === wybrany || nowe.reczne.some((t) => t.id === wybrany))) return tx;
     const odznaczony = stare.wybrana === false && !stare.wymagaWyboru && !bezKategorii(tx);
