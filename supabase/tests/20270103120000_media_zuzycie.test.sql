@@ -88,7 +88,7 @@ END $$;
 DO $$ BEGIN
   PERFORM pg_temp.f('gaz', '2044-01-01', '2044-01-31', 31, 'rozliczenie', 310);
   PERFORM pg_temp.o('gaz', '2044-01-01', 100); PERFORM pg_temp.o('gaz', '2044-01-06', 120);
-  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2044-01-01'), '31.000|310.0|31|0|t|t', 'suma z faktury, a 10 razy mniejsze zużycie w pozostałe dni to znak sprzeczności');
+  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2044-01-01'), '31.000|310.0|31|0|t|f', 'odczyty z 5 dni i reszta z faktury');
   -- Faktury miesięczne i odczyty w środku miesiąca.
   PERFORM pg_temp.f('woda', '2044-03-01', '2044-03-31', 310); PERFORM pg_temp.f('woda', '2044-04-01', '2044-04-30', 200);
   PERFORM pg_temp.o('woda', '2044-03-10', 50); PERFORM pg_temp.o('woda', '2044-04-10', 279); PERFORM pg_temp.o('woda', '2044-05-01', 400);
@@ -162,6 +162,25 @@ DO $$ BEGIN
   -- Sezonowość to nie sprzeczność: luty o połowę mniejszy od stycznia.
   PERFORM pg_temp.f('woda', '2062-01-01', '2062-02-28', 90); PERFORM pg_temp.o('woda', '2062-01-01', 3); PERFORM pg_temp.o('woda', '2062-02-01', 63);
   PERFORM pg_temp.rowne(pg_temp.m('woda', '2062-02-01'), '30.000|-|28|0|t|f', 'zwykła różnica miesięcy');
+  -- Licznik dał tyle co cała faktura albo trochę więcej: rozkład z licznika zostaje, reszcie zero.
+  PERFORM pg_temp.f('gaz', '2066-03-01', '2066-04-30', 60, 'rozliczenie', 660); PERFORM pg_temp.o('gaz', '2066-03-01', 0); PERFORM pg_temp.o('gaz', '2066-04-01', 60);
+  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2066-03-01'), '60.000|660.0|31|0|t|f', 'całość w marcu');
+  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2066-04-01'), '0.000|0.0|30|0|t|f', 'kwiecień bez zużycia');
+  PERFORM pg_temp.f('woda', '2066-03-01', '2066-04-30', 60); PERFORM pg_temp.o('woda', '2066-03-01', 0); PERFORM pg_temp.o('woda', '2066-04-01', 61);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2066-03-01'), '60.000|-|31|0|t|t', 'o 1 m³ więcej niż faktura');
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2066-04-01'), '0.000|-|30|0|t|t', 'zero niepewne');
+  PERFORM pg_temp.f('woda', '2069-03-01', '2069-04-05', 60); PERFORM pg_temp.o('woda', '2069-03-01', 0); PERFORM pg_temp.o('woda', '2069-04-01', 60);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2069-04-01'), '0.000|-|5|0|f|t', 'pięć dni bez zużycia, mimo zaokrągleń sumy');
+  -- Początek sezonu: miesiąc bez odczytu zużył 7 razy więcej i to nie jest sprzeczność.
+  PERFORM pg_temp.f('woda', '2067-09-01', '2067-10-31', 102); PERFORM pg_temp.o('woda', '2067-09-01', 1); PERFORM pg_temp.o('woda', '2067-10-01', 13);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2067-10-01'), '90.000|-|31|0|t|f', 'sezonowość');
+  -- Odczyt dłuższy od faktur porównujemy z ich sumą.
+  PERFORM pg_temp.f('woda', '2068-03-01', '2068-03-31', 40); PERFORM pg_temp.f('woda', '2068-04-01', '2068-04-30', 20);
+  PERFORM pg_temp.o('woda', '2068-03-01', 2); PERFORM pg_temp.o('woda', '2068-05-01', 62);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2068-03-01'), '40.000|-|31|0|t|f', 'suma zgodna co do joty');
+  PERFORM pg_temp.f('woda', '2068-05-01', '2068-05-31', 40); PERFORM pg_temp.f('woda', '2068-06-01', '2068-06-30', 20);
+  PERFORM pg_temp.o('woda', '2068-07-01', 162);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2068-05-01'), '40.000|-|31|0|t|t', 'licznik 100, faktury razem 60');
   -- Próg 20% i 2 m³, ten sam dla kWh.
   PERFORM pg_temp.f('gaz', '2063-01-01', '2063-01-31', 100, 'rozliczenie', 1100); PERFORM pg_temp.o('gaz', '2063-01-01', 0); PERFORM pg_temp.o('gaz', '2063-02-01', 119);
   PERFORM pg_temp.rowne(pg_temp.m('gaz', '2063-01-01'), '100.000|1100.0|31|0|t|f', '19%');

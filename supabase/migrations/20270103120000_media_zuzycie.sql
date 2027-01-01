@@ -88,8 +88,10 @@ COMMENT ON VIEW media.v_faktury IS 'Faktury z wydatkiem, stanem płatności i ce
 -- przelicznik: własny faktury, a bez niego z faktury najbliższej w czasie.
 -- okres_dni: na ile kolejnych dni rozłożono po równo; szacowana: prognoza, ponad 45 dni albo
 -- odczyty wyraźnie przeczą fakturze:
---   * pokrywają cały okres albo dają więcej niż ona, a różnica przekracza 20% i 2 m³,
---   * dają mniej, a dni bez odczytu musiałyby zużyć ponad 3 razy więcej (albo mniej) niż reszta,
+--   * różnią się od niej o ponad 20% i 2 m³ (odczyt dłuższy od faktury porównujemy z sumą faktur),
+--   * dają więcej niż ona, choć nie pokrywają całego okresu,
+--   * dają mniej, a najwyżej 10 dni bez odczytu musiałoby zużywać ponad 3 razy więcej (albo mniej)
+--     niż reszta; przy dłuższej przerwie taki skok to zwykła sezonowość,
 --   * inne źródła zabrały więcej, niż to miało, więc jego pozostałe dni dostały zero.
 --
 -- Cztery przebiegi po dobach jednego rodzaju i miary:
@@ -121,6 +123,7 @@ DECLARE
   v_cel     double precision;
   v_mnoznik double precision;
   v_prog    double precision;
+  v_dlugi   boolean;
   v_pierw   integer;
   v_ostat   integer;
   v_uzyte   double precision;
@@ -191,37 +194,44 @@ BEGIN
     END IF;
 
     -- Doby wolne (w tym z kształtem z odczytów) i to, co w tym okresie policzyły wcześniejsze źródła.
-    v_wolne := 0; v_zksz := 0; v_ksuma := 0; v_uzyte := 0; v_pierw := NULL;
+    v_wolne := 0; v_zksz := 0; v_ksuma := 0; v_uzyte := 0; v_pierw := NULL; v_dlugi := false;
     FOR i IN s.od - v_pocz + 1 .. s.do_wyl - v_pocz LOOP
       IF v_ilosc[i] IS NOT NULL THEN
         v_uzyte := v_uzyte + v_ilosc[i];
       ELSIF s.przebieg = 2 AND v_ksztalt[i] IS NOT NULL THEN
         v_zksz := v_zksz + 1;
         v_ksuma := v_ksuma + v_ksztalt[i];
+        v_dlugi := v_dlugi OR v_kokres[i] > s.do_wyl - s.od;
       ELSE
         v_wolne := v_wolne + 1;
         v_pierw := COALESCE(v_pierw, i);
         v_ostat := i;
       END IF;
     END LOOP;
+    v_prog := 2 * CASE WHEN s.miara = 'kwh' THEN COALESCE(s.prz, 11) ELSE 1 END; -- 2 m³, także w kWh
+    IF s.przebieg = 3 AND v_wolne = 0 AND abs(v_uzyte - s.razem) > GREATEST(v_prog, 0.2 * v_uzyte) THEN
+      -- Faktury pokryły cały okres odczytu i razem mówią co innego niż licznik.
+      FOR i IN s.od - v_pocz + 1 .. s.do_wyl - v_pocz LOOP v_szac[i] := true; END LOOP;
+    END IF;
     CONTINUE WHEN v_wolne + v_zksz = 0;
 
     v_cel := GREATEST(0, s.razem - v_uzyte);
-    v_prog := 2 * CASE WHEN s.miara = 'kwh' THEN COALESCE(s.prz, 11) ELSE 1 END; -- 2 m³, także w kWh
     v_mnoznik := 1;
     v_szacuj := false;
     IF s.przebieg = 4 THEN
       v_stawka := s.razem / (s.do_wyl - s.od); -- prognoza to średnia, nie rozlicza się jej co do reszty
-    ELSIF v_wolne > 0 AND v_ksuma <= v_cel THEN
-      v_stawka := (v_cel - v_ksuma) / v_wolne;
-      v_szacuj := v_zksz > 0 AND (v_stawka > 3 * v_ksuma / v_zksz OR v_stawka < v_ksuma / v_zksz / 3)
+    ELSIF v_wolne > 0 AND v_ksuma <= v_cel + 0.001 * v_prog THEN -- luz na zaokrąglenia sumy ułamków
+      v_stawka := GREATEST(0, v_cel - v_ksuma) / v_wolne;
+      v_szacuj := v_zksz > 0 AND v_wolne <= 10 AND NOT v_dlugi
+                  AND (v_stawka > 3 * v_ksuma / v_zksz OR v_stawka < v_ksuma / v_zksz / 3)
                   AND abs(v_stawka - v_ksuma / v_zksz) * v_wolne > v_prog;
     ELSIF v_ksuma > 0 THEN
-      -- Odczyty pokrywają cały okres albo dają więcej niż faktura: zostaje ich rozkład, suma z faktury.
-      v_stawka := v_ksuma / v_zksz;
-      v_mnoznik := v_cel / (v_ksuma + v_stawka * v_wolne);
-      v_stawka := v_stawka * v_mnoznik;
-      v_szacuj := abs(v_ksuma - v_cel) > GREATEST(v_prog, 0.2 * v_cel);
+      -- Odczyty pokrywają cały okres albo dają więcej niż faktura: zostaje ich rozkład, suma z faktury,
+      -- a na dni bez odczytu nie ma już czego dać.
+      v_stawka := 0;
+      v_mnoznik := v_cel / v_ksuma;
+      v_szacuj := NOT v_dlugi AND (abs(v_ksuma - v_cel) > GREATEST(v_prog, 0.2 * v_cel)
+                                   OR v_wolne > 0 AND v_ksuma - v_cel > 0.01 * v_prog);
     ELSE
       -- Według odczytów zero, według faktury nie: nie ma czego skalować.
       v_stawka := v_cel / (v_wolne + v_zksz);
