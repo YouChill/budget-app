@@ -8,11 +8,13 @@ BEGIN
   ASSERT v_rozne IS NULL, 'zmienione dane spoza demo: ' || v_rozne;
   ASSERT EXISTS (SELECT 1 FROM budzet.transakcje WHERE id = '12340000-0000-0000-0000-000000000001'), 'własny wpis demo zniknął';
   ASSERT (SELECT count(*) FROM budzet.transakcje WHERE household_id = 'a0000000-de00-de00-de00-000000000001' AND kategoria = 'Jedzenie'
-            AND date_trunc('month', data) = date_trunc('month', now() - interval '3 months')) = 1, 'miesiąc z własnym wpisem dostał drugie wydatki';
+            AND date_trunc('month', data) = date_trunc('month', now() - interval '3 months')) = 10, 'miesiąc z własnymi wpisami dostał drugie wydatki';
+  ASSERT (SELECT count(*) FROM budzet.transakcje WHERE household_id = 'a0000000-de00-de00-de00-000000000001' AND komentarz IN ('Czynsz', 'Pojedynczy')
+            AND date_trunc('month', data) = date_trunc('month', now() - interval '6 months')) = 2, 'pojedynczy wpis wyłączył cały miesiąc';
   -- Dopisane między zasiewami (zasiej.miedzy.sql).
   ASSERT (SELECT count(*) FROM budzet.transakcje WHERE household_id = 'a0000000-de00-de00-de00-000000000001' AND komentarz IN ('Czynsz', 'Dopisane')
-            AND date_trunc('month', data) = date_trunc('month', now() - interval '5 months')) = 2, 'własny wpis skasował resztę miesiąca';
-  ASSERT (SELECT count(*) FROM budzet.transakcje_dowody WHERE household_id = 'a0000000-de00-de00-de00-000000000001' AND status = 'zatwierdzony') = 1, 'zatwierdzona operacja wróciła do kolejki';
+            AND date_trunc('month', data) = date_trunc('month', now() - interval '5 months')) = 11, 'własne wpisy skasowały resztę miesiąca';
+  ASSERT (SELECT array_agg(status ORDER BY status) FROM budzet.transakcje_dowody WHERE household_id = 'a0000000-de00-de00-de00-000000000001') = ARRAY['nowy', 'wykluczony', 'zatwierdzony'], 'rozliczona operacja wróciła do kolejki';
 END $$;
 
 SET ROLE authenticated;
@@ -25,7 +27,7 @@ DECLARE
 BEGIN
   -- Wydatki, kolejka, limity
   ASSERT (SELECT count(DISTINCT date_trunc('month', data)) FROM budzet.transakcje WHERE typ = 'Wydatek' AND data < m0) >= 24, 'wydatki z 24 miesięcy';
-  ASSERT (SELECT count(*) FROM budzet.transakcje_dowody WHERE status = 'nowy') = 2, 'kolejka: trzy minus zatwierdzona';
+  ASSERT (SELECT count(*) FROM budzet.transakcje_dowody WHERE status = 'nowy') = 1, 'kolejka: trzy minus rozliczone';
   ASSERT (SELECT count(*) FROM budzet.budzety WHERE rok = extract(year FROM dzis)) = 1, 'limit na bieżący rok, raz';
   -- Oszczędności
   ASSERT (SELECT count(*) FROM budzet.konta_oszczednosci) = 4 AND (SELECT count(*) FROM budzet.salda_oszczednosci) = 96, 'oszczędności';

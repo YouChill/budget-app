@@ -1,4 +1,4 @@
--- Gospodarstwo demo jak na produkcji: dwie osoby, limity ze starszego roku i własny wydatek sprzed zasiewu.
+-- Gospodarstwo demo jak na produkcji: dwie osoby, limity ze starszego roku i miesiąc wypełniony własnymi wydatkami.
 INSERT INTO auth.users (id, email) VALUES ('de000000-0000-0000-0000-0000000000aa', 'demo@test') ON CONFLICT DO NOTHING;
 DO $$ BEGIN
   DELETE FROM public.profiles WHERE id = 'de000000-0000-0000-0000-0000000000aa';
@@ -9,6 +9,11 @@ INSERT INTO budzet.osoby (household_id, nazwa) VALUES ('a0000000-de00-de00-de00-
 INSERT INTO budzet.budzety (household_id, kategoria, limit_kwota, rok, zakres) VALUES ('a0000000-de00-de00-de00-000000000001', 'Jedzenie', 1200, 2020, 'monthly');
 INSERT INTO budzet.transakcje (id, household_id, data, typ, kwota, kategoria, osoba)
 VALUES ('12340000-0000-0000-0000-000000000001', 'a0000000-de00-de00-de00-000000000001', date_trunc('month', now() - interval '3 months')::date, 'Wydatek', 11, 'Jedzenie', 'Anna');
+INSERT INTO budzet.transakcje (household_id, data, typ, kwota, kategoria, osoba)
+SELECT 'a0000000-de00-de00-de00-000000000001', date_trunc('month', now() - interval '3 months')::date + nr, 'Wydatek', 10 + nr, 'Jedzenie', 'Anna' FROM generate_series(1, 9) nr;
+-- Pojedynczy wpis w innym miesiącu nie może go wyłączyć.
+INSERT INTO budzet.transakcje (household_id, data, typ, kwota, kategoria, osoba, komentarz)
+VALUES ('a0000000-de00-de00-de00-000000000001', date_trunc('month', now() - interval '6 months')::date, 'Wydatek', 7, 'Jedzenie', 'Anna', 'Pojedynczy');
 
 -- Cudze gospodarstwo. run_sql_tests.sh wypełnia je wariantem skryptu z innym id, nazwą i przedrostkiem id.
 INSERT INTO public.households (id, name) VALUES ('dddddddd-dddd-dddd-dddd-dddddddddddd', 'Cudze');

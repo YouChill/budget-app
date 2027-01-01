@@ -5,7 +5,8 @@
 -- * Pisze tylko do „Rodziny Demo”: inne id albo nazwa przerywa skrypt.
 -- * Wszystkie liczby są wymyślone: wzór na porę roku i szum z md5. Nic nie pochodzi z prawdziwych danych.
 -- * Daty liczą się od dnia uruchomienia. Ponowne uruchomienie usuwa dane demo z modułów i zasiewa je od nowa.
---   Z wydatków, zobowiązań i kolejki usuwa tylko własne (id od „de000000-”, dowody „demo-”), cudzych nie rusza.
+--   Z wydatków i kolejki usuwa tylko własne wpisy (id od „de000000-”, dowody „demo-” jeszcze nierozliczone),
+--   z zobowiązań także dopisane w demo u zmyślonych sprzedawców.
 -- * Na produkcji uruchamia go właściciel albo ktoś za jego zgodą.
 BEGIN;
 SET LOCAL statement_timeout = '120s';
@@ -30,11 +31,11 @@ DO $$ BEGIN
 END $$;
 
 -- ═══ Sprzątanie poprzedniego zasiewu ═══
--- Miesiące z własnymi wpisami demo nie dostają codziennych wydatków, chyba że miały je już z poprzedniego
--- zasiewu: wtedy własny wpis doszedł później i nie może skasować reszty miesiąca.
+-- Miesiąc, który demo ma już wypełniony własnymi wpisami (co najmniej 10), nie dostaje codziennych wydatków.
+-- Pojedyncze wpisy dodane podczas oglądania demo tego nie wyłączają, ani miesiąc zasiany poprzednio.
 CREATE TEMP TABLE zajete ON COMMIT DROP AS
   SELECT date_trunc('month', data)::date AS m FROM budzet.transakcje WHERE household_id = pg_temp.hh()
-   GROUP BY 1 HAVING bool_or(id::text NOT LIKE 'de000000-%') AND NOT bool_or(id::text LIKE 'de000000-%' AND komentarz = 'Czynsz');
+   GROUP BY 1 HAVING count(*) FILTER (WHERE id::text NOT LIKE 'de000000-%') >= 10 AND NOT bool_or(id::text LIKE 'de000000-%' AND komentarz = 'Czynsz');
 DELETE FROM media.faktury WHERE household_id = pg_temp.hh();
 DELETE FROM media.odczyty WHERE household_id = pg_temp.hh();
 DELETE FROM pojazdy.tankowania WHERE household_id = pg_temp.hh();
@@ -51,7 +52,7 @@ DELETE FROM energia.ceny_wegla WHERE household_id = pg_temp.hh();
 DELETE FROM energia.instalacja WHERE household_id = pg_temp.hh();
 DELETE FROM energia.zmiany_ustawien WHERE household_id = pg_temp.hh();
 DELETE FROM energia.inwestycja WHERE household_id = pg_temp.hh();
-DELETE FROM budzet.transakcje_dowody WHERE household_id = pg_temp.hh() AND zrodlo = 'csv' AND zrodlo_id LIKE 'demo-%' AND status <> 'zatwierdzony';
+DELETE FROM budzet.transakcje_dowody WHERE household_id = pg_temp.hh() AND zrodlo = 'csv' AND zrodlo_id LIKE 'demo-%' AND status = 'nowy';
 -- Także dopisane ręcznie u zmyślonych sprzedawców: numer mógłby się powtórzyć.
 DELETE FROM budzet.zobowiazania WHERE household_id = pg_temp.hh() AND (id::text LIKE 'de000000-%' OR kontrahent LIKE '% demo');
 DELETE FROM budzet.transakcje WHERE household_id = pg_temp.hh() AND id::text LIKE 'de000000-%';
@@ -99,7 +100,7 @@ SELECT household_id, kategoria, limit_kwota, miesiac, extract(year FROM pg_temp.
 INSERT INTO budzet.transakcje_dowody (household_id, zrodlo, zrodlo_id, data, kwota_pelna, opis, osoba)
 SELECT pg_temp.hh(), 'csv', 'demo-' || (pg_temp.dzis() - nr), pg_temp.dzis() - nr, -kwota, opis, osoba
   FROM (VALUES (1, 64.20, 'PIEKARNIA POD LIPĄ', 'Anna'), (2, 139.99, 'SKLEP SPORTOWY', 'Marek'), (3, 28.50, 'KINO PANORAMA', 'Anna')) d(nr, kwota, opis, osoba)
-ON CONFLICT DO NOTHING; -- zatwierdzona wcześniej nie wraca do kolejki
+ON CONFLICT DO NOTHING; -- zatwierdzona albo wykluczona wcześniej nie wraca do kolejki
 
 -- ═══ Oszczędności: cztery konta, salda co miesiąc ═══
 INSERT INTO budzet.konta_oszczednosci (id, household_id, nazwa, rodzaj, opakowanie, kolejnosc)
