@@ -51,7 +51,9 @@ DO $$ BEGIN
   PERFORM pg_temp.rowne(pg_temp.m('gaz', '2040-04-01'), '15.000|150.0|30|0|t|f', 'kwiecień z faktury ze współczynnikiem');
   PERFORM pg_temp.rowne(pg_temp.m('gaz', '2040-05-01'), '31.000|310.0|31|0|t|f', 'przelicznik z najbliższej faktury');
   PERFORM pg_temp.rowne(pg_temp.m('gaz', '2040-01-01'), '40.000|440.0|31|0|t|f', 'styczeń nadal ze swojego przelicznika');
+  -- Kolejność zapisu jawnie przeciw regule: przegrywające źródło jest nowsze.
   PERFORM pg_temp.f('gaz', '2040-05-01', '2040-05-31', 99);
+  UPDATE media.faktury SET created_at = now() + interval '1 hour' WHERE rodzaj = 'gaz' AND okres_od = '2040-05-01' AND zuzycie_m3 = 99;
   PERFORM pg_temp.rowne(pg_temp.m('gaz', '2040-05-01'), '31.000|310.0|31|0|t|f', 'przy równych okresach odczyt przed fakturą');
   -- Dwa odczyty w środku miesięcy: podział dniami, miesiąc niepełny.
   PERFORM pg_temp.o('gaz', '2040-06-11', 46);
@@ -63,6 +65,7 @@ DO $$ BEGIN
   PERFORM pg_temp.f('woda', '2041-01-01', '2041-02-28', 59);
   PERFORM pg_temp.rowne(pg_temp.m('woda', '2041-01-01'), '31.000|-|31|0|t|t', 'rozliczenie wypiera krótszą prognozę');
   PERFORM pg_temp.f('woda', '2041-02-01', '2041-02-28', 14);
+  UPDATE media.faktury SET created_at = now() - interval '1 hour' WHERE rodzaj = 'woda' AND okres_od = '2041-02-01' AND zuzycie_m3 = 14;
   PERFORM pg_temp.rowne(pg_temp.m('woda', '2041-02-01'), '14.000|-|28|0|t|f', 'korekta nie dodaje się');
   -- Faktury stykające się tym samym dniem nie gubią zużycia.
   PERFORM pg_temp.f('woda', '2041-05-01', '2041-06-01', 31); PERFORM pg_temp.f('woda', '2041-06-01', '2041-06-30', 60);
