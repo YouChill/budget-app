@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('../../../lib/supabase', () => ({ supabase: {}, db: {} }));
@@ -12,7 +12,7 @@ import { ToastProvider } from '../../../contexts/ToastContext';
 import { poZmianie } from '../../../lib/zmianyDanych';
 import { widokTankowan } from '../../../test/atrapaPaliwa';
 import Paliwo from '../Paliwo';
-import { ciagMiesiecy, kosztKm, kosztNiepelny, ostrzezenia, srednieSpalanie, szacowaneSpalanie } from '../obliczenia';
+import { ciagMiesiecy, kosztKm, kosztNiepelny, ostrzezenia, srednieSpalanie, szacowaneSpalanie, odNajnowszych } from '../obliczenia';
 
 const auto = (id, nazwa, inne = {}) => ({ id, nazwa, paliwo: 'benzyna', aktywne_do: null, kolejnosc: 1, ...inne });
 const A = auto('a', 'Auto A');
@@ -99,6 +99,29 @@ describe('obliczenia', () => {
 
   it('dwa tankowania jednego dnia: kolejność wyznacza licznik', () => {
     expect(ostrzezenia(wpis({ data: '2026-12-05', przebieg_km: 11300, litry: 1, do_pelna: false }), TANKOWANIA)).toEqual([]);
+  });
+});
+
+describe('kolejność w jednym dniu jak w v_tankowania', () => {
+  const o = (id, created_at, przebieg_km, inne) => ({ ...t(id, '2026-12-10', 10, przebieg_km, inne), created_at });
+  const ids = (...lista) => odNajnowszych(lista).map(x => x.id).join('');
+
+  it('decyduje licznik, a gdy któregoś brakuje, kolejność zapisu', () => {
+    expect(ids(o('a', '1', 10900), o('b', '2', 10500))).toBe('ab');
+    expect(ids(o('a', '1', 10900), o('b', '2', 10500), o('c', '3', null))).toBe('cba');
+    // Inne auto bez licznika nie zmienia kolejności tego.
+    expect(ids(o('a', '1', 10900), o('b', '2', 10500), o('c', '3', null, { auto_id: 'b' }))).toBe('cab');
+  });
+
+  it('późniejszy wpis bez licznika nie wchodzi do edytowanego odcinka', () => {
+    const lista = [{ ...t('p', '2026-12-01', 30, 10000), created_at: '0' }, o('e', '1', 10500, { litry: 35 }), o('x', '2', null, { do_pelna: false })];
+    expect(szacowaneSpalanie(lista[1], lista)).toBe(7);
+  });
+
+  it('ekran pokazuje ostatnie spalanie z najwyższego przebiegu', async () => {
+    ustaw({ tankowania: [o('b', '2', 10500, { spalanie_l_100km: 7 }), o('a', '1', 10900, { spalanie_l_100km: 7.5 })] });
+    renderuj();
+    expect(await kafelek('Ostatnie spalanie')).toContain('7,5 l/100 km');
   });
 });
 
@@ -198,7 +221,7 @@ describe('tankowanie', () => {
     await user.selectOptions(okno().getByLabelText(/^Osoba/), 'Osoba B');
     api.dodajTankowanie.mockRejectedValueOnce(Object.assign(new Error('x'), { code: '23514', czesciowo: true }));
     await zapisz();
-    expect(await okno().findByRole('alert')).toHaveTextContent('Wydatek jest już zapisany, tankowanie nie.');
+    expect(await okno().findByRole('alert')).toHaveTextContent('Wydatek jest już zapisany. Ponowienie w tym oknie go nie powtórzy.');
     expect(okno().getByLabelText('Litry')).toHaveValue('40');
     await zapisz();
     await zamkniete();
@@ -208,6 +231,62 @@ describe('tankowanie', () => {
     expect(drugie[2].wydatek.id).not.toBe(drugie[0]);
     expect(ogloszone).toHaveBeenCalledTimes(2);
     wypisz();
+  });
+
+  const zWydatkiemDo = async (blad) => {
+    await wpisz('Litry', '40');
+    await wpisz(/^Kwota za paliwo/, '250');
+    await user.click(okno().getByRole('checkbox', { name: /^Dodaj też wydatek/ }));
+    if (blad) api.dodajTankowanie.mockRejectedValueOnce(blad);
+    await zapisz();
+  };
+  const zerwane = (inne) => Object.assign(new Error('Failed to fetch'), inne);
+
+  it.each([
+    ['wydatek jest, tankowanie nieznane', { czesciowo: true }, /Nie wiadomo, czy zmiana dotarła.*Wydatek jest już zapisany/, /^Wydatek jest już zapisany\. Jeśli tankowania nie ma na liście, wpisz je bez/],
+    ['nieznane oba', {}, /Nie wiadomo, czy zmiana dotarła/, /^Nie wiadomo, czy wydatek i tankowanie się zapisały/],
+  ])('zerwana sieć, %s: mówi o tym okno, a po „Anuluj” powiadomienie', async (_, inne, wOknie, poZamknieciu) => {
+    await nowe();
+    await zWydatkiemDo(zerwane(inne));
+    expect(await okno().findByRole('alert')).toHaveTextContent(wOknie);
+    await user.click(okno().getByRole('button', { name: 'Anuluj' }));
+    await zamkniete();
+    expect(screen.getByText(poZamknieciu)).toBeInTheDocument();
+  });
+
+  it('okno zamknięte przez „wstecz” w trakcie: komunikat nie obiecuje ponowienia', async () => {
+    let odrzuc;
+    api.dodajTankowanie.mockReturnValueOnce(new Promise((_, r) => { odrzuc = r; }));
+    await nowe();
+    await zWydatkiemDo();
+    window.history.back();
+    await zamkniete();
+    await act(async () => odrzuc(Object.assign(new Error('x'), { code: '23514', czesciowo: true })));
+    expect(screen.getByText(/^Wydatek jest już zapisany\. Jeśli tankowania nie ma na liście/)).toBeInTheDocument();
+    expect(screen.queryByText(/nie powtórzy/)).not.toBeInTheDocument();
+  });
+
+  it('po udanym ponowieniu i po zwykłym „Anuluj” nie ma ostrzeżenia', async () => {
+    await nowe();
+    await zWydatkiemDo(zerwane({ czesciowo: true }));
+    await okno().findByRole('alert');
+    await zapisz();
+    await zamkniete();
+    await user.click(screen.getByRole('button', { name: 'Dodaj tankowanie' }));
+    await user.click(okno().getByRole('button', { name: 'Anuluj' }));
+    await zamkniete();
+    expect(screen.queryByText(/Wydatek jest już zapisany|Nie wiadomo/)).not.toBeInTheDocument();
+  });
+
+  it('data: domyślna według Warszawy, z przyszłości nie przechodzi', async () => {
+    vi.setSystemTime(new Date('2026-12-20T23:30:00Z'));
+    await nowe();
+    expect(okno().getByLabelText('Data')).toHaveValue('2026-12-21');
+    await wpisz('Litry', '40');
+    await wpisz('Data', '2026-12-22');
+    await zapisz();
+    expect(okno().getByRole('alert')).toHaveTextContent('Data nie może być z przyszłości.');
+    expect(api.dodajTankowanie).not.toHaveBeenCalled();
   });
 
   it('odznaczenie wydatku po nieudanej próbie cofa tamten wydatek', async () => {

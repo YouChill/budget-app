@@ -107,6 +107,13 @@ describe('dodajTankowanie', () => {
     expect(baza.tabele[W].map(w => w.id)).toEqual(['w0']);
     expect(nowe().transakcja_id).toBeNull();
   });
+
+  it('rezygnacja: wydatek znika dopiero po odpięciu od tankowania', async () => {
+    await api.dodajTankowanie('n', pola, { wydatek: wydatek() });
+    baza.blad = (t) => t === T && { code: '42501', message: 'x' };
+    await expect(api.dodajTankowanie('n', pola, { cofnijWydatek: 'w' })).rejects.toMatchObject({ code: '42501' });
+    expect(baza.tabele[W].map(w => w.id)).toEqual(['w0', 'w']);
+  });
 });
 
 it('zmiana i usunięcie tylko we własnym gospodarstwie; wydatek zostaje', async () => {

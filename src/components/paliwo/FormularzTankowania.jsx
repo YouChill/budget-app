@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import * as api from '../../services/paliwo';
 import { useToast } from '../../contexts/ToastContext';
+import { wynikNieznany } from '../../lib/limitCzasu';
 import { oglosZmiany } from '../../lib/zmianyDanych';
 import { formatCurrency, roundTo2 } from '../../utils/calculations';
 import ConfirmDialog from '../ConfirmDialog';
@@ -13,6 +14,12 @@ import { ostrzezenia } from './obliczenia';
 const BLEDY = {
   23503: 'Tego auta już nie ma. Mogło zostać usunięte na innym urządzeniu. Zamknij okno i otwórz je jeszcze raz.',
   BRAK_WPISU: 'Tego tankowania już nie ma. Mogło zostać usunięte na innym urządzeniu.',
+};
+// Okna już nie ma, a nowe nada inne id, więc wpisanie od nowa mogłoby zdublować to, co dotarło.
+const PO_ZAMKNIECIU = {
+  wydatek: 'Wydatek jest już zapisany. Jeśli tankowania nie ma na liście, wpisz je bez „Dodaj też wydatek”.',
+  oba: 'Nie wiadomo, czy wydatek i tankowanie się zapisały. Sprawdź Miesiąc i listę tankowań, zanim wpiszesz je jeszcze raz.',
+  tankowanie: 'Nie wiadomo, czy tankowanie się zapisało. Sprawdź listę, zanim wpiszesz je jeszcze raz.',
 };
 const naTekst = (n) => (n == null ? '' : String(n).replace('.', ','));
 const doGroszy = (n) => (n === null || Number.isNaN(n) ? n : roundTo2(n));
@@ -39,10 +46,18 @@ const Zaznacz = ({ etykieta, pomoc, wartosc, onZmiana }) => (
  */
 export default function FormularzTankowania({ wpis, auta, tankowania, osoby, dzis, onZamknij, onZmiana }) {
   const { addToast } = useToast();
+  const moglZostacRef = useRef(null); // klucz PO_ZAMKNIECIU: co mogło zostać w bazie po nieudanych próbach
+  const wysylaRef = useRef(false);
+  const zamknij = () => {
+    // W trakcie zapisu o wyniku powie jego własny komunikat.
+    if (moglZostacRef.current && !wysylaRef.current) addToast(PO_ZAMKNIECIU[moglZostacRef.current], 'info');
+    onZamknij();
+  };
   const zapis = useZapis({
-    onZamknij, onZmiana, bledy: BLEDY, modul: 'Paliwo',
+    onZamknij: zamknij, onZmiana, bledy: BLEDY, modul: 'Paliwo',
     odrzucone: 'Baza odrzuciła te wartości. Sprawdź datę i liczby.',
-    czesciowo: 'Wydatek jest już zapisany, tankowanie nie. Spróbuj jeszcze raz, wydatek się nie powtórzy.',
+    czesciowo: 'Wydatek jest już zapisany. Ponowienie w tym oknie go nie powtórzy.',
+    poZamknieciu: () => PO_ZAMKNIECIU[moglZostacRef.current],
   });
   const [poczatkowe] = useState(() => ({
     auto_id: wpis?.auto_id ?? auta[0].id, data: wpis?.data ?? dzis, litry: naTekst(wpis?.litry), kwota_paragonu: naTekst(wpis?.kwota_paragonu),
@@ -65,7 +80,7 @@ export default function FormularzTankowania({ wpis, auta, tankowania, osoby, dzi
     przebieg_km: liczbaZPola(z.przebieg_km), uwagi: z.uwagi.trim() || null,
   });
   const w = wartosci(pola);
-  const uwagi = ostrzezenia({ ...w, id: wpis?.id }, tankowania);
+  const uwagi = ostrzezenia({ ...w, id: wpis?.id, created_at: wpis?.created_at }, tankowania);
   const cena = w.litry > 0 && w.kwota_paragonu > 0 ? w.kwota_paragonu / w.litry : null;
 
   const problem = () => {
@@ -93,9 +108,19 @@ export default function FormularzTankowania({ wpis, auta, tankowania, osoby, dzi
       const cofnijWydatek = !wydatek && wydatekWyslanyRef.current ? noweId.wydatek : null;
       if (wydatek) wydatekWyslanyRef.current = true;
       return zapis.wykonaj(async (autor) => {
+        wysylaRef.current = true;
         try {
           await api.dodajTankowanie(noweId.tankowanie, rekord, { wydatek, cofnijWydatek }, autor);
+          moglZostacRef.current = null;
+        } catch (err) {
+          if (err.czesciowo) moglZostacRef.current = 'wydatek';
+          else if (wynikNieznany(err)) {
+            if (cofnijWydatek) moglZostacRef.current = 'oba';
+            else moglZostacRef.current ??= wydatek ? 'oba' : 'tankowanie';
+          }
+          throw err;
         } finally {
+          wysylaRef.current = false;
           // Miesiąc i Pulpit mają pokazać wydatek od razu, także po błędzie w połowie.
           if (wydatek || cofnijWydatek) oglosZmiany(['transakcje']);
         }
@@ -116,7 +141,7 @@ export default function FormularzTankowania({ wpis, auta, tankowania, osoby, dzi
   };
 
   return (
-    <Okno tytul={wpis ? 'Tankowanie' : 'Nowe tankowanie'} zapis={zapis} onSubmit={zapisz} onAnuluj={onZamknij}
+    <Okno tytul={wpis ? 'Tankowanie' : 'Nowe tankowanie'} zapis={zapis} onSubmit={zapisz} onAnuluj={zamknij}
       akcja={wpis && (
         <button type="button" disabled={zapis.trwa} onClick={() => setPytaOUsuniecie(true)} className="min-h-11 px-2 text-sm font-medium text-rose-600 hover:underline disabled:opacity-50">Usuń</button>
       )}>

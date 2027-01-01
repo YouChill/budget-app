@@ -11,6 +11,20 @@ export const km = (n) => `${liczba(n)} km`;
 
 const suma = (lista, pole) => lista.reduce((s, x) => s + x[pole], 0);
 
+const porownaj = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Kolejność z pojazdy.v_tankowania, odwrócona. W jednym dniu decyduje licznik, a gdy któryś
+ * wpis tego dnia go nie ma, kolejność zapisu.
+ */
+export function odNajnowszych(tankowania) {
+  const dzien = (t) => `${t.auto_id} ${t.data}`;
+  const bezLicznika = new Set(tankowania.filter(t => t.przebieg_km == null).map(dzien));
+  return [...tankowania].sort((b, a) => porownaj(a.data, b.data) || porownaj(a.auto_id, b.auto_id)
+    || (bezLicznika.has(dzien(a)) ? 0 : a.przebieg_km - b.przebieg_km)
+    || porownaj(a.created_at, b.created_at) || porownaj(a.przebieg_km ?? 0, b.przebieg_km ?? 0) || porownaj(a.id, b.id));
+}
+
 /** Średnie spalanie z odcinków od pełna do pełna, ważone dystansem; null, gdy nie ma żadnego. */
 export function srednieSpalanie(tankowania) {
   const odcinki = tankowania.filter(t => t.spalanie_l_100km != null);
@@ -52,14 +66,18 @@ export const kosztNiepelny = (m) => Boolean(m) && m.tankowania_bez_wydatku > m.w
 const CENA = [4, 10]; // zł/l, dopóki nie ma z czym porównać
 const SPALANIE = [3, 20]; // l/100 km, jak wyżej
 const ODCINKOW_DO_SREDNIEJ = 3;
+const NOWY = '~'; // za każdą datą i każdym id
 const poza = (n, [od, doTylu]) => n < od || n > doTylu;
 
-/** Tankowania tego auta od najstarszych, bez edytowanego, podzielone wokół wpisu jak w v_tankowania. */
-function sasiedzi({ id, auto_id, data, przebieg_km }, tankowania) {
-  const inne = tankowania.filter(t => t.auto_id === auto_id && t.id !== id).toReversed()
-    .sort((a, b) => a.data.localeCompare(b.data) || ((a.przebieg_km && b.przebieg_km) ? a.przebieg_km - b.przebieg_km : 0));
-  const wczesniej = (t) => t.data < data || (t.data === data && !(t.przebieg_km > przebieg_km));
-  return { przed: inne.filter(wczesniej), po: inne.filter(t => !wczesniej(t)) };
+/**
+ * Tankowania tego auta przed wpisem i po nim, od najstarszych, bez niego samego. Nowy wpis
+ * dostanie najpóźniejszy `created_at`.
+ */
+function sasiedzi(wpis, tankowania) {
+  const biezacy = { ...wpis, id: wpis.id ?? NOWY, created_at: wpis.created_at ?? NOWY };
+  const jego = odNajnowszych([...tankowania.filter(t => t.auto_id === wpis.auto_id && t.id !== wpis.id), biezacy]).toReversed();
+  const gdzie = jego.indexOf(biezacy);
+  return { przed: jego.slice(0, gdzie), po: jego.slice(gdzie + 1) };
 }
 
 /** Spalanie, które wyjdzie po zapisaniu wpisu; null, gdy nie zamyka odcinka od pełna do pełna. */

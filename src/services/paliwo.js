@@ -17,7 +17,7 @@ export async function getPaliwo() {
     db.pojazdy.from('auta').select('id, nazwa, paliwo, aktywne_do, kolejnosc')
       .eq('household_id', id).order('kolejnosc').order('created_at').then(wynik),
     fetchAll(() => db.pojazdy.from('v_tankowania')
-      .select('id, auto_id, data, litry, przebieg_km, do_pelna, pominieto_poprzednie, kwota_paragonu, transakcja_id, uwagi, '
+      .select('id, auto_id, data, litry, przebieg_km, do_pelna, pominieto_poprzednie, kwota_paragonu, transakcja_id, uwagi, created_at, '
         + 'wydatek_kwota, dystans_odcinka_km, litry_odcinka, spalanie_l_100km, koszt_odcinka', { count: 'exact' })
       .eq('household_id', id).order('data', { ascending: false }).order('created_at', { ascending: false }).order('id')).then(wynik),
     db.pojazdy.from('v_miesieczne')
