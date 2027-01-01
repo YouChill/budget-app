@@ -11,6 +11,9 @@ import { Dymek, Kafelek, Karta, Legenda, MARGINES, OS, SIATKA, Stan, Szczegoly, 
 import { Uwaga } from '../pulpit/KafelekObszaru';
 import FormularzAuta from './FormularzAuta';
 import FormularzTankowania from './FormularzTankowania';
+import Laczenie from './Laczenie';
+import OknoWydatku from './OknoWydatku';
+import { doPolaczenia } from './laczenie';
 import { PALIWA, aktywne, ciagMiesiecy, km, kosztKm, kosztNiepelny, ostatnieSpalanie, spalanie, srednieSpalanie, zlZaKm } from './obliczenia';
 import { usePaliwo } from './usePaliwo';
 
@@ -74,7 +77,7 @@ function Historia({ miesiace }) {
   );
 }
 
-function Tankowanie({ t, auto, onEdytuj }) {
+function Tankowanie({ t, auto, onEdytuj, onWydatek }) {
   const szczegoly = [
     t.przebieg_km && km(t.przebieg_km),
     t.kwota_paragonu && `${liczba(t.kwota_paragonu / t.litry, 2)} zł/l`,
@@ -88,21 +91,27 @@ function Tankowanie({ t, auto, onEdytuj }) {
         <div className="mt-1 flex flex-wrap gap-1.5">
           {!t.do_pelna && <Znacznik>nie do pełna</Znacznik>}
           {t.pominieto_poprzednie && <Znacznik ton="uwaga">brakuje poprzedniego</Znacznik>}
-          {t.transakcja_id && <Znacznik ton="info">z wydatkiem</Znacznik>}
         </div>
         {t.uwagi && <p className="mt-1 text-sm text-gray-500 break-words">{t.uwagi}</p>}
       </div>
       <div className="shrink-0 text-right">
         <p className="font-semibold text-gray-800 tabular-nums">{liczba(t.litry, 2)} l</p>
         {t.kwota_paragonu && <p className="text-sm text-gray-600 tabular-nums">{formatCurrency(t.kwota_paragonu)}</p>}
-        <div className="-mr-2"><PrzyciskEdycji opis={`tankowanie z ${dataPl(t.data)}, ${liczba(t.litry, 2)} l`} onClick={onEdytuj} /></div>
+        <div className="-mr-2">
+          {t.transakcja_id && (
+            <button onClick={onWydatek} aria-label={`Połączony wydatek: tankowanie z ${dataPl(t.data)}, ${liczba(t.litry, 2)} l`}
+              className="min-h-11 px-2 text-sm font-medium text-indigo-700 hover:underline">Wydatek</button>
+          )}
+          <PrzyciskEdycji opis={`tankowanie z ${dataPl(t.data)}, ${liczba(t.litry, 2)} l`} onClick={onEdytuj} />
+        </div>
       </div>
     </li>
   );
 }
 
-function Tankowania({ tankowania, auta, onEdytuj }) {
-  const wiersz = (t) => <Tankowanie key={t.id} t={t} auto={auta.length > 1 && auta.find(a => a.id === t.auto_id)?.nazwa} onEdytuj={() => onEdytuj(t)} />;
+function Tankowania({ tankowania, auta, onEdytuj, onWydatek }) {
+  const wiersz = (t) => <Tankowanie key={t.id} t={t} auto={auta.length > 1 && auta.find(a => a.id === t.auto_id)?.nazwa} 
+    onEdytuj={() => onEdytuj(t)} onWydatek={() => onWydatek(t)} />;
   const starsze = tankowania.slice(OSTATNICH);
   return (
     <Karta tytul="Tankowania">
@@ -143,14 +152,14 @@ function Auta({ auta, tankowania, dzis, onEdytuj, onDodaj }) {
 /** Paliwo (#289): koszt z wydatków, spalanie i koszt kilometra z wpisanych tankowań. */
 export default function Paliwo() {
   const zapytanie = usePaliwo();
-  const [okno, setOkno] = useState(null); // { auto } | { tankowanie }; null w środku = nowy wpis
+  const [okno, setOkno] = useState(null); // { auto } | { tankowanie } (null w środku = nowy wpis) | { wydatekDla }
   const dzis = dzisiaj();
   const biezacy = miesiacDaty(dzis);
   const zamknij = () => setOkno(null);
   return (
     <div className="space-y-6">
       <Stan zapytanie={zapytanie} czego="danych o paliwie">
-        {({ auta, tankowania, miesiace, osoby }) => {
+        {({ auta, tankowania, miesiace, osoby, wydatki }) => {
           const ciag = ciagMiesiecy(miesiace, biezacy);
           const doWyboru = aktywne(auta, dzis);
           // Ostatnio tankowane auto jest domyślne.
@@ -158,6 +167,7 @@ export default function Paliwo() {
             .reduce((n, t) => (!n || t.data > n.data || (t.data === n.data && t.created_at > n.created_at) ? t : n), null)?.auto_id;
           const wybor = (t) => (t ? auta.filter(a => a.id === t.auto_id || doWyboru.includes(a))
             : [...doWyboru].sort((a, b) => (b.id === ostatnie) - (a.id === ostatnie)));
+          const laczenie = doPolaczenia(tankowania, wydatki);
           const wspolne = { onZamknij: zamknij, onZmiana: zapytanie.refresh };
           return (
             <>
@@ -173,11 +183,17 @@ export default function Paliwo() {
                 <Uwaga>Koszt tego miesiąca może być niepełny: części tankowań nie ma jeszcze w wydatkach.</Uwaga>
               )}
               {(ciag.length > 0 || tankowania.length > 0) && <Kafelki miesiace={ciag} tankowania={tankowania} auta={auta} biezacy={biezacy} />}
-              {auta.length > 0 && <Tankowania tankowania={tankowania} auta={auta} onEdytuj={(t) => setOkno({ tankowanie: t })} />}
+              {(laczenie.pary.length > 0 || laczenie.tankowania.length > 0 || laczenie.wydatki.length > 0) && (
+                <Laczenie {...laczenie} onWybierz={(t) => setOkno({ wydatekDla: t })} onZmiana={zapytanie.refresh} />
+              )}
+              {auta.length > 0 && <Tankowania tankowania={tankowania} auta={auta} onEdytuj={(t) => setOkno({ tankowanie: t })} onWydatek={(t) => setOkno({ wydatekDla: t })} />}
               {ciag.length > 0 && <Historia miesiace={ciag} />}
               {auta.length > 0 && <Auta auta={auta} tankowania={tankowania} dzis={dzis} onEdytuj={(a) => setOkno({ auto: a })} onDodaj={() => setOkno({ auto: null })} />}
               {okno?.tankowanie !== undefined && (
                 <FormularzTankowania {...wspolne} wpis={okno.tankowanie} auta={wybor(okno.tankowanie)} tankowania={tankowania} osoby={osoby} dzis={dzis} />
+              )}
+              {okno?.wydatekDla && (
+                <OknoWydatku {...wspolne} tankowanie={okno.wydatekDla} polaczone={new Set(tankowania.map(t => t.transakcja_id).filter(Boolean))} />
               )}
               {okno?.auto !== undefined && (
                 <FormularzAuta {...wspolne} auto={okno.auto} maTankowania={tankowania.some(t => t.auto_id === okno.auto?.id)}

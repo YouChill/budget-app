@@ -49,7 +49,10 @@ export function useZapis({ onZamknij, onZmiana, bledy = {}, modul = 'Oszczednosc
     if (biezacyUzytkownik() !== autor) return;
     addToast(potwierdzenie);
     onZmiana();
-    if (otwartyRef.current) onZamknij();
+    if (otwartyRef.current) {
+      setTrwa(false); // zapis z listy, a nie z okna: nic się nie zamyka
+      onZamknij();
+    }
   };
 
   // W trakcie zapisu okno zamyka tylko „wstecz” (jak w FormularzWpisu).
