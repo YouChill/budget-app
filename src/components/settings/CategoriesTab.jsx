@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import * as api from '../../services/api';
+import { czyStala } from '../../data/stalePodkategorie';
 import { useNiezapisane } from '../../hooks/useNiezapisane';
 import { logger } from '../../utils/logger';
 import { Icons } from '../Icons';
 import { countTransactionsForCategory } from './counts';
+
+const Stala = ({ opis }) => <span title={opis} className="px-2 py-0.5 text-xs text-gray-500">stała<span className="sr-only">. {opis}</span></span>;
 
 // Zakładka „Kategorie" panelu ustawień: dodawanie i usuwanie kategorii
 // oraz podkategorii. Komunikaty, blokada przycisków i dialog potwierdzenia
@@ -112,7 +115,7 @@ export default function CategoriesTab({ kategorie, transakcje, onKategorieChange
         showError(result.error || 'Nie udało się usunąć kategorii');
       }
     } catch (err) {
-      showError('Błąd połączenia z serwerem');
+      showError(err.code === '23001' ? 'Tej podkategorii nie da się usunąć, korzysta z niej moduł gazu albo wody i ścieków.' : 'Błąd połączenia z serwerem');
       logger.error('App', err);
     } finally {
       setIsProcessing(false);
@@ -155,7 +158,7 @@ export default function CategoriesTab({ kategorie, transakcje, onKategorieChange
                 </span>
               )}
             </button>
-            <button
+            {czyStala(typ, nazwaKat) ? <Stala opis="Zawiera stałe podkategorie, więc nie da się jej usunąć" /> : <button
               onClick={() => handleDeleteKategoria(typ, nazwaKat)}
               disabled={isProcessing}
               className="rounded-lg p-2.5 text-gray-400 hover:bg-rose-100 hover:text-rose-600 transition-all disabled:opacity-50"
@@ -163,7 +166,7 @@ export default function CategoriesTab({ kategorie, transakcje, onKategorieChange
               aria-label={`Usuń kategorię ${nazwaKat}`}
             >
               <Icons.Trash />
-            </button>
+            </button>}
           </div>
           
           {isExpanded && podkategorie.length > 0 && (
@@ -178,7 +181,7 @@ export default function CategoriesTab({ kategorie, transakcje, onKategorieChange
                         {podTransCount}
                       </span>
                     )}
-                    <button
+                    {czyStala(typ, nazwaKat, podkat) ? <Stala opis="Korzysta z niej moduł gazu albo wody i ścieków" /> : <button
                       onClick={() => handleDeleteKategoria(typ, nazwaKat, podkat)}
                       disabled={isProcessing}
                       className="rounded-lg p-2 text-gray-400 hover:bg-rose-100 hover:text-rose-600 transition-all disabled:opacity-50"
@@ -186,7 +189,7 @@ export default function CategoriesTab({ kategorie, transakcje, onKategorieChange
                       aria-label={`Usuń podkategorię ${podkat}`}
                     >
                       <Icons.Trash />
-                    </button>
+                    </button>}
                   </div>
                 );
               })}

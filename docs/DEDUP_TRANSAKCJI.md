@@ -89,6 +89,9 @@ księgowania).
 - **Bank jest źródłem prawdy** dla daty i kwoty wydatku.
 - **Mail jest dowodem i podpowiedzią.** Daje numer dokumentu, wystawcę
   i kategorię. Sam nie tworzy wydatku.
+- **Wyjątek (#300): faktura za gaz, wodę albo ścieki wpisana w module** od razu
+  tworzy wydatek z datą terminu płatności. Do czasu wyciągu „czeka na bank”, a potem
+  wiersz wyciągu dołącza się do niego i ustawia mu datę (§11).
 - Każda operacja ma **odcisk** (stabilny identyfikator w obrębie źródła), a
   jedna transakcja może mieć **wiele dowodów** z różnych źródeł.
 
@@ -280,3 +283,32 @@ HMAC bez sekretu — nie.
 - Uwierzytelnienie bez nadzoru: token zwykłego użytkownika (RLS) wymaga
   odświeżania. Alternatywą jest Supabase MCP z jawnym `household_id`, które
   omija RLS. Decyzja jest otwarta.
+
+## 11. Faktury za gaz, wodę i ścieki (#300)
+
+Migracja `supabase/migrations/20270102120000_media.sql`. Zapis faktury
+(`media.zapisz_fakture`) to jedna operacja: `media.faktury`, `budzet.zobowiazania`
+i `budzet.transakcje` albo nic. Id faktury i wydatku nadaje formularz, więc ponowienie
+po zerwanym połączeniu uaktualnia ten sam komplet.
+
+`zobowiazania.czeka_na_bank = true` znaczy: wydatek (`transakcja_id`) już jest, a wyciągu
+jeszcze nie było. Nie zależy od `status`, bo radar może oznaczyć fakturę jako opłaconą
+przed wyciągiem.
+
+| Kolejność | Co się dzieje |
+|---|---|
+| wydatek → faktura | `media.kandydaci_wydatku` podpowiada wydatek, zapis łączy się z nim; kwota i data bez zmian |
+| faktura → wyciąg | wiersz dołącza się do wydatku (`dolaczona`), wydatek dostaje datę z banku |
+| wyciąg → faktura | jak pierwszy wiersz, ale wydatek jest od razu potwierdzony |
+
+- **Ochrona jest w bazie.** `kolejka_zatwierdz` i `importuj_transakcje`, gdy dostaną „nową
+  transakcję” z `zobowiazanie_id`, którego wydatek czeka na bank, dołączają się do niego.
+  Działa to więc także dla starszej wersji aplikacji, `/api/v1` i skryptów.
+- Płatność potwierdza tylko dowód z banku (`millennium`, `pko`, `revolut`, `csv`).
+- Parowanie (`src/lib/parowanie.js`) łączy samo tylko przy zgodnej kwocie. Inna kwota,
+  nieznany sprzedawca albo kilka faktur: „do weryfikacji”. Wiersz nie jest wtedy zaznaczony,
+  dopóki użytkownik nie wybierze wydatku albo „Dodaj jako nową”.
+- `import_do_aplikacji.mjs` i `rozlicz_kolejke.mjs` nie wysyłają `zobowiazanie_id`, więc
+  nie zauważą czekającego wydatku. Płatności za gaz, wodę i ścieki rozliczaj w aplikacji.
+- Wydatku potwierdzonego przez bank nie usuwa się razem z fakturą. Po rozłączeniu albo
+  usunięciu samej faktury wydatek nadal czeka na bank.

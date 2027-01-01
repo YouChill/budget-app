@@ -8,6 +8,9 @@
  *   4. wielu kandydatów / brak kontrahenta przy zgodnej kwocie → 'do_weryfikacji'
  *   5. podobny wpis bez dowodu (ręczny) → ostrzeżenie, decyzja użytkownika
  *
+ * Zobowiązanie z faktury wpisanej w module (#300) ma już `wydatek`, który czeka na bank. Wiersz
+ * dołącza się do niego, zamiast tworzyć drugi; gdy para nie jest pewna, taki wydatek jest wśród `reczne`.
+ *
  * Moduł jest czysty — dostaje dane z bazy jako argumenty. Zapis (dowody,
  * transakcje, zamknięcie zobowiązań) robi RPC budzet.importuj_transakcje.
  */
@@ -89,6 +92,11 @@ function parujWiersz(w, otwarte, aliasy) {
     return dok.length >= MIN_DOKUMENT && tekst.includes(dok);
   });
   if (poDokumencie.length === 1) {
+    // Wydatek już jest i ma inną kwotę: którą uznać, decyduje użytkownik.
+    const [z] = poDokumencie;
+    if (z.wydatek && kwotaZobowiazaniaGr(z) !== null && kwotaZobowiazaniaGr(z) !== w.kwotaGr) {
+      return { status: 'do_weryfikacji', kandydaci: poDokumencie, powod: 'inna_kwota' };
+    }
     return { status: 'polaczona', zobowiazanie: poDokumencie[0], powod: 'dokument' };
   }
   if (poDokumencie.length > 1) {
@@ -108,6 +116,9 @@ function parujWiersz(w, otwarte, aliasy) {
     if (kandydaci.length > 1) {
       return { status: 'do_weryfikacji', kandydaci, powod: 'wielu_kandydatow', kontrahent };
     }
+    // Ten sprzedawca ma w tym oknie wydatek z faktury, tylko w innej kwocie: pytamy.
+    const inneKwoty = otwarte.filter((z) => z.wydatek && z.kontrahent === kontrahent && wOknie(z, w.data));
+    if (inneKwoty.length > 0) return { status: 'do_weryfikacji', kandydaci: inneKwoty, powod: 'inna_kwota', kontrahent };
     return { status: 'nowa', kontrahent };
   }
 
@@ -146,7 +157,7 @@ export function parujPartie(wiersze, kontekst = {}) {
   // bez transakcji) nadal czeka na wiersz z banku — to on tworzy wydatek.
   const otwarte = (kontekst.zobowiazania ?? []).filter((z) => {
     const status = z.status ?? 'otwarte';
-    return status === 'otwarte' || (status === 'oplacone' && !z.transakcja_id);
+    return status === 'otwarte' || (status === 'oplacone' && !z.transakcja_id) || (status !== 'anulowane' && !!z.wydatek);
   });
   const aliasy = kontekst.aliasy ?? [];
   const bezDowodu = kontekst.bezDowodu ?? [];
@@ -175,6 +186,9 @@ export function parujPartie(wiersze, kontekst = {}) {
 
   return wyniki.map((r, i) => {
     if (r.status === 'zaksiegowana') return { ...r, reczne: [] };
-    return { ...r, reczne: znajdzPodobneReczne(wiersze[i], bezDowodu, r.zobowiazanie?.udzial) };
+    const czekajace = (r.kandydaci ?? []).map((z) => z.wydatek).filter(Boolean);
+    const pominiete = new Set([r.zobowiazanie?.wydatek?.id, ...czekajace.map((t) => t.id)]);
+    const podobne = znajdzPodobneReczne(wiersze[i], bezDowodu, r.zobowiazanie?.udzial).filter((t) => !pominiete.has(t.id));
+    return { ...r, reczne: [...czekajace, ...podobne] };
   });
 }

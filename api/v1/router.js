@@ -357,6 +357,10 @@ async function createTransakcje(ctx, resource, req, res) {
     if (wynik.status === 'pominieta') {
       return res.status(200).json({ skipped: true, id: wynik.transakcja_id });
     }
+    // Wydatek z tej faktury już był i czekał na bank: dowód dołączył się do niego (#300).
+    if (wynik.status === 'dolaczona') {
+      return res.status(200).json({ dolaczona: true, id: wynik.transakcja_id });
+    }
     return res.status(status).json(created[0]);
   }
   return res.status(status).json({
@@ -364,6 +368,7 @@ async function createTransakcje(ctx, resource, req, res) {
     count: created.length,
     skipped: raport.pominiete,
     polaczone: raport.polaczone,
+    dolaczone: raport.dolaczone ?? 0,
   });
 }
 

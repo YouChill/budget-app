@@ -72,7 +72,8 @@ Pola zapisu: `data`* (`YYYY-MM-DD`), `typ`* (`Wydatek`/`Przychód`), `kwota`* (l
 
 **Idempotentny zapis (migracja 014).** POST przyjmuje też pola dowodu: `zrodlo` (`reczne`/`millennium`/`pko`/`revolut`/`csv`/`gmail`/`allegro`), `zrodlo_id` (odcisk operacji w obrębie źródła, maks. 200 znaków), `dokument`, `kontrahent`, `zobowiazanie_id`. Gdy rekord ma `zrodlo_id`, zapis idzie przez RPC `importuj_transakcje`:
 
-- ten sam `(zrodlo, zrodlo_id)` wysłany drugi raz nie tworzy duplikatu: pojedynczy rekord → `200 {"skipped": true, "id": "<istniejąca transakcja>"}`, batch → `{"items": [...], "count": n, "skipped": k, "polaczone": m}` (`201`, jeśli cokolwiek dodano, inaczej `200`),
+- ten sam `(zrodlo, zrodlo_id)` wysłany drugi raz nie tworzy duplikatu: pojedynczy rekord → `200 {"skipped": true, "id": "<istniejąca transakcja>"}`, batch → `{"items": [...], "count": n, "skipped": k, "polaczone": m, "dolaczone": d}` (`201`, jeśli cokolwiek dodano, inaczej `200`),
+- gdy `zobowiazanie_id` wskazuje fakturę, której wydatek już jest i czeka na bank (#300), dowód dołącza się do niego: pojedynczy rekord → `200 {"dolaczona": true, "id": "<wydatek>"}`,
 - `zobowiazanie_id` zamyka otwarte zobowiązanie jako `oplacone` i wiąże je z nową transakcją,
 - cały batch to jedna transakcja bazy — błąd w dowolnym rekordzie wycofuje wszystkie.
 

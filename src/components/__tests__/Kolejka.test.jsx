@@ -151,6 +151,54 @@ describe('Kolejka — zatwierdzanie', () => {
   });
 });
 
+describe('Kolejka — wydatek z faktury czeka na bank (#300)', () => {
+  const wydatek = { id: 't-play', data: '2026-10-20', typ: 'Wydatek', kwota: 59.99, kategoria: 'Rachunki', komentarz: 'Faktura play' };
+  const czeka = { ...play, transakcja_id: 't-play', czeka_na_bank: true, wydatek };
+  const wyslane = async () => {
+    await waitFor(() => expect(api.zatwierdzKolejke).toHaveBeenCalled());
+    return api.zatwierdzKolejke.mock.calls[0][0].find(p => p.dowod_id === 'd-play');
+  };
+  const ustaw = (zobowiazania, opis = D.play.opis) => {
+    wBazie = [{ ...D.play, opis }];
+    api.getKontekstParowania.mockResolvedValue({ zobowiazania, aliasy: [], bezDowodu: [] });
+    api.zatwierdzKolejke.mockResolvedValue({ zatwierdzone: 0, dolaczone: 1, pominiete: 0, polaczone: 1, wyniki: [{ status: 'dolaczona', dowod_id: 'd-play' }] });
+  };
+  const duplikat = () => screen.getByLabelText('Co zrobić z możliwym duplikatem');
+
+  it('pewna para: dołącza się do wydatku, zamiast tworzyć drugi, także bez kategorii w słowniku', async () => {
+    ustaw([{ ...czeka, kategoria: 'Mieszkanie', podkategoria: 'Gaz' }]);
+    await otworz();
+    expect(screen.getByText(/Wydatek z tej faktury już jest \(59,99 zł\).*datę z 2026-10-20/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Zatwierdź 1'));
+    expect(await wyslane()).toEqual({ dowod_id: 'd-play', zobowiazanie_id: 'z-play', transakcja: null, transakcja_id: 't-play' });
+  });
+
+  it('niepewna para: wiersz nie jest zaznaczony, dopóki ktoś nie wybierze, co z nim zrobić', async () => {
+    ustaw([czeka], 'PRZELEW LIDL');
+    await otworz();
+    expect(screen.getByText('Zatwierdź 0')).toBeDisabled();
+    // Sama kategoria to za mało: powstałby drugi wydatek.
+    fireEvent.change(screen.getByLabelText('Kategoria'), { target: { value: 'Rachunki' } });
+    expect(screen.getByText('Zatwierdź 0')).toBeDisabled();
+    fireEvent.change(duplikat(), { target: { value: 'nowa' } });
+    fireEvent.change(screen.getByLabelText('Kategoria'), { target: { value: 'Jedzenie' } });
+    expect(screen.getByText('Zatwierdź 1')).toBeEnabled();
+    fireEvent.change(duplikat(), { target: { value: 'dolacz' } });
+    fireEvent.click(screen.getByText('Zatwierdź 1'));
+    expect(await wyslane()).toMatchObject({ transakcja: null, transakcja_id: 't-play' });
+  });
+
+  it('dwie faktury o tej samej kwocie: wybiera użytkownik', async () => {
+    ustaw([czeka, { ...czeka, id: 'z-2', dokument: 'INNY/123', transakcja_id: 't-2', wydatek: { ...wydatek, id: 't-2', data: '2026-10-21' } }], 'PRZELEW');
+    await otworz();
+    expect(screen.getByText('Możliwe duplikaty: 2, wybierz właściwy')).toBeInTheDocument();
+    fireEvent.change(duplikat(), { target: { value: 'dolacz:t-2' } });
+    expect(duplikat()).toHaveValue('dolacz:t-2');
+    fireEvent.click(screen.getByText('Zatwierdź 1'));
+    expect(await wyslane()).toMatchObject({ transakcja: null, transakcja_id: 't-2' });
+  });
+});
+
 describe('Kolejka — ostrzeżenie o niezatwierdzonych zmianach', () => {
   const zmienOsobe = (tekst) =>
     fireEvent.change(within(wiersz(tekst)).getByLabelText('Osoba'), { target: { value: 'Teresa' } });

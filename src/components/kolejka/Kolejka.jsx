@@ -10,6 +10,7 @@ import { logger } from '../../utils/logger';
 import { zastosujRegule } from '../../lib/csvImport/kategoryzacja';
 import { bezKategorii, edytujPole, liczStatusy, przesunDate } from '../../lib/csvImport/przygotowanie';
 import {
+  domyslnieWybrana,
   wierszeZKolejki,
   zastosujPropozycje,
   ustawUdzial,
@@ -39,7 +40,7 @@ const nalozRegule = (regula, lista) => {
   const { updated } = zastosujRegule(regula, lista);
   return updated.map((tx, i) => (tx === lista[i] || lista[i]._zapis || lista[i]._rozliczony
     ? lista[i]
-    : { ...tx, _zmieniony: true, _dedup: { ...tx._dedup, wybrana: true } }));
+    : { ...tx, _zmieniony: true, _dedup: { ...tx._dedup, wybrana: domyslnieWybrana(tx) } }));
 };
 
 // Treść pozycji do porównania z tym, co jest w bazie. „Dołącz" nie niesie treści.
@@ -277,7 +278,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       next = { ...next, podkategoria: podkategorie.includes(tx.podkategoria) ? tx.podkategoria : (podkategorie[0] ?? '') };
     }
     if (field === 'kategoria' || field === 'podkategoria') {
-      next = { ...next, _dedup: { ...next._dedup, wybrana: !bezKategorii(next) } };
+      next = { ...next, _dedup: { ...next._dedup, wybrana: domyslnieWybrana(next) } };
     }
     return next;
   });

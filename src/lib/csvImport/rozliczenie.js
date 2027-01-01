@@ -48,6 +48,17 @@ export function wierszeZKolejki(dowody, { rules = [], kategorie = {} } = {}) {
 }
 
 /**
+ * Czy zaznaczyć wiersz do zatwierdzenia po zmianie propozycji albo kategorii. Dołączany do
+ * wydatku z faktury nie potrzebuje kategorii, a ten, który wymaga wyboru, czeka na użytkownika.
+ */
+export const domyslnieWybrana = (tx) => {
+  const { czekajacy, wymagaWyboru, wybrana, akcja } = tx._dedup ?? {};
+  if (czekajacy) return true;
+  if (wymagaWyboru) return akcja === 'dolacz' || (wybrana === true && !!tx._dedup.wybrano);
+  return !bezKategorii(tx);
+};
+
+/**
  * Parowanie z zobowiązaniami i wpisami bez dowodu (kontekst z
  * api.getKontekstParowania z aliasami po HMAC). Domyślne zaznaczenie:
  * wiersze z kategorią inną niż Inne/Nieprzewidziane.
@@ -67,7 +78,7 @@ export function zastosujPropozycje(lista, kontekst, kategorie) {
   const sparowane = kontekst
     ? zastosujParowanie(lista, parujPartie(wiersze, kontekst), kategorie)
     : lista;
-  return sparowane.map((tx) => ({ ...tx, _dedup: { ...tx._dedup, wybrana: !bezKategorii(tx) } }));
+  return sparowane.map((tx) => ({ ...tx, _dedup: { ...tx._dedup, wybrana: domyslnieWybrana(tx) } }));
 }
 
 /**

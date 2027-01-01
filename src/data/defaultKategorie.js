@@ -6,6 +6,7 @@ export const DEFAULT_KATEGORIE = [
   { typ: 'Wydatek', kategoria: 'Mieszkanie', podkategoria: 'Prąd' },
   { typ: 'Wydatek', kategoria: 'Mieszkanie', podkategoria: 'Gaz' },
   { typ: 'Wydatek', kategoria: 'Mieszkanie', podkategoria: 'Woda' },
+  { typ: 'Wydatek', kategoria: 'Mieszkanie', podkategoria: 'Ścieki' },
   { typ: 'Wydatek', kategoria: 'Mieszkanie', podkategoria: 'Wywóz śmieci' },  // NOWE
   { typ: 'Wydatek', kategoria: 'Mieszkanie', podkategoria: 'Podatki lokalne' },  // NOWE
   { typ: 'Wydatek', kategoria: 'Mieszkanie', podkategoria: 'Internet' },

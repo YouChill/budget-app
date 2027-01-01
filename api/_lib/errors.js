@@ -41,6 +41,8 @@ export function fromDbError(error) {
     msg.includes('token is expired');
 
   if (isSessionError) return unauthorized('Sesja wygasła lub token jest nieprawidłowy');
+  // Stałe podkategorie (#300): strażnik w bazie nie pozwala ich usunąć ani zmienić.
+  if (error.code === '23001') return new ApiError(409, 'Tej pozycji nie można usunąć ani zmienić, korzysta z niej aplikacja');
   if (error.code === '23505') return new ApiError(409, 'Rekord o tych wartościach już istnieje');
   if (error.code === '23502' || error.code === '23514' || error.code === '22P02') {
     return badRequest('Nieprawidłowe dane wejściowe');

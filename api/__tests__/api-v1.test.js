@@ -447,6 +447,13 @@ describe('POST /transakcje z odciskiem', () => {
     expect(res.body).toEqual({ skipped: true, id: TX_ID });
   });
 
+  it('wydatek z faktury już był: 200 z jego id, bez nowej transakcji (#300)', async () => {
+    state.rpc = { data: { dodane: 0, pominiete: 0, polaczone: 1, dolaczone: 1, wyniki: [{ status: 'dolaczona', transakcja_id: TX_ID }] }, error: null };
+    const res = await call({ method: 'POST', route: ['transakcje'], body });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ dolaczona: true, id: TX_ID });
+  });
+
   it('batch raportuje liczbę pominiętych', async () => {
     state.rpc = { data: { dodane: 0, pominiete: 2, polaczone: 0, wyniki: [{ status: 'pominieta' }, { status: 'pominieta' }] }, error: null };
     const res = await call({ method: 'POST', route: ['transakcje'], body: [body, { ...body, zrodlo_id: 'abc124' }] });

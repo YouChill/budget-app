@@ -215,6 +215,36 @@ describe('parowanie', () => {
     expect(r.status).toBe('polaczona');
   });
 
+  describe('faktura z wydatkiem, który czeka na bank (#300)', () => {
+    const wydatek = { id: 't-play', data: '2026-10-20', typ: 'Wydatek', kwota: 59.99, kategoria: 'Rachunki' };
+    const czeka = { ...PLAY, status: 'otwarte', transakcja_id: 't-play', czeka_na_bank: true, wydatek };
+    const przelew = (inne) => wiersz({ data: '2026-10-04', kwotaGr: 11998, tytul: 'F/60345080/09/26', ...inne });
+    const para = (w, z = czeka, inne = {}) => parujPartie([w], { zobowiazania: [z].flat(), aliasy: ALIASY, ...inne })[0];
+
+    it('łączy się po numerze, także gdy radar oznaczył ją jako opłaconą; własny wydatek to nie duplikat', () => {
+      for (const status of ['otwarte', 'oplacone']) {
+        const r = para(przelew(), { ...czeka, status }, { bezDowodu: [{ ...wydatek, data: '2026-10-04' }] });
+        expect(r).toMatchObject({ status: 'polaczona', powod: 'dokument', reczne: [] });
+        expect(r.zobowiazanie.wydatek).toBe(wydatek);
+      }
+      expect(para(przelew(), { ...czeka, status: 'anulowane' }).status).toBe('nowa');
+    });
+
+    it.each([
+      ['inna kwota, zgodny numer', przelew({ kwotaGr: 12000 })],
+      ['inna kwota, ten sam sprzedawca', przelew({ kwotaGr: 12000, tytul: '', rachunek: KONTO_PLAY })],
+    ])('%s: do weryfikacji z wydatkiem do wyboru', (_, w) => {
+      expect(para(w)).toMatchObject({ status: 'do_weryfikacji', powod: 'inna_kwota', reczne: [{ id: 't-play' }] });
+    });
+
+    it('bez rozpoznanego sprzedawcy: wydatek z faktury jest do wyboru mimo odległej daty', () => {
+      expect(para(przelew({ tytul: 'przelew' }))).toMatchObject({ status: 'do_weryfikacji', powod: 'brak_kontrahenta', reczne: [{ id: 't-play' }] });
+      // bez wydatku z faktury zachowanie jest takie jak dotąd
+      expect(para(przelew({ kwotaGr: 12000 }), PLAY).status).toBe('polaczona');
+      expect(para(przelew({ kwotaGr: 12000, tytul: '', rachunek: KONTO_PLAY }), PLAY).status).toBe('nowa');
+    });
+  });
+
   it('przychód nigdy nie łączy się z fakturą', () => {
     const [r] = parujPartie(
       [wiersz({ typ: 'Przychód', data: '2026-10-04', kwotaGr: 11998, tytul: 'F/60345080/09/26' })],
