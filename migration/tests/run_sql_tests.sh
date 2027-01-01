@@ -83,4 +83,11 @@ for f in "$ROOT"/supabase/migrations/*.sql; do
   fi
 done
 
+echo "→ dane demo (scripts/demo)"
+run "$ROOT/scripts/demo/zasiej.sql" 2>/dev/null && { echo "BŁĄD: zasiew przeszedł bez gospodarstwa demo" >&2; exit 1; }
+run "$ROOT/scripts/demo/zasiej.przed.sql"
+run "$ROOT/scripts/demo/zasiej.sql"
+run "$ROOT/scripts/demo/zasiej.sql"   # ponowny zasiew nic nie dubluje
+run "$ROOT/scripts/demo/zasiej.test.sql"
+
 echo "OK: migracja, idempotencja i rollback"
