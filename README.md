@@ -553,6 +553,13 @@ odtworzy pełnego schematu. Żeby to umożliwić, raz wykonaj
 `npx supabase db dump -f supabase/migrations/20260101000000_baseline.sql`
 (schemat produkcji) i `npx supabase migration repair --status applied 20260101000000`.
 
+### Dane demo
+
+`scripts/demo/zasiej.sql` wypełnia gospodarstwo „Rodzina Demo” zmyślonymi danymi wszystkich modułów: wydatki, kolejka,
+oszczędności, paliwo, gaz, woda i ścieki, Prąd (#293, #225). Pisze tylko do tego gospodarstwa, a bez niego przerywa.
+Daty liczą się od dnia uruchomienia, więc po dłuższym czasie warto uruchomić go ponownie: podmienia dane demo, zamiast
+je dublować. Na produkcji tylko za zgodą właściciela. Testuje go `migration/tests/run_sql_tests.sh`.
+
 ### Schematy `budzet` i `energia`
 
 Od #162 (epik #172) dane modułów są rozdzielone schematami. W `public` zostaje

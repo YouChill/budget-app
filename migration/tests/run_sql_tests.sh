@@ -83,4 +83,33 @@ for f in "$ROOT"/supabase/migrations/*.sql; do
   fi
 done
 
+echo "→ dane demo (scripts/demo)"
+DEMO="$ROOT/scripts/demo"
+# Zasiew musi odmówić z właściwego powodu, a nie przewrócić się na czymś innym.
+odmowa() {
+  if wynik="$(run "$DEMO/zasiej.sql" 2>&1)" || ! grep -q "$1" <<<"$wynik"; then
+    echo "BŁĄD: zasiew nie odmówił ($1): $wynik" >&2; exit 1
+  fi
+}
+sql() { psql -qAt -v ON_ERROR_STOP=1 -d "$DB" -c "$1"; }
+odmowa 'nic nie zapisano'                    # nie ma gospodarstwa demo
+run "$DEMO/zasiej.przed.sql"
+sql "CREATE TABLE test_demo.start AS SELECT * FROM test_demo.skroty() WHERE demo"
+# Cudze gospodarstwo ma dane we wszystkich modułach.
+run <(sed -e 's/a0000000-de00-de00-de00-000000000001/dddddddd-dddd-dddd-dddd-dddddddddddd/' -e 's/Rodzina Demo/Cudze/' -e 's/de000000/de000001/g' -e '/^DELETE FROM energia.odczyty_miesieczne/d' "$DEMO/zasiej.sql")
+if [ -n "$(sql "SELECT tabela FROM (TABLE test_demo.start EXCEPT SELECT * FROM test_demo.skroty() WHERE demo) x
+           UNION SELECT tabela FROM (SELECT * FROM test_demo.skroty() WHERE demo EXCEPT TABLE test_demo.start) y")" ]; then
+  echo "BŁĄD: zasiew jednego gospodarstwa zmienił drugie" >&2; exit 1
+fi
+sql "UPDATE public.households SET name = 'Inna' WHERE name = 'Rodzina Demo'"
+odmowa 'nic nie zapisano'                    # dobre id, zła nazwa
+sql "UPDATE public.households SET name = 'Rodzina Demo' WHERE name = 'Inna'; UPDATE budzet.osoby SET nazwa = 'Ktoś' WHERE nazwa = 'Marek' AND household_id = 'a0000000-de00-de00-de00-000000000001'"
+odmowa 'nie ma osób'
+sql "UPDATE budzet.osoby SET nazwa = 'Marek' WHERE nazwa = 'Ktoś'; CREATE TABLE test_demo.przed AS SELECT * FROM test_demo.skroty()"
+run "$DEMO/zasiej.sql"
+run "$DEMO/zasiej.miedzy.sql"
+# Ponowny zasiew nic nie dubluje, także dwa razy w jednym połączeniu.
+PGOPTIONS='-c client_min_messages=warning' psql -q -v ON_ERROR_STOP=1 -d "$DB" -f "$DEMO/zasiej.sql" -f "$DEMO/zasiej.sql"
+run "$DEMO/zasiej.test.sql"
+
 echo "OK: migracja, idempotencja i rollback"
