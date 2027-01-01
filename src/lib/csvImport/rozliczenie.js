@@ -112,7 +112,7 @@ export function uwzglednijFaktury(lista, kontekst, kategorie) {
       ...tx,
       _dedup: {
         ...stare, ...nowe,
-        czekajacy: nowe.czekajacy, zobowiazanie: nowe.zobowiazanie, dolaczDo: nowe.dolaczDo ?? null,
+        czekajacy: nowe.czekajacy, zobowiazanie: nowe.zobowiazanie, dolaczDo: nowe.dolaczDo ?? null, wybrano: false,
         udzial: stare.udzial ?? null, kwotaPelna: stare.kwotaPelna ?? null,
         wybrana: nowe.czekajacy ? !odznaczony : !nowe.wymagaWyboru && stare.wybrana !== false && !bezKategorii(tx),
       },

@@ -199,5 +199,7 @@ describe('faktury, których wydatek czeka na bank (#300)', () => {
     // Także po zmianie zdania: najpierw „Dodaj jako nową”, potem znowu dołączenie.
     wybrany._dedup.wybrano = true;
     expect(po(wybrany)._dedup).toMatchObject({ akcja: 'nowa', dolaczDo: null, reczne: [] });
+    // Faktura wpisana ponownie: znowu trzeba wybrać.
+    expect(po(po(wybrany), gaz)._dedup).toMatchObject({ wymagaWyboru: true, wybrana: false });
   });
 });

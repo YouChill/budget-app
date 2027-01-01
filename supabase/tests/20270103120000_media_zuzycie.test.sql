@@ -11,7 +11,8 @@ DO $$ DECLARE t text; BEGIN
   ASSERT media.pelna_kwota(132.74, 265.47, '1/2') = 265.47, 'zgodna pełna kwota co do grosza';
   ASSERT media.pelna_kwota(150, 265.47, '1/2') = 300, 'kwota zmieniona w Miesiącu';
   ASSERT media.pelna_kwota(50, NULL, '1/2') = 100, 'sam udział';
-  ASSERT media.pelna_kwota(50, 100, NULL) = 100, 'pełna bez udziału';
+  ASSERT media.pelna_kwota(50, 100, NULL) = 100 AND media.pelna_kwota(120, 100, NULL) = 120, 'pełna bez udziału';
+  ASSERT media.pelna_kwota(200, 200, '1/2') = 200, 'podział cofnięty w Miesiącu';
   ASSERT media.pelna_kwota(NULL, NULL, NULL) IS NULL, 'bez wydatku';
 END $$;
 
@@ -51,10 +52,9 @@ DO $$ BEGIN
   PERFORM pg_temp.rowne(pg_temp.m('gaz', '2040-04-01'), '15.000|150.0|30|0|t|f', 'kwiecień z faktury ze współczynnikiem');
   PERFORM pg_temp.rowne(pg_temp.m('gaz', '2040-05-01'), '31.000|310.0|31|0|t|f', 'przelicznik z najbliższej faktury');
   PERFORM pg_temp.rowne(pg_temp.m('gaz', '2040-01-01'), '40.000|440.0|31|0|t|f', 'styczeń nadal ze swojego przelicznika');
-  -- Kolejność zapisu jawnie przeciw regule: przegrywające źródło jest nowsze.
   PERFORM pg_temp.f('gaz', '2040-05-01', '2040-05-31', 99);
-  UPDATE media.faktury SET created_at = now() + interval '1 hour' WHERE rodzaj = 'gaz' AND okres_od = '2040-05-01' AND zuzycie_m3 = 99;
-  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2040-05-01'), '31.000|310.0|31|0|t|f', 'przy równych okresach odczyt przed fakturą');
+  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2040-05-01'), '99.000|990.0|31|0|t|t', 'faktura mówi, ile; odczyty wyraźnie jej przeczą');
+  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2040-02-01'), '20.000|220.0|29|0|t|f', 'pozostałe miesiące bez zmian');
   -- Dwa odczyty w środku miesięcy: podział dniami, miesiąc niepełny.
   PERFORM pg_temp.o('gaz', '2040-06-11', 46);
   PERFORM pg_temp.rowne(pg_temp.m('gaz', '2040-06-01'), '10.000|100.0|10|0|f|f', 'czerwiec niepełny');
@@ -65,8 +65,9 @@ DO $$ BEGIN
   PERFORM pg_temp.f('woda', '2041-01-01', '2041-02-28', 59);
   PERFORM pg_temp.rowne(pg_temp.m('woda', '2041-01-01'), '31.000|-|31|0|t|t', 'rozliczenie wypiera krótszą prognozę');
   PERFORM pg_temp.f('woda', '2041-02-01', '2041-02-28', 14);
-  UPDATE media.faktury SET created_at = now() - interval '1 hour' WHERE rodzaj = 'woda' AND okres_od = '2041-02-01' AND zuzycie_m3 = 14;
-  PERFORM pg_temp.rowne(pg_temp.m('woda', '2041-02-01'), '14.000|-|28|0|t|f', 'korekta nie dodaje się');
+  UPDATE media.faktury SET created_at = now() + interval '1 hour' WHERE rodzaj = 'woda' AND okres_od = '2041-02-01' AND zuzycie_m3 = 14;
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2041-02-01'), '14.000|-|28|0|t|f', 'dokładniejsza faktura za luty');
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2041-01-01'), '45.000|-|31|0|t|f', 'styczniowi zostaje reszta: razem nadal 59');
   -- Faktury stykające się tym samym dniem nie gubią zużycia.
   PERFORM pg_temp.f('woda', '2041-05-01', '2041-06-01', 31); PERFORM pg_temp.f('woda', '2041-06-01', '2041-06-30', 60);
   PERFORM pg_temp.rowne(pg_temp.m('woda', '2041-05-01'), '31.000|-|31|0|t|f', 'maj cały');
@@ -81,6 +82,73 @@ DO $$ BEGIN
   PERFORM pg_temp.rowne(pg_temp.m('scieki', '2042-01-01'), NULL, 'ścieki bez faktury');
   PERFORM pg_temp.rowne(pg_temp.m('scieki', '2042-02-01'), '7.000|-|28|0|t|f', 'ścieki z faktury');
   PERFORM pg_temp.rowne(pg_temp.m('scieki', '2042-03-01'), NULL, 'faktura bez zużycia');
+END $$;
+
+-- Suma w okresie faktury zgadza się z fakturą, także gdy odczyty pokrywają jego część.
+DO $$ BEGIN
+  PERFORM pg_temp.f('gaz', '2044-01-01', '2044-01-31', 31, 'rozliczenie', 310);
+  PERFORM pg_temp.o('gaz', '2044-01-01', 100); PERFORM pg_temp.o('gaz', '2044-01-06', 120);
+  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2044-01-01'), '31.000|310.0|31|0|t|f', 'odczyty z 5 dni i reszta z faktury');
+  -- Faktury miesięczne i odczyty w środku miesiąca.
+  PERFORM pg_temp.f('woda', '2044-03-01', '2044-03-31', 310); PERFORM pg_temp.f('woda', '2044-04-01', '2044-04-30', 200);
+  PERFORM pg_temp.o('woda', '2044-03-10', 50); PERFORM pg_temp.o('woda', '2044-04-10', 279); PERFORM pg_temp.o('woda', '2044-05-01', 400);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2044-03-01'), '310.000|-|31|0|t|f', 'marzec jak na fakturze');
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2044-04-01'), '200.000|-|30|0|t|f', 'kwiecień jak na fakturze');
+  -- Faktura za dwa miesiące, odczyt tylko za pierwszy.
+  PERFORM pg_temp.f('gaz', '2044-07-01', '2044-08-31', 60); PERFORM pg_temp.o('gaz', '2044-07-01', 10); PERFORM pg_temp.o('gaz', '2044-08-01', 50);
+  PERFORM pg_temp.rowne((SELECT concat_ws('|', sum(zuzycie_m3), bool_or(szacowany)) FROM media.v_zuzycie_miesieczne WHERE rodzaj = 'gaz' AND miesiac IN ('2044-07-01', '2044-08-01')), '60.000|f', 'razem 60');
+  -- Odczyty dały więcej niż cała faktura: suma z faktury, nic ujemnego, a miesiąc jest oznaczony.
+  PERFORM pg_temp.f('woda', '2044-10-01', '2044-10-31', 31); PERFORM pg_temp.o('woda', '2044-10-01', 300); PERFORM pg_temp.o('woda', '2044-10-11', 350);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2044-10-01'), '31.000|-|31|0|t|t', 'źródła sobie przeczą');
+  -- Odczyty w poprzek okresów: każda faktura zachowuje swoją sumę, a dni po ostatniej dostają resztę odczytu.
+  PERFORM pg_temp.f('woda', '2048-01-01', '2048-01-31', 31); PERFORM pg_temp.f('woda', '2048-02-01', '2048-02-29', 29);
+  PERFORM pg_temp.o('woda', '2048-01-01', 10); PERFORM pg_temp.o('woda', '2048-01-21', 34); PERFORM pg_temp.o('woda', '2048-02-20', 60); PERFORM pg_temp.o('woda', '2048-03-11', 90);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2048-01-01'), '31.000|-|31|0|t|f', 'styczeń przy odczytach w poprzek');
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2048-02-01'), '29.000|-|29|0|t|f', 'luty przy odczytach w poprzek');
+  PERFORM pg_temp.rowne((SELECT round(sum(ilosc)::numeric, 2)::text FROM media.zuzycie_dobowe() WHERE rodzaj = 'woda' AND dzien BETWEEN '2048-02-20' AND '2048-03-10'), '30.00', 'ostatni odczyt co do joty');
+  ASSERT (SELECT sum(ilosc) > 21 FROM media.zuzycie_dobowe() WHERE rodzaj = 'woda' AND dzien BETWEEN '2048-01-01' AND '2048-01-20'), 'rozkład z odczytów, nie po równo';
+  -- Licznik stał, a faktura ma zużycie.
+  PERFORM pg_temp.f('woda', '2048-05-01', '2048-05-31', 31); PERFORM pg_temp.o('woda', '2048-05-01', 0); PERFORM pg_temp.o('woda', '2048-06-01', 0);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2048-05-01'), '31.000|-|31|0|t|t', 'zero na liczniku');
+  -- Prognoza uzupełnia tylko puste dni, swoją średnią.
+  PERFORM pg_temp.f('woda', '2048-07-01', '2048-07-31', 62, 'prognoza'); PERFORM pg_temp.o('woda', '2048-07-01', 100); PERFORM pg_temp.o('woda', '2048-07-11', 150);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2048-07-01'), '92.000|-|31|21|t|t', 'odczyty i reszta z prognozy');
+
+  -- Korekty: wpisana później zastępuje, także za kilka okresów naraz.
+  PERFORM pg_temp.f('scieki', '2045-01-01', '2045-01-31', 31); PERFORM pg_temp.f('scieki', '2045-02-01', '2045-02-28', 28);
+  PERFORM pg_temp.f('scieki', '2045-01-01', '2045-02-28', 118);
+  UPDATE media.faktury SET created_at = now() + interval '1 hour' WHERE rodzaj = 'scieki' AND zuzycie_m3 = 118;
+  PERFORM pg_temp.rowne(pg_temp.m('scieki', '2045-01-01'), '62.000|-|31|0|t|t', 'korekta zbiorcza');
+  -- Korekta części okresu większa niż cała wcześniejsza faktura: reszta to zero, nie minus.
+  PERFORM pg_temp.f('scieki', '2045-11-01', '2045-12-31', 20); PERFORM pg_temp.f('scieki', '2045-11-01', '2045-11-30', 30);
+  UPDATE media.faktury SET created_at = now() + interval '1 hour' WHERE rodzaj = 'scieki' AND okres_do = '2045-11-30';
+  PERFORM pg_temp.rowne(pg_temp.m('scieki', '2045-12-01'), '0.000|-|31|0|t|t', 'grudzień po korekcie listopada');
+  PERFORM pg_temp.f('scieki', '2045-04-01', '2045-04-30', 30); PERFORM pg_temp.f('scieki', '2045-04-01', '2045-04-30', 45);
+  UPDATE media.faktury SET created_at = now() + interval '1 hour' WHERE rodzaj = 'scieki' AND zuzycie_m3 = 45;
+  PERFORM pg_temp.rowne(pg_temp.m('scieki', '2045-04-01'), '45.000|-|30|0|t|f', 'korekta tego samego okresu');
+
+  -- Próg 45 dni: 45 jeszcze nie jest szacunkiem, 46 już tak.
+  PERFORM pg_temp.f('scieki', '2045-06-01', '2045-07-15', 45); PERFORM pg_temp.f('scieki', '2045-09-01', '2045-10-16', 46);
+  PERFORM pg_temp.rowne(pg_temp.m('scieki', '2045-06-01'), '30.000|-|30|0|t|f', '45 dni');
+  PERFORM pg_temp.rowne(pg_temp.m('scieki', '2045-09-01'), '30.000|-|30|0|t|t', '46 dni');
+
+  -- Styk okresów: także ostatnia faktura w takim ciągu; inny rodzaj, inny typ i faktura bez zużycia się nie liczą.
+  PERFORM pg_temp.f('woda', '2046-01-01', '2046-02-01', 31); PERFORM pg_temp.f('woda', '2046-02-01', '2046-03-01', 28);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2046-02-01'), '28.000|-|28|0|t|f', 'ostatnia w ciągu');
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2046-03-01'), NULL, 'bez resztki z jednego dnia');
+  PERFORM pg_temp.f('woda', '2046-05-01', '2046-05-31', 31); PERFORM pg_temp.f('scieki', '2046-05-31', '2046-06-30', 1);
+  PERFORM pg_temp.f('woda', '2046-05-31', '2046-06-30', 1, 'prognoza'); PERFORM pg_temp.f('woda', '2046-05-31', '2046-06-15', NULL);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2046-05-01'), '31.000|-|31|0|t|f', 'cudzy styk nie zabiera dnia');
+
+  -- Gaz z fakturą tylko w jednej jednostce: drugą uzupełnia przelicznik z najbliższej faktury.
+  PERFORM pg_temp.f('gaz', '2047-01-01', '2047-01-31', 31, 'rozliczenie', 372);
+  PERFORM pg_temp.f('gaz', '2047-02-01', '2047-02-28', 28); PERFORM pg_temp.f('gaz', '2047-03-01', '2047-03-31', NULL, 'rozliczenie', 372);
+  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2047-02-01'), '28.000|336.0|28|0|t|f', 'same m³');
+  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2047-03-01'), '31.000|372.0|31|0|t|f', 'same kWh');
+  PERFORM pg_temp.f('gaz', '2047-04-01', '2047-04-30', 30, 'rozliczenie', 0);
+  PERFORM pg_temp.f('gaz', '2047-05-01', '2047-05-31', 31);
+  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2047-05-01'), '31.000|372.0|31|0|t|f', 'zero kWh to nie przelicznik');
+  ASSERT (SELECT dni_z_odczytow = 5 AND najdluzszy_okres_dni = 26 FROM media.v_zuzycie_miesieczne WHERE rodzaj = 'gaz' AND miesiac = '2044-01-01'), 'opis źródeł';
 END $$;
 
 -- Ceny: z pełnej kwoty, razem z prognozami z okresu.
@@ -99,6 +167,15 @@ BEGIN
   ASSERT (SELECT cena_m3 = 5 FROM media.v_faktury WHERE id = r), 'następny okres stykający się dniem nie przeszkadza';
   UPDATE media.faktury SET transakcja_id = NULL WHERE id = p1;
   ASSERT (SELECT cena_m3 IS NULL AND kwota_pelna = 400 FROM media.v_faktury WHERE id = r), 'prognoza bez wydatku: ceny nie zgadujemy';
+  UPDATE media.faktury SET transakcja_id = pg_temp.tx(50, 100, '1/2') WHERE id = p1;
+  ASSERT (SELECT cena_m3 = 5 FROM media.v_faktury WHERE id = r), 'prognoza po podziale liczy się z pełnej kwoty';
+  UPDATE media.faktury SET okres_od = '2042-12-15' WHERE id = p1;
+  ASSERT (SELECT cena_m3 IS NULL FROM media.v_faktury WHERE id = r), 'prognoza wystaje poza okres';
+  UPDATE media.faktury SET okres_od = '2043-01-01' WHERE id = p1;
+  p1 := pg_temp.f('gaz', '2043-02-01', '2043-02-28', 12, 'rozliczenie', NULL, NULL, pg_temp.tx(20));
+  ASSERT (SELECT bool_and(nachodzi_rozliczenie AND cena_m3 IS NULL) FROM media.v_faktury WHERE id IN (r, p1)), 'korekta: ceny nie zgadujemy';
+  DELETE FROM media.faktury WHERE id = p1;
+  ASSERT (SELECT cena_m3 = 5 AND NOT nachodzi_rozliczenie FROM media.v_faktury WHERE id = r), 'bez korekty cena wraca';
   r := pg_temp.f('woda', '2043-01-01', '2043-01-31', 0, 'rozliczenie', NULL, NULL, pg_temp.tx(20));
   ASSERT (SELECT cena_m3 IS NULL AND koszt_okresu = 20 FROM media.v_faktury WHERE id = r), 'zerowe zużycie';
   r := pg_temp.f('woda', '2043-02-01', '2043-02-28', 5);
@@ -106,7 +183,14 @@ BEGIN
   -- Stan płatności z zapisu faktury (#300).
   PERFORM media.zapisz_fakture('{"id": "fd000000-0000-0000-0000-000000000001", "rodzaj": "scieki", "numer": "ZUZ/1", "okres_od": "2043-01-01", "okres_do": "2043-01-31", "zuzycie_m3": 10,
     "wydatek": {"tryb": "nowy", "id": "ed000000-0000-0000-0000-000000000001", "kwota_pelna": 90, "osoba": "A", "termin": "2043-02-10", "kontrahent": "Wodociągi"}}');
+  ASSERT (SELECT cena_m3 = 9 FROM media.v_faktury WHERE numer = 'ZUZ/1');
   ASSERT (SELECT (kontrahent, termin, czeka_na_bank, potwierdzony, cena_m3, osoba) = ('wodociągi', '2043-02-10'::date, true, false, 9, 'A') FROM media.v_faktury WHERE numer = 'ZUZ/1'), 'stan płatności';
+END $$;
+
+DO $$ BEGIN
+  -- Zobowiązanie czeka z innym wydatkiem niż ten z faktury: faktura na nic nie czeka.
+  UPDATE media.faktury SET transakcja_id = pg_temp.tx(1) WHERE numer = 'ZUZ/1';
+  ASSERT (SELECT NOT czeka_na_bank FROM media.v_faktury WHERE numer = 'ZUZ/1'), 'cudze oczekiwanie';
 END $$;
 
 SELECT set_config('request.jwt.claim.sub', 'bbbbbbbb-0000-0000-0000-00000000000b', false) \g /dev/null
@@ -115,6 +199,9 @@ DO $$ BEGIN
   INSERT INTO media.odczyty (household_id, licznik, data, stan_m3) VALUES
     ('22222222-2222-2222-2222-222222222222', 'gaz', '2040-01-01', 0), ('22222222-2222-2222-2222-222222222222', 'gaz', '2040-02-01', 7);
   ASSERT (SELECT zuzycie_m3 = 7 AND zuzycie_kwh IS NULL FROM media.v_zuzycie_miesieczne WHERE miesiac = '2040-01-01'), 'B ma swoje, bez przelicznika od A';
+  -- kWh za część miesiąca nie staje obok m³ za cały.
+  INSERT INTO media.faktury (household_id, rodzaj, okres_od, okres_do, zuzycie_kwh) VALUES ('22222222-2222-2222-2222-222222222222', 'gaz', '2040-01-01', '2040-01-15', 50);
+  ASSERT (SELECT (zuzycie_m3, zuzycie_kwh IS NULL, pelny) = (7, true, true) FROM media.v_zuzycie_miesieczne WHERE miesiac = '2040-01-01'), 'kWh niepełne';
 END $$;
 RESET ROLE;
 \echo 'OK: testy zużycia mediów przeszły'
