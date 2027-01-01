@@ -81,8 +81,30 @@ const wOknie = (z, data) => {
 
 const kwotaZobowiazaniaGr = (z) => (z.kwota_pelna === null || z.kwota_pelna === undefined ? null : naGrosze(z.kwota_pelna));
 
-/** Kroki 2–4 dla jednego wiersza (bez konfliktów w obrębie partii). */
+// Okno, w którym pytamy o wydatek z faktury o tej samej kwocie: szersze niż przy łączeniu,
+// bo zapłata bywa spóźniona, a pytanie kosztuje mniej niż drugi wydatek.
+const CZEKA_PRZED = 45;
+const CZEKA_PO = 90;
+const mozeCzekac = (z, w) => {
+  if (!z.wydatek || ![kwotaZobowiazaniaGr(z), naGrosze(z.wydatek.kwota)].includes(w.kwotaGr)) return false;
+  const termin = dni(z.termin ?? z.wydatek.data);
+  return dni(w.data) >= termin - CZEKA_PRZED && dni(w.data) <= termin + CZEKA_PO;
+};
+
+/**
+ * Kroki 2–4 dla jednego wiersza (bez konfliktów w obrębie partii). Zanim wiersz zostanie nowym
+ * wydatkiem, sprawdza wydatki z faktur, które czekają na bank (#300), bez względu na sprzedawcę:
+ * nazwa z formularza nie musi zgadzać się z aliasem, a radar mógł zapisać ten dokument osobno.
+ */
 function parujWiersz(w, otwarte, aliasy) {
+  const wynik = dopasuj(w, otwarte, aliasy);
+  if (w.typ !== 'Wydatek' || wynik.status === 'do_weryfikacji' || wynik.zobowiazanie?.wydatek) return wynik;
+  const czekajace = otwarte.filter((z) => mozeCzekac(z, w));
+  // `zobowiazanie` zostaje w wyniku: gdy użytkownik wybierze nowy wydatek, trzeba je zamknąć.
+  return czekajace.length > 0 ? { ...wynik, status: 'do_weryfikacji', kandydaci: czekajace, powod: 'czeka_faktura' } : wynik;
+}
+
+function dopasuj(w, otwarte, aliasy) {
   if (w.typ !== 'Wydatek') return { status: 'nowa' };
 
   // 2. Numer dokumentu w tytule / opisie
@@ -157,7 +179,7 @@ export function parujPartie(wiersze, kontekst = {}) {
   // bez transakcji) nadal czeka na wiersz z banku — to on tworzy wydatek.
   const otwarte = (kontekst.zobowiazania ?? []).filter((z) => {
     const status = z.status ?? 'otwarte';
-    return status === 'otwarte' || (status === 'oplacone' && !z.transakcja_id) || (status !== 'anulowane' && !!z.wydatek);
+    return status === 'otwarte' || (status === 'oplacone' && !z.transakcja_id) || !!z.wydatek;
   });
   const aliasy = kontekst.aliasy ?? [];
   const bezDowodu = kontekst.bezDowodu ?? [];

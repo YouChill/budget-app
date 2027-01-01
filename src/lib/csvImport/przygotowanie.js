@@ -32,14 +32,17 @@ export const zastosujParowanie = (lista, wyniki, kategorie) =>
     };
     // Któraś z pasujących faktur ma już wydatek: bez wyboru powstałby drugi (#300).
     dedup.wymagaWyboru = (w.kandydaci || []).some(z => z.wydatek);
-    if (w.status !== 'polaczona') return { ...tx, _dedup: dedup };
+    if (w.status !== 'polaczona') {
+      if (w.zobowiazanie) dedup.zobowiazanie = wybierz(w.zobowiazanie, ['id', 'kontrahent', 'dokument']);
+      return { ...tx, _dedup: dedup };
+    }
 
     const z = w.zobowiazanie;
     const next = { ...tx };
     dedup.zobowiazanie = wybierz(z, ['id', 'kontrahent', 'dokument', 'kwota_pelna', 'termin', 'udzial']);
     dedup.kontrahent = z.kontrahent;
     dedup.dokument = z.dokument;
-    if (z.wydatek) Object.assign(dedup, { akcja: 'dolacz', dolaczDo: z.wydatek.id, czekajacy: wybierz(z.wydatek, ['data', 'kwota']) });
+    if (z.wydatek) Object.assign(dedup, { akcja: 'dolacz', dolaczDo: z.wydatek.id, czekajacy: wybierz(z.wydatek, ['id', 'data', 'kwota']) });
     if (z.kategoria) {
       Object.assign(next, validateCategoryExists(z.kategoria, z.podkategoria || '', kategorie, tx.typ, tx.opis));
     }

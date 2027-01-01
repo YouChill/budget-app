@@ -19,6 +19,9 @@
 --   Supabase → Project Settings → Data API → Exposed schemas → dopisz `media` na końcu listy.
 -- Rollback: supabase/rollbacks/20270102120000_media.sql.
 
+-- Zajęta tabela ma przerwać migrację, a nie ustawić za sobą kolejkę zapytań.
+SELECT set_config('lock_timeout', '5s', true);
+
 -- ═══════════════════════════════════════════
 -- 1. Zobowiązania: wydatek z faktury czeka na bank
 -- ═══════════════════════════════════════════
@@ -36,7 +39,8 @@ LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path = budzet, public AS $$
   SELECT z.transakcja_id FROM budzet.zobowiazania z
    WHERE z.id = p_zobowiazanie_id
      AND z.household_id IN (SELECT household_id FROM public.profiles WHERE id = auth.uid())
-     AND z.czeka_na_bank AND z.transakcja_id IS NOT NULL AND z.status <> 'anulowane'
+     -- Bez względu na status: radar może oznaczyć fakturę jako opłaconą albo anulowaną, a wydatek jest.
+     AND z.czeka_na_bank AND z.transakcja_id IS NOT NULL
      FOR UPDATE;
 $$;
 
@@ -486,12 +490,25 @@ BEGIN
   RETURN v_hh;
 END $$;
 
+-- Kolejność blokad jak w kolejka_zatwierdz: zobowiązanie przed fakturą i wydatkiem. Odwrotna
+-- dawała zakleszczenie, gdy jedno urządzenie poprawia fakturę, a drugie rozlicza jej przelew.
+CREATE FUNCTION media.zablokuj_zobowiazania(p_faktura_id uuid, p_transakcja_id uuid) RETURNS void
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = media, budzet, public AS $$
+BEGIN
+  PERFORM 1 FROM budzet.zobowiazania z
+   WHERE z.household_id = media.moje_gospodarstwo()
+     AND (z.transakcja_id = p_transakcja_id
+          OR EXISTS (SELECT 1 FROM media.faktury f WHERE f.id = p_faktura_id AND z.id = f.zobowiazanie_id)
+          OR EXISTS (SELECT 1 FROM media.faktury f WHERE f.id = p_faktura_id AND z.transakcja_id = f.transakcja_id))
+   ORDER BY z.id FOR UPDATE OF z;
+END $$;
+
 -- ═══════════════════════════════════════════
 -- 6. RPC: kandydaci_wydatku
 -- ═══════════════════════════════════════════
 -- Czy wydatek za tę fakturę już jest? Formularz pyta przed zapisem: jeden pasujący = propozycja
 -- połączenia, kilku = wybór, żaden = nowy. Samo nic się nie łączy. Pasuje kwota pełna albo udział
--- w oknie płatności, a wydatek z numerem faktury w opisie także przy innej kwocie. Wydatek
+-- w oknie płatności, a wydatek z numerem faktury w opisie także przy innej kwocie i dacie. Wydatek
 -- innego rodzaju (woda zamiast ścieków) odpada, chyba że ma w opisie ten numer.
 CREATE FUNCTION media.kandydaci_wydatku(
   p_rodzaj text, p_kwota_pelna numeric, p_udzial text DEFAULT NULL,
@@ -507,8 +524,6 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = media, budzet, public AS 
       FROM budzet.transakcje tr
      WHERE tr.household_id = media.moje_gospodarstwo()
        AND tr.typ = 'Wydatek'
-       AND tr.data BETWEEN COALESCE(p_data_wystawienia, p_termin - 30)
-                       AND COALESCE(p_termin, p_data_wystawienia + 30) + 10
        AND NOT EXISTS (SELECT 1 FROM media.faktury f WHERE f.transakcja_id = tr.id)
   )
   SELECT t.id, t.data, t.kwota, t.kwota_pelna, t.kategoria, t.podkategoria, t.komentarz,
@@ -516,6 +531,8 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = media, budzet, public AS 
     FROM t
    WHERE t.z_numerem
       OR ((t.rodzaj IS NULL OR t.rodzaj = p_rodzaj)
+          AND t.data BETWEEN COALESCE(p_data_wystawienia, p_termin - 30)
+                         AND COALESCE(p_termin, p_data_wystawienia + 30) + 10
           AND (round(p_kwota_pelna, 2) IN (t.kwota, t.kwota_pelna)
                OR (p_udzial IS NOT NULL AND t.kwota = media.kwota_udzialu(p_kwota_pelna, p_udzial))))
    ORDER BY t.z_numerem DESC, (t.rodzaj = p_rodzaj) DESC NULLS LAST, t.data, t.id;
@@ -527,8 +544,10 @@ $$;
 -- p_wydatek = {
 --   "tryb": "nowy"        — utwórz wydatek o podanym "id" (przy ponowieniu: uaktualnij go)
 --           "istniejacy"  — połącz z wydatkiem "id"; jego kwota i data się nie zmieniają
---   "id": uuid, "kwota_pelna", "udzial"?, "osoba", "termin", "data_wystawienia"?, "kontrahent"
+--   "id": uuid, "kwota_pelna", "udzial"?, "osoba", "termin", "data_wystawienia"?, "kontrahent",
+--   "bez_banku"?: true — wyciągu nie będzie (gotówka albo przelew już kiedyś rozliczony)
 -- }
+-- Opisuje cały stan, więc przy poprawce trzeba podać wszystkie pola.
 CREATE FUNCTION media.polacz_fakture(p_faktura_id uuid, p_wydatek jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = media, budzet, public AS $$
@@ -547,6 +566,8 @@ DECLARE
   v_f           media.faktury;
   v_t           budzet.transakcje;
   v_z           budzet.zobowiazania;
+  v_inne        budzet.zobowiazania;
+  v_bez_banku   boolean := COALESCE((p_wydatek ->> 'bez_banku')::boolean, false);
   v_bank        boolean := false;
 BEGIN
   IF v_tryb IS NULL OR v_tryb NOT IN ('nowy', 'istniejacy') OR v_tx_id IS NULL THEN
@@ -557,6 +578,7 @@ BEGIN
     RAISE EXCEPTION 'Udział musi być ułamkiem nie większym niż 1, np. 1/2' USING ERRCODE = 'MD001';
   END IF;
 
+  PERFORM media.zablokuj_zobowiazania(p_faktura_id, v_tx_id);
   SELECT * INTO v_f FROM media.faktury WHERE id = p_faktura_id AND household_id = v_hh FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Faktura nie istnieje' USING ERRCODE = 'P0002';
@@ -597,9 +619,12 @@ BEGIN
     ELSIF v_f.transakcja_id IS NULL THEN
       RAISE EXCEPTION 'Wydatek o tym id już istnieje i nie należy do tej faktury' USING ERRCODE = 'MD004';
     ELSE
-      -- Ponowienie albo poprawka. Po potwierdzeniu kwotę i datę wyznacza bank.
+      -- Ponowienie albo poprawka. Po potwierdzeniu kwotę i datę wyznacza bank: kwotę można
+      -- zmienić już tylko na tę z wyciągu.
       v_bank := media.potwierdzony_przez_bank(v_tx_id);
-      IF v_bank AND COALESCE(v_t.kwota_pelna, v_t.kwota) <> v_pelna THEN
+      IF v_bank AND COALESCE(v_t.kwota_pelna, v_t.kwota) <> v_pelna
+         AND NOT EXISTS (SELECT 1 FROM budzet.transakcje_dowody d WHERE d.transakcja_id = v_tx_id
+                          AND d.zrodlo IN ('millennium', 'pko', 'revolut', 'csv') AND abs(d.kwota_pelna) = v_pelna) THEN
         RAISE EXCEPTION 'Wydatek potwierdził już bank, kwoty nie da się zmienić' USING ERRCODE = 'MD003';
       END IF;
       UPDATE budzet.transakcje
@@ -619,9 +644,26 @@ BEGIN
   SELECT * INTO v_z FROM budzet.zobowiazania
    WHERE household_id = v_hh AND (id = v_f.zobowiazanie_id OR transakcja_id = v_tx_id)
    ORDER BY (transakcja_id = v_tx_id) DESC NULLS LAST LIMIT 1 FOR UPDATE;
-  IF v_z.id IS NULL AND v_kontrahent IS NOT NULL THEN
-    SELECT * INTO v_z FROM budzet.zobowiazania
-     WHERE household_id = v_hh AND kontrahent = v_kontrahent AND dokument = v_dokument FOR UPDATE;
+  IF v_kontrahent IS NOT NULL THEN
+    SELECT * INTO v_inne FROM budzet.zobowiazania
+     WHERE household_id = v_hh AND kontrahent = v_kontrahent AND dokument = v_dokument
+       AND id IS DISTINCT FROM v_z.id FOR UPDATE;
+  END IF;
+  IF v_inne.id IS NOT NULL AND (v_z.id IS NULL OR v_inne.transakcja_id IS NULL) THEN
+    -- Właściwy dokument już jest, np. z radaru, a faktura miała dotąd inny numer albo sprzedawcę:
+    -- przejmujemy go, bo dwa zobowiązania za jeden rachunek dałyby dwa wydatki.
+    IF v_z.id IS NOT NULL THEN
+      UPDATE media.faktury SET zobowiazanie_id = v_inne.id WHERE id = v_f.id;
+      IF v_z.gmail_thread IS NULL AND v_z.id = v_f.zobowiazanie_id THEN
+        DELETE FROM budzet.zobowiazania WHERE id = v_z.id;
+      ELSE
+        UPDATE budzet.zobowiazania SET transakcja_id = NULL, czeka_na_bank = false WHERE id = v_z.id;
+      END IF;
+      v_f.zobowiazanie_id := v_inne.id;
+    END IF;
+    v_z := v_inne;
+  ELSIF v_inne.id IS NOT NULL AND v_inne.transakcja_id <> v_tx_id THEN
+    RAISE EXCEPTION 'Ten dokument ma już wydatek' USING ERRCODE = 'MD002', DETAIL = v_inne.transakcja_id::text;
   END IF;
   IF v_z.transakcja_id IS NOT NULL AND v_z.transakcja_id <> v_tx_id THEN
     RAISE EXCEPTION 'Ten dokument ma już wydatek' USING ERRCODE = 'MD002', DETAIL = v_z.transakcja_id::text;
@@ -629,12 +671,15 @@ BEGIN
 
   IF v_z.id IS NOT NULL THEN
     UPDATE budzet.zobowiazania
-       SET transakcja_id = v_tx_id, czeka_na_bank = NOT v_bank,
-           status = CASE WHEN v_bank THEN 'oplacone' WHEN status = 'anulowane' THEN 'otwarte' ELSE status END,
+       SET transakcja_id = v_tx_id, czeka_na_bank = NOT (v_bank OR v_bez_banku),
+           status = CASE WHEN v_bank OR v_bez_banku THEN 'oplacone' WHEN status = 'anulowane' THEN 'otwarte' ELSE status END,
            -- Dokument i sprzedawcę poprawiamy tylko we własnym zobowiązaniu, nie w tym z maila.
            kontrahent = CASE WHEN gmail_thread IS NULL THEN COALESCE(v_kontrahent, kontrahent) ELSE kontrahent END,
            dokument = CASE WHEN gmail_thread IS NULL AND id = v_f.zobowiazanie_id THEN v_dokument ELSE dokument END,
-           kwota_pelna = COALESCE(v_pelna, kwota_pelna), udzial = COALESCE(v_udzial, udzial),
+           kwota_pelna = COALESCE(v_pelna, kwota_pelna),
+           -- Gdyby wydatek usunięto, wyciąg odtworzy go z tych pól, więc mają być takie jak w fakturze.
+           udzial = CASE WHEN v_tryb = 'nowy' THEN v_udzial ELSE COALESCE(v_udzial, udzial) END,
+           kategoria = 'Mieszkanie', podkategoria = media.podkategoria(v_f.rodzaj),
            data_wystawienia = COALESCE(v_wystawienie, data_wystawienia), termin = COALESCE((p_wydatek ->> 'termin')::date, termin, v_termin)
      WHERE id = v_z.id;
   ELSIF v_kontrahent IS NOT NULL THEN
@@ -644,16 +689,16 @@ BEGIN
     VALUES (v_hh, v_kontrahent, v_dokument,
             COALESCE(v_pelna, (SELECT COALESCE(t.kwota_pelna, t.kwota) FROM budzet.transakcje t WHERE t.id = v_tx_id)),
             v_wystawienie, v_termin, 'Mieszkanie', media.podkategoria(v_f.rodzaj), v_udzial,
-            CASE WHEN v_bank THEN 'oplacone' ELSE 'otwarte' END, v_tx_id, NOT v_bank)
+            CASE WHEN v_bank OR v_bez_banku THEN 'oplacone' ELSE 'otwarte' END, v_tx_id, NOT (v_bank OR v_bez_banku))
     RETURNING * INTO v_z;
-  ELSIF NOT v_bank THEN
+  ELSIF NOT (v_bank OR v_bez_banku) THEN
     -- Bez zobowiązania wyciąg nie znalazłby tego wydatku i utworzył drugi.
     RAISE EXCEPTION 'Wydatek, którego nie potwierdził bank, wymaga sprzedawcy' USING ERRCODE = 'MD001';
   END IF;
 
   UPDATE media.faktury SET transakcja_id = v_tx_id, zobowiazanie_id = v_z.id WHERE id = v_f.id;
   RETURN jsonb_build_object('faktura_id', v_f.id, 'transakcja_id', v_tx_id, 'zobowiazanie_id', v_z.id,
-                            'czeka_na_bank', v_z.id IS NOT NULL AND NOT v_bank);
+                            'czeka_na_bank', v_z.id IS NOT NULL AND NOT (v_bank OR v_bez_banku));
 END $$;
 
 -- ═══════════════════════════════════════════
@@ -673,6 +718,7 @@ BEGIN
   IF v_id IS NULL THEN
     RAISE EXCEPTION 'Faktura wymaga id' USING ERRCODE = 'MD001';
   END IF;
+  PERFORM media.zablokuj_zobowiazania(v_id, (p #>> '{wydatek,id}')::uuid);
   v_f := jsonb_populate_record(NULL::media.faktury,
     p - ARRAY['household_id', 'transakcja_id', 'zobowiazanie_id', 'created_at', 'wydatek']);
 
@@ -714,6 +760,7 @@ DECLARE
   v_hh uuid := media.moje_gospodarstwo();
   v_f  media.faktury;
 BEGIN
+  PERFORM media.zablokuj_zobowiazania(p_faktura_id, NULL);
   SELECT * INTO v_f FROM media.faktury WHERE id = p_faktura_id AND household_id = v_hh FOR UPDATE;
   IF NOT FOUND THEN
     RETURN false;
@@ -762,6 +809,6 @@ GRANT SELECT ON media.v_koszty_miesieczne TO authenticated, service_role;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA media FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION media.podkategoria(text), media.rodzaj_wydatku(text, text), media.kwota_udzialu(numeric, text),
   media.sam_numer(text), media.potwierdzony_przez_bank(uuid), media.moje_gospodarstwo(),
-  media.kandydaci_wydatku(text, numeric, text, date, date, text), media.polacz_fakture(uuid, jsonb),
+  media.zablokuj_zobowiazania(uuid, uuid), media.kandydaci_wydatku(text, numeric, text, date, date, text), media.polacz_fakture(uuid, jsonb),
   media.zapisz_fakture(jsonb), media.rozlacz_fakture(uuid), media.usun_fakture(uuid, boolean)
   TO authenticated, service_role;

@@ -57,6 +57,13 @@ CREATE FUNCTION pg_temp.ile() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) 
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-0000-0000-00000000000a', false) \g /dev/null
 
+-- ── 1a. Dosiew stałych podkategorii ─────────────────────────────────────────
+-- (przygotowanie w 20270102120000_media.przed.sql)
+DO $$ BEGIN
+  ASSERT (SELECT array_agg(podkategoria ORDER BY podkategoria COLLATE "C") = '{Gaz,Woda,Ścieki}' FROM budzet.kategorie
+           WHERE kategoria = 'Mieszkanie' AND podkategoria IN ('Gaz', 'Woda', 'Ścieki')), 'każda raz, bez duplikatu tej, która była';
+END $$;
+
 -- ── 2. Nowa faktura: komplet w jednym zapisie, ponowienie bez duplikatu ──────
 DO $$
 DECLARE w jsonb; t budzet.transakcje; z budzet.zobowiazania;
@@ -148,14 +155,15 @@ BEGIN
   ASSERT (w ->> 'dodane')::int = 1 AND pg_temp.ile() = przed + 1, 'druga płatność';
 END $$;
 
--- Radar oznaczył fakturę jako opłaconą, zanim przyszedł wyciąg: nadal jeden wydatek.
+-- Radar oznaczył fakturę jako anulowaną albo opłaconą, zanim przyszedł wyciąg: nadal jeden wydatek.
 -- „To ten sam wpis” w kolejce (transakcja_id, bez zobowiązania) też potwierdza.
 DO $$
 DECLARE z uuid; d uuid; przed bigint;
 BEGIN
   z := (media.zapisz_fakture(pg_temp.f(4)) ->> 'zobowiazanie_id')::uuid;
-  UPDATE budzet.zobowiazania SET status = 'oplacone' WHERE id = z;
+  UPDATE budzet.zobowiazania SET status = 'anulowane' WHERE id = z;
   PERFORM media.zapisz_fakture(pg_temp.f(5));
+  UPDATE budzet.zobowiazania SET status = 'oplacone' WHERE transakcja_id = pg_temp.wid(5);
   przed := pg_temp.ile();
   PERFORM pg_temp.zatwierdz(pg_temp.bank('wyciag-4', '2032-02-21', 204), '2032-02-21', 204, z);
   d := pg_temp.bank('wyciag-5', '2032-02-22', 205);
@@ -245,6 +253,79 @@ BEGIN
   PERFORM media.zapisz_fakture(pg_temp.f(34, '{"numer": null}'));
   PERFORM media.zapisz_fakture(pg_temp.f(35, '{"numer": ""}', '{"kwota_pelna": 234}'));
   ASSERT (SELECT count(*) = 2 FROM budzet.zobowiazania WHERE dokument LIKE 'bez numeru %'), 'bez numeru';
+END $$;
+
+-- ── 6a. Radar Gmail i poprawki faktury ──────────────────────────────────────
+DO $$
+DECLARE z uuid; r uuid; w jsonb; przed bigint; d uuid;
+BEGIN
+  -- Faktura bez numeru, a radar zna ten dokument: dopisanie numeru przejmuje jego zobowiązanie.
+  INSERT INTO budzet.zobowiazania (household_id, kontrahent, dokument, kwota_pelna, termin, gmail_thread)
+  VALUES ('11111111-1111-1111-1111-111111111111', 'gazownia', 'TEST/GAZ/101', 301, '2032-02-20', 'watek') RETURNING id INTO r;
+  z := (media.zapisz_fakture(pg_temp.f(101, '{"numer": null}')) ->> 'zobowiazanie_id')::uuid;
+  ASSERT z <> r, 'bez numeru: własne zobowiązanie';
+  przed := pg_temp.ile();
+  w := media.zapisz_fakture(pg_temp.f(101));
+  ASSERT (w ->> 'zobowiazanie_id')::uuid = r AND NOT EXISTS (SELECT 1 FROM budzet.zobowiazania WHERE id = z), 'przejęte, własne zniknęło';
+  ASSERT (SELECT transakcja_id = pg_temp.wid(101) AND czeka_na_bank FROM budzet.zobowiazania WHERE id = r)
+     AND (SELECT zobowiazanie_id = r AND transakcja_id = pg_temp.wid(101) FROM media.faktury WHERE id = pg_temp.fid(101)), 'komplet wskazuje to samo';
+  PERFORM pg_temp.zatwierdz(pg_temp.bank('wyciag-101', '2032-02-19', 301), '2032-02-19', 301, r);
+  ASSERT pg_temp.ile() = przed, 'jeden wydatek';
+
+  -- Zobowiązania z maila nie przerabiamy: zmiana numeru oddaje je i zakłada własne.
+  INSERT INTO budzet.zobowiazania (household_id, kontrahent, dokument, gmail_thread)
+  VALUES ('11111111-1111-1111-1111-111111111111', 'gazownia', 'TEST/GAZ/102', 'watek') RETURNING id INTO r;
+  w := media.zapisz_fakture(pg_temp.f(102));
+  ASSERT (w ->> 'zobowiazanie_id')::uuid = r, 'faktura po mailu używa jego zobowiązania';
+  PERFORM media.zapisz_fakture(pg_temp.f(102, '{}', '{"kontrahent": "inna nazwa"}'));
+  ASSERT (SELECT (kontrahent, dokument) = ('gazownia', 'TEST/GAZ/102') FROM budzet.zobowiazania WHERE id = r), 'mail zostaje, jaki był';
+  ASSERT media.usun_fakture(pg_temp.fid(102), true);
+  ASSERT (SELECT status = 'otwarte' AND transakcja_id IS NULL AND NOT czeka_na_bank FROM budzet.zobowiazania WHERE id = r), 'mail nadal mówi, że jest co zapłacić';
+
+  -- Zmiana numeru na dokument, który ma już inny wydatek.
+  PERFORM media.zapisz_fakture(pg_temp.f(103));
+  ASSERT pg_temp.blad($q$SELECT media.zapisz_fakture(pg_temp.f(103, '{"rodzaj": "woda", "numer": "TEST/GAZ/101"}'))$q$) = 'MD002', 'zajęty dokument';
+
+  -- Poprawka rodzaju i udziału trafia też do zobowiązania, bo z niego wyciąg odtworzy usunięty wydatek.
+  PERFORM media.zapisz_fakture(pg_temp.f(104, '{}', '{"udzial": "1/2"}'));
+  UPDATE budzet.transakcje SET komentarz = 'mój opis' WHERE id = pg_temp.wid(104);
+  PERFORM media.zapisz_fakture(pg_temp.f(104, '{"rodzaj": "woda"}'));
+  ASSERT (SELECT (podkategoria, udzial IS NULL, kwota_pelna) = ('Woda', true, 304) FROM budzet.zobowiazania WHERE transakcja_id = pg_temp.wid(104)), 'zobowiązanie jak faktura';
+  ASSERT (SELECT (podkategoria, kwota, komentarz) = ('Woda', 304, 'mój opis') FROM budzet.transakcje WHERE id = pg_temp.wid(104)), 'wydatek, z własnym komentarzem';
+  UPDATE budzet.transakcje SET kategoria = 'Inne', podkategoria = 'X' WHERE id = pg_temp.wid(104);
+  PERFORM media.zapisz_fakture(pg_temp.f(104));
+  ASSERT (SELECT podkategoria = 'X' FROM budzet.transakcje WHERE id = pg_temp.wid(104)), 'kategorii wybranej ręcznie nie zmienia';
+
+  -- Bank pobrał inną kwotę: fakturę da się poprawić na tę z wyciągu, na żadną inną.
+  z := (media.zapisz_fakture(pg_temp.f(105, '{}', '{"kwota_pelna": 200, "udzial": "1/2"}')) ->> 'zobowiazanie_id')::uuid;
+  PERFORM pg_temp.zatwierdz(pg_temp.bank('wyciag-105', '2032-02-21', 210), '2032-02-21', 210, z);
+  ASSERT pg_temp.blad($q$SELECT media.zapisz_fakture(pg_temp.f(105, '{}', '{"kwota_pelna": 220, "udzial": "1/2"}'))$q$) = 'MD003', 'nie ta kwota';
+  PERFORM media.zapisz_fakture(pg_temp.f(105, '{}', '{"kwota_pelna": 210, "udzial": "1/2"}'));
+  ASSERT (SELECT (data, kwota, kwota_pelna) = ('2032-02-21'::date, 105, 210) FROM budzet.transakcje WHERE id = pg_temp.wid(105)), 'kwota z wyciągu';
+
+  -- Gotówka: nic nie czeka, a przelew o tym numerze zobowiązania to osobny wydatek.
+  w := media.zapisz_fakture(pg_temp.f(106, '{}', '{"bez_banku": true}'));
+  ASSERT NOT (w ->> 'czeka_na_bank')::boolean
+     AND (SELECT status = 'oplacone' AND NOT czeka_na_bank FROM budzet.zobowiazania WHERE transakcja_id = pg_temp.wid(106)), 'gotówka nie czeka';
+  -- Oznaczenie gotówki można cofnąć i dodać później.
+  PERFORM media.zapisz_fakture(pg_temp.f(106));
+  ASSERT (SELECT czeka_na_bank FROM budzet.zobowiazania WHERE transakcja_id = pg_temp.wid(106)), 'jednak czeka';
+  PERFORM media.zapisz_fakture(pg_temp.f(106, '{}', '{"bez_banku": true}'));
+  ASSERT (SELECT status = 'oplacone' AND NOT czeka_na_bank FROM budzet.zobowiazania WHERE transakcja_id = pg_temp.wid(106)), 'gotówka po poprawce';
+
+  -- Przychód nigdy nie dołącza się do wydatku z faktury.
+  z := (media.zapisz_fakture(pg_temp.f(107)) ->> 'zobowiazanie_id')::uuid;
+  przed := pg_temp.ile();
+  w := budzet.importuj_transakcje(jsonb_build_object('pozycje', jsonb_build_array(jsonb_build_object('zobowiazanie_id', z,
+    'transakcja', '{"data": "2032-02-20", "typ": "Przychód", "kwota": 5, "kategoria": "Inne", "osoba": "A"}'::jsonb))));
+  ASSERT (w ->> 'dodane')::int = 1 AND pg_temp.ile() = przed + 1 AND (SELECT czeka_na_bank FROM budzet.zobowiazania WHERE id = z), 'przychód osobno';
+
+  -- Kandydat z numerem w opisie nie zna okna dat; bez numeru okno obowiązuje (ostatni dzień: termin + 10).
+  INSERT INTO budzet.transakcje (id, household_id, data, typ, kwota, kategoria, osoba, komentarz) VALUES
+    (pg_temp.wid(108), '11111111-1111-1111-1111-111111111111', '2033-05-25', 'Wydatek', 1, 'Inne', 'A', 'oplata ABC-12345'),
+    (pg_temp.wid(109), '11111111-1111-1111-1111-111111111111', '2033-05-20', 'Wydatek', 444, 'Inne', 'A', NULL),
+    (pg_temp.wid(110), '11111111-1111-1111-1111-111111111111', '2033-05-21', 'Wydatek', 444, 'Inne', 'A', NULL);
+  ASSERT (SELECT array_agg(id) = ARRAY[pg_temp.wid(108), pg_temp.wid(109)] FROM media.kandydaci_wydatku('gaz', 444, NULL, '2033-05-01', '2033-05-10', 'ABC/12345')), 'okno i numer';
 END $$;
 
 -- ── 7. Koszty: z podkategorii i z faktur, każdy raz, zgodne z wydatkami ─────

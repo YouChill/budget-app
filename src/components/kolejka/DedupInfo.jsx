@@ -13,6 +13,7 @@ export default function DedupInfo({ dedup, disabled, onChange }) {
   const reczne = dedup.reczne ?? [];
   const opisz = (t) => `${t.data}: ${t.komentarz || t.kategoria} ${formatZl(t.kwota)}`;
   const wartosc = dedup.wybrana === false ? 'pomin' : dedup.akcja !== 'dolacz' ? 'nowa'
+    : dedup.czekajacy && dedup.dolaczDo === dedup.czekajacy.id ? 'faktura'
     : dedup.dolaczDo === reczne[0]?.id ? 'dolacz' : `dolacz:${dedup.dolaczDo}`;
   return (
     <div>
@@ -22,7 +23,7 @@ export default function DedupInfo({ dedup, disabled, onChange }) {
           {dedup.udzial && ` · udział ${dedup.udzial}`}
         </span>
       )}
-      {dedup.czekajacy && (
+      {dedup.czekajacy && wartosc === 'faktura' && (
         <p className="mt-1 text-[11px] text-gray-500">
           Wydatek z tej faktury już jest ({formatZl(dedup.czekajacy.kwota)}). Zatwierdzenie zmieni tylko jego datę z {dedup.czekajacy.data} na datę z wyciągu.
         </p>
@@ -34,6 +35,7 @@ export default function DedupInfo({ dedup, disabled, onChange }) {
         >
           Do weryfikacji: {dedup.powod === 'inna_kwota'
             ? `inna kwota niż na fakturze: ${dedup.kandydaci.map(z => `${z.kontrahent} ${z.dokument}`).join(', ')}`
+            : dedup.powod === 'czeka_faktura' ? 'ta sama kwota co na fakturze, której wydatek czeka na bank'
             : dedup.kandydaci.length === 1
             ? `może to ${dedup.kandydaci[0].kontrahent} ${dedup.kandydaci[0].dokument}`
             : `${dedup.kandydaci.length} faktury o tej kwocie`}
@@ -52,10 +54,12 @@ export default function DedupInfo({ dedup, disabled, onChange }) {
               const v = e.target.value;
               if (v === 'pomin') onChange({ wybrana: false });
               else if (v === 'nowa') onChange({ wybrana: true, wybrano: true, akcja: 'nowa', dolaczDo: null });
+              else if (v === 'faktura') onChange({ wybrana: true, akcja: 'dolacz', dolaczDo: dedup.czekajacy.id });
               else onChange({ wybrana: true, akcja: 'dolacz', dolaczDo: v === 'dolacz' ? reczne[0].id : v.slice('dolacz:'.length) });
             }}
             className="mt-1 max-w-full border border-gray-200 rounded-lg px-2 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-300 disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-wait"
           >
+            {dedup.czekajacy && <option value="faktura">Dołącz do wydatku z faktury</option>}
             <option value="nowa">Dodaj jako nową</option>
             {reczne.map((t, i) => (
               <option key={t.id} value={i ? `dolacz:${t.id}` : 'dolacz'}>

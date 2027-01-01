@@ -306,9 +306,15 @@ przed wyciągiem.
   Działa to więc także dla starszej wersji aplikacji, `/api/v1` i skryptów.
 - Płatność potwierdza tylko dowód z banku (`millennium`, `pko`, `revolut`, `csv`).
 - Parowanie (`src/lib/parowanie.js`) łączy samo tylko przy zgodnej kwocie. Inna kwota,
-  nieznany sprzedawca albo kilka faktur: „do weryfikacji”. Wiersz nie jest wtedy zaznaczony,
+  nieznany sprzedawca albo kilka faktur: „do weryfikacji”. Tak samo każdy wydatek z wyciągu
+  w kwocie faktury, której wydatek czeka na bank (od 45 dni przed terminem do 90 po nim),
+  bez względu na sprzedawcę. Wiersz nie jest wtedy zaznaczony,
   dopóki użytkownik nie wybierze wydatku albo „Dodaj jako nową”.
 - `import_do_aplikacji.mjs` i `rozlicz_kolejke.mjs` nie wysyłają `zobowiazanie_id`, więc
   nie zauważą czekającego wydatku. Płatności za gaz, wodę i ścieki rozliczaj w aplikacji.
+- `bez_banku: true` w zapisie faktury: gotówka albo płatność, która już była na wyciągu.
+  Wydatek nie czeka wtedy na bank.
+- Gdy faktura dostaje numer dokumentu, który zna już radar, przejmuje jego zobowiązanie.
+- Kwotę wydatku potwierdzonego przez bank można zmienić tylko na tę z wyciągu.
 - Wydatku potwierdzonego przez bank nie usuwa się razem z fakturą. Po rozłączeniu albo
   usunięciu samej faktury wydatek nadal czeka na bank.

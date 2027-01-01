@@ -14,6 +14,7 @@ DROP FUNCTION IF EXISTS media.rozlacz_fakture(uuid);
 DROP FUNCTION IF EXISTS media.zapisz_fakture(jsonb);
 DROP FUNCTION IF EXISTS media.polacz_fakture(uuid, jsonb);
 DROP FUNCTION IF EXISTS media.kandydaci_wydatku(text, numeric, text, date, date, text);
+DROP FUNCTION IF EXISTS media.zablokuj_zobowiazania(uuid, uuid);
 DROP FUNCTION IF EXISTS media.moje_gospodarstwo();
 DROP FUNCTION IF EXISTS media.potwierdzony_przez_bank(uuid);
 DROP FUNCTION IF EXISTS media.sam_numer(text);
