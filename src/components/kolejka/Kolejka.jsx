@@ -7,12 +7,14 @@ import { czyLimitCzasu } from '../../lib/limitCzasu';
 import { odmiana } from '../../utils/format';
 import { biezacyUzytkownik } from '../../lib/wlasciciel';
 import { logger } from '../../utils/logger';
-import { zastosujRegule } from '../../lib/csvImport/kategoryzacja';
 import { bezKategorii, edytujPole, liczStatusy, przesunDate } from '../../lib/csvImport/przygotowanie';
 import {
+  domyslnieWybrana,
+  nalozRegule,
   wierszeZKolejki,
   zastosujPropozycje,
   ustawUdzial,
+  uwzglednijFaktury,
   pasujeDoFiltrow,
   pozycjeZatwierdzenia,
   miesiaceKolejki,
@@ -31,16 +33,6 @@ import PaskiZmian from './PaskiZmian';
 
 const formatZl = (n) =>
   `${Number(n).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł`;
-
-// Reguła na bieżącej liście: trafione wiersze są zmienione i zaznaczone.
-// Wiersza w trakcie zapisu nie rusza (do bazy idzie jego poprzednia treść),
-// rozliczonego gdzie indziej też nie.
-const nalozRegule = (regula, lista) => {
-  const { updated } = zastosujRegule(regula, lista);
-  return updated.map((tx, i) => (tx === lista[i] || lista[i]._zapis || lista[i]._rozliczony
-    ? lista[i]
-    : { ...tx, _zmieniony: true, _dedup: { ...tx._dedup, wybrana: true } }));
-};
 
 // Treść pozycji do porównania z tym, co jest w bazie. „Dołącz" nie niesie treści.
 const trescPozycji = (p) => (p.transakcja ? trescTransakcji(p.transakcja) : `dołącz ${p.transakcja_id}`);
@@ -277,7 +269,7 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       next = { ...next, podkategoria: podkategorie.includes(tx.podkategoria) ? tx.podkategoria : (podkategorie[0] ?? '') };
     }
     if (field === 'kategoria' || field === 'podkategoria') {
-      next = { ...next, _dedup: { ...next._dedup, wybrana: !bezKategorii(next) } };
+      next = { ...next, _dedup: { ...next._dedup, wybrana: domyslnieWybrana(next) } };
     }
     return next;
   });
@@ -422,6 +414,17 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     await ladowanieRef.current;
     if (wczytanaRef.current) odswiez();
     else ladowanieRef.current = zaladuj();
+  });
+
+  // Faktura dodana na innym urządzeniu ma już wydatek: otwarta lista nie może zrobić drugiego.
+  useZmianaDanych(['zobowiazania'], async () => {
+    if (!wczytanaRef.current || listaRef.current.length === 0) return;
+    try {
+      await pobierzKontekst(listaRef.current.map(tx => tx._dowod.data));
+      if (kontekstRef.current) setLista(prev => uwzglednijFaktury(prev, kontekstRef.current, kategorie));
+    } catch (err) {
+      logger.warn('Kolejka', 'nie udało się odświeżyć faktur:', err);
+    }
   });
 
   // Po kliknięciu przycisk znika razem z paskiem.

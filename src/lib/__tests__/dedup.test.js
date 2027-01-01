@@ -215,6 +215,57 @@ describe('parowanie', () => {
     expect(r.status).toBe('polaczona');
   });
 
+  describe('faktura z wydatkiem, który czeka na bank (#300)', () => {
+    const wydatek = { id: 't-play', data: '2026-10-20', typ: 'Wydatek', kwota: 59.99, kategoria: 'Rachunki' };
+    const czeka = { ...PLAY, status: 'otwarte', transakcja_id: 't-play', czeka_na_bank: true, wydatek };
+    const przelew = (inne) => wiersz({ data: '2026-10-04', kwotaGr: 11998, tytul: 'F/60345080/09/26', ...inne });
+    const para = (w, z = czeka, inne = {}) => parujPartie([w], { zobowiazania: [z].flat(), aliasy: ALIASY, ...inne })[0];
+
+    it('łączy się po numerze, także gdy radar oznaczył ją jako opłaconą albo anulowaną; własny wydatek to nie duplikat', () => {
+      for (const status of ['otwarte', 'oplacone', 'anulowane']) {
+        const r = para(przelew(), { ...czeka, status }, { bezDowodu: [{ ...wydatek, data: '2026-10-04' }] });
+        expect(r).toMatchObject({ status: 'polaczona', powod: 'dokument', reczne: [] });
+        expect(r.zobowiazanie.wydatek).toBe(wydatek);
+      }
+    });
+
+    it.each([
+      ['inna kwota, zgodny numer', przelew({ kwotaGr: 12000 })],
+      ['inna kwota, ten sam sprzedawca', przelew({ kwotaGr: 12000, tytul: '', rachunek: KONTO_PLAY })],
+    ])('%s: do weryfikacji z wydatkiem do wyboru', (_, w) => {
+      expect(para(w)).toMatchObject({ status: 'do_weryfikacji', powod: 'inna_kwota', reczne: [{ id: 't-play' }] });
+    });
+
+    // Każdy z tych wierszy był cichym, zaznaczonym drugim wydatkiem.
+    const radar = { ...PLAY, id: 'z-radar', dokument: 'F/99999/09/26', status: 'otwarte', transakcja_id: null };
+    it.each([
+      ['alias banku ma inną nazwę niż faktura', przelew({ tytul: 'rachunek', rachunek: KONTO_PLAY }), [{ ...czeka, kontrahent: 'inna nazwa', dokument: 'bez numeru 1' }]],
+      ['zapłata długo po terminie', przelew({ data: '2026-12-01', tytul: 'rachunek', rachunek: KONTO_PLAY }), [czeka]],
+      ['zapłata przed wystawieniem', przelew({ data: '2026-09-01', tytul: 'rachunek' }), [czeka]],
+      ['radar ma ten dokument osobno, numer w tytule', przelew({ tytul: 'F/99999/09/26' }), [{ ...czeka, dokument: 'bez numeru 1' }, radar]],
+      ['radar ma go pod swoją nazwą, bez numeru w tytule', przelew({ tytul: 'x', rachunek: KONTO_PLAY }), [{ ...czeka, kontrahent: 'inna', dokument: 'bez numeru 1' }, radar]],
+      ['bank pokazał sam udział', przelew({ kwotaGr: 5999, tytul: 'x' }), [czeka]],
+    ])('pyta zamiast tworzyć drugi: %s', (_, w, zobowiazania) => {
+      const r = para(w, zobowiazania);
+      expect(r).toMatchObject({ status: 'do_weryfikacji', powod: 'czeka_faktura', reczne: [{ id: 't-play' }] });
+      if (zobowiazania.includes(radar)) expect(r.zobowiazanie.id).toBe('z-radar');
+    });
+
+    it('nie pyta przy innej kwocie, po wielu miesiącach ani o przychód', () => {
+      const bez = { ...czeka, kontrahent: 'inna', dokument: 'bez numeru 1' };
+      expect(para(przelew({ kwotaGr: 11999, tytul: 'x' }), bez).status).toBe('nowa');
+      expect(para(przelew({ data: '2027-06-01', tytul: 'x' }), bez).status).toBe('nowa');
+      expect(para(przelew({ typ: 'Przychód', tytul: 'x' }), bez).status).toBe('nowa');
+    });
+
+    it('bez rozpoznanego sprzedawcy: wydatek z faktury jest do wyboru mimo odległej daty', () => {
+      expect(para(przelew({ tytul: 'przelew' }))).toMatchObject({ status: 'do_weryfikacji', powod: 'brak_kontrahenta', reczne: [{ id: 't-play' }] });
+      // bez wydatku z faktury zachowanie jest takie jak dotąd
+      expect(para(przelew({ kwotaGr: 12000 }), PLAY).status).toBe('polaczona');
+      expect(para(przelew({ kwotaGr: 12000, tytul: '', rachunek: KONTO_PLAY }), PLAY).status).toBe('nowa');
+    });
+  });
+
   it('przychód nigdy nie łączy się z fakturą', () => {
     const [r] = parujPartie(
       [wiersz({ typ: 'Przychód', data: '2026-10-04', kwotaGr: 11998, tytul: 'F/60345080/09/26' })],

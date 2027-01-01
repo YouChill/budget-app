@@ -6,6 +6,7 @@ import {
   pasujeDoFiltrow,
   pozycjeZatwierdzenia,
   miesiaceKolejki,
+  uwzglednijFaktury,
 } from '../rozliczenie';
 
 // Rozliczanie kolejki (#132): propozycje z reguł/słownika, parowanie
@@ -146,5 +147,54 @@ describe('filtry', () => {
     expect(lista.filter(t => pasujeDoFiltrow(t, { miesiac: '2026-10' })).map(t => t.dowodId)).toEqual(['b']);
     expect(lista.filter(t => pasujeDoFiltrow(t, { zrodlo: 'millennium' })).map(t => t.dowodId)).toEqual(['a']);
     expect(miesiaceKolejki(lista)).toEqual(['2026-10', '2026-09']);
+  });
+});
+
+describe('faktury, których wydatek czeka na bank (#300)', () => {
+  const wydatek = { id: 't-gaz', data: '2026-10-10', typ: 'Wydatek', kwota: 59.99, kategoria: 'Mieszkanie' };
+  const gaz = { id: 'z-gaz', kontrahent: 'gazownia', dokument: 'bez numeru 1', kwota_pelna: 119.98, termin: '2026-10-10', udzial: '1/2', status: 'otwarte', transakcja_id: 't-gaz', czeka_na_bank: true, wydatek };
+  const kontekst = (...zobowiazania) => ({ zobowiazania, aliasy: [], bezDowodu: [] });
+  const wiersz = (opis, ...zobowiazania) => zastosujPropozycje(wierszeZKolejki([dowod({ opis })], { kategorie }), kontekst(...zobowiazania), kategorie)[0];
+  const wyslane = (tx, zmiany) => pozycjeZatwierdzenia([{ ...tx, _dedup: { ...tx._dedup, ...zmiany } }])[0];
+  const NOWA = { wybrana: true, wybrano: true, akcja: 'nowa', dolaczDo: null };
+  const po = (tx, ...zobowiazania) => uwzglednijFaktury([tx], kontekst(...zobowiazania), kategorie)[0];
+
+  it('inny rachunek w tej samej kwocie: jako nowy zachowuje swój udział, kategorię i zobowiązanie', () => {
+    const w = wiersz(dowod().opis, play, gaz);
+    expect(w._dedup).toMatchObject({ status: 'do_weryfikacji', powod: 'czeka_faktura', wybrana: false });
+    expect(wyslane(w, NOWA)).toMatchObject({ zobowiazanie_id: 'z-play', transakcja: { kwota: 59.99, kwota_pelna: 119.98, udzial: '1/2', kategoria: 'Rachunki' } });
+    expect(wyslane(w, { wybrana: true, akcja: 'dolacz', dolaczDo: 't-gaz' })).toMatchObject({ zobowiazanie_id: 'z-play', transakcja: null, transakcja_id: 't-gaz' });
+  });
+
+  it('faktura doszła przy otwartej liście: kwota i udział wiersza są nadal spójne', () => {
+    const przed = wiersz('XYZ');
+    const w = po(przed, gaz);
+    expect(w._dedup).toMatchObject({ wymagaWyboru: true, wybrana: false });
+    expect(wyslane(w, NOWA).transakcja).toMatchObject({ kwota: 119.98, kwota_pelna: null, udzial: null });
+    const podzielony = po(ustawUdzial(przed, '4/6'), gaz);
+    expect(wyslane(podzielony, NOWA).transakcja).toMatchObject({ kwota: 79.99, kwota_pelna: 119.98, udzial: '4/6' });
+  });
+
+  it('nie rusza wierszy bez związku, zapisywanych, rozliczonych i z decyzją; odznaczony zostaje odznaczony', () => {
+    const zNumerem = { ...gaz, dokument: dowod().opis.split(' ')[1] };
+    const przed = { ...wiersz(dowod().opis), kategoria: 'Jedzenie', podkategoria: 'Zakupy domowe' };
+    for (const zmiana of [{ _zapis: 'zatwierdzanie' }, { _rozliczony: 'obok' }]) expect(po({ ...przed, ...zmiana }, zNumerem)).toEqual({ ...przed, ...zmiana });
+    for (const d of [NOWA, { akcja: 'dolacz', dolaczDo: 't-judo' }]) {
+      const tx = { ...przed, _dedup: { ...przed._dedup, ...d } };
+      expect(po(tx, zNumerem)).toBe(tx);
+    }
+    expect(po(przed, { ...gaz, kwota_pelna: 5, wydatek: { ...wydatek, kwota: 5 } })).toBe(przed);
+    expect(po({ ...przed, _dedup: { ...przed._dedup, wybrana: false } }, zNumerem)._dedup).toMatchObject({ akcja: 'dolacz', dolaczDo: 't-gaz', wybrana: false });
+    expect(po({ ...przed, _dedup: { ...przed._dedup, wybrana: true } }, zNumerem)._dedup.wybrana).toBe(true);
+  });
+
+  it('faktura z wydatkiem zniknęła: wiersz nie wskazuje już usuniętego wydatku', () => {
+    const pewny = wiersz(dowod().opis, { ...gaz, dokument: dowod().opis.split(' ')[1] });
+    expect(pewny._dedup.dolaczDo).toBe('t-gaz');
+    expect(wyslane(po(pewny))).toMatchObject({ zobowiazanie_id: null, transakcja_id: null, transakcja: { typ: 'Wydatek' } });
+    const wybrany = { ...wiersz('XYZ', gaz) };
+    wybrany._dedup = { ...wybrany._dedup, wybrana: true, akcja: 'dolacz', dolaczDo: 't-gaz' };
+    expect(po(wybrany, gaz)).toBe(wybrany);
+    expect(po(wybrany)._dedup).toMatchObject({ akcja: 'nowa', dolaczDo: null, wybrana: false, reczne: [] });
   });
 });

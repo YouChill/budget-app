@@ -385,6 +385,22 @@ Auta i tankowania w osobnym schemacie `pojazdy`. Kwoty wydatków żyją wyłącz
 | `pojazdy.v_tankowania` | spalanie l/100 km liczone od pełna do pełna (tankowania częściowe i bez przebiegu wchodzą do kolejnego domknięcia; `pominieto_poprzednie` przerywa odcinek) oraz `koszt_km` (gdy cały odcinek ma spięte wydatki) |
 | `pojazdy.v_miesieczne` | miesięczny koszt z wydatków (nigdy z `kwota_paragonu`), suma litrów, ważone dystansem spalanie i `koszt_km` z kompletnych odcinków |
 
+### media.faktury, media.odczyty (#300)
+
+Faktury i odczyty gazu, wody i ścieków w schemacie `media`. Kwoty żyją wyłącznie w `budzet.transakcje`.
+
+| Tabela / widok / RPC | Pola i zasady |
+|------|-----|
+| `media.faktury` | `rodzaj` (`gaz` / `woda` / `scieki`), `numer` (opcjonalny, unikalny w rodzaju), `okres_od`, `okres_do`, `typ` (`rozliczenie` / `prognoza`), `zuzycie_m3`, dla gazu `zuzycie_kwh` i `wspolczynnik`, `transakcja_id` (jeden wydatek = najwyżej jedna faktura), `zobowiazanie_id` |
+| `media.odczyty` | `licznik` (`gaz` / `woda`), `data`, `stan_m3`; jeden odczyt licznika dziennie, stan może spaść po wymianie |
+| `media.zapisz_fakture(p)` | faktura, zobowiązanie i wydatek jednym zapisem; to samo `id` = ta sama faktura |
+| `media.kandydaci_wydatku(…)` | wydatki, które mogą być tą fakturą; wybiera użytkownik |
+| `media.v_koszty_miesieczne` | koszt z wydatków podkategorii i wydatków połączonych z fakturami, każdy raz |
+
+Wydatek z faktury czeka na bank, a wyciąg dołącza się do niego zamiast tworzyć drugi:
+[`docs/DEDUP_TRANSAKCJI.md`](docs/DEDUP_TRANSAKCJI.md), §11. Podkategorie `Mieszkanie` → `Gaz`, `Woda`
+i `Ścieki` są stałe: usunięcia i zmiany nazwy odmawia baza (kod `23001`).
+
 ## Zmienne środowiskowe
 
 | Zmienna | Wymagana | Opis |
@@ -541,6 +557,7 @@ część wspólna: `profiles`, `households`.
 | `public` | `profiles`, `households`, `handle_new_user`, `profiles_lock_household`. Nic z modułów |
 | `budzet` | tabele i funkcje modułu wydatków: `transakcje`, `transakcje_dowody`, `budzety`, `kategorie`, `osoby`, `category_rules`, `reguly_rozpoznawania`, `kontrahenci_aliasy`, `zobowiazania`, kopie `transakcje_backup_*`; oszczędności (#291): `konta_oszczednosci`, `salda_oszczednosci`, widoki `v_oszczednosci_konta`, `v_oszczednosci_miesieczne`; RPC `importuj_transakcje`, `kolejka_*`, `istniejace_odciski`, `match_category_rules`, … |
 | `energia` | moduł Prąd (#165); `odczyty_miesieczne` (#166). Widoki tylko do odczytu (#168): `v_dzienne`, `v_miesieczne`, `v_sezony`, `v_profil_godzinowy`, `v_zmiany_efekt` (+ `zmiany_efekt(p_dni)`), `v_wydajnosc`. Model zwrotu (#169): RPC `model_zwrotu(p_horyzont)`, `model_zwrotu_podsumowanie(p_horyzont)`. Import historii i synchronizacja `energia sync` (#167): [`scripts/energia/README.md`](scripts/energia/README.md) |
+| `media` | gaz, woda i ścieki (#300): `faktury`, `odczyty`, widok `v_koszty_miesieczne`; RPC `zapisz_fakture`, `polacz_fakture`, `rozlacz_fakture`, `usun_fakture`, `kandydaci_wydatku` |
 | `pojazdy` | moduł Paliwo (#288): `auta`, `tankowania`, widoki `v_tankowania` (spalanie l/100 km od pełna do pełna, koszt km) i `v_miesieczne` (koszty z `budzet.transakcje`, litry, ważone spalanie i koszt km) |
 
 Przenosiny szły w trybie expand → contract:
@@ -581,7 +598,8 @@ i keep-alive nie podają schematu, więc trafiają w pierwszy z listy.
   `CREATE SCHEMA IF NOT EXISTS` i bezpiecznik (istniejący schemat musi być pusty);
   rollback zostawia pusty schemat, bo usunięcie wystawionego schematu psuje PostgREST.
 - `energia` — dopiero **po wdrożeniu #165 (PR #174)** (schemat musi już istnieć w bazie).
-- `pojazdy` — dopiero **po wdrożeniu #288**, przed wdrożeniem frontu #289 (`public` zostaje pierwszy). Lokalnie schematy wystawia `supabase/config.toml`. Sprawdzenie: zapytanie REST z nagłówkiem
+- `pojazdy` — dopiero **po wdrożeniu #288**, przed wdrożeniem frontu #289 (`public` zostaje pierwszy).
+- `media` — dopiero **po wdrożeniu #300**, przed wdrożeniem frontu #287. Lokalnie schematy wystawia `supabase/config.toml`. Sprawdzenie: zapytanie REST z nagłówkiem
 `Accept-Profile: budzet` (lub `pojazdy`) nie zwraca błędu `PGRST106`.
 
 Uprawnienia nowych tabel: reguła o `GRANT` w [Migracje bazy](#migracje-bazy-supabase-cli).

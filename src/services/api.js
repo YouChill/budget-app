@@ -345,6 +345,30 @@ export async function sprawdzOdciski(zrodlo, ids) {
   return wynik;
 }
 
+const ZOBOWIAZANIE = 'id, kontrahent, dokument, kwota_pelna, data_wystawienia, termin, sposob, kategoria, podkategoria, udzial, status, transakcja_id';
+
+// Otwarte, opłacone mailem bez transakcji z banku i te, których wydatek z faktury czeka na bank.
+async function pobierzZobowiazania(householdId) {
+  const zapytanie = (kolumny, warunek) => db.budzet.from('zobowiazania')
+    .select(kolumny).eq('household_id', householdId).or(warunek);
+  const otwarte = 'status.eq.otwarte,and(status.eq.oplacone,transakcja_id.is.null)';
+  const wynik = await zapytanie(`${ZOBOWIAZANIE}, czeka_na_bank`, `${otwarte},czeka_na_bank.is.true`);
+  // Front wdraża się szybciej niż migracja #300 — do tego czasu nie ma tej kolumny.
+  return wynik.error?.code === '42703' ? zapytanie(ZOBOWIAZANIE, otwarte) : wynik;
+}
+
+/** Zobowiązaniom, które czekają na bank, dopisuje ich `wydatek` (jego data bywa daleko poza wyciągiem). */
+async function zWydatkami(zobowiazania, householdId) {
+  const ids = zobowiazania.filter(z => z.czeka_na_bank && z.transakcja_id).map(z => z.transakcja_id);
+  if (!ids.length) return zobowiazania;
+  const { data, error } = await fetchAll(() => db.budzet.from('transakcje')
+    .select('id, data, typ, kwota, kategoria, podkategoria, komentarz', { count: 'exact' })
+    .eq('household_id', householdId).in('id', ids).order('id'));
+  if (error) handleAuthError(error);
+  const wgId = new Map(data.map(t => [t.id, t]));
+  return zobowiazania.map(z => ({ ...z, wydatek: (z.czeka_na_bank && wgId.get(z.transakcja_id)) || null }));
+}
+
 /**
  * Dane do parowania wierszy wyciągu (src/lib/parowanie.js): otwarte
  * zobowiązania, aliasy kontrahentów i transakcje bez dowodu w oknie dat
@@ -356,11 +380,7 @@ export async function sprawdzOdciski(zrodlo, ids) {
 export async function getKontekstParowania(od, doDaty, { hmacAliasow = false } = {}) {
   const householdId = await getHouseholdId();
   const [zob, aliasy, tx, dowody] = await Promise.all([
-    db.budzet.from('zobowiazania')
-      .select('id, kontrahent, dokument, kwota_pelna, data_wystawienia, termin, sposob, kategoria, podkategoria, udzial, status, transakcja_id')
-      .eq('household_id', householdId)
-      // otwarte + opłacone mailem, które jeszcze nie mają transakcji z banku
-      .or('status.eq.otwarte,and(status.eq.oplacone,transakcja_id.is.null)'),
+    pobierzZobowiazania(householdId),
     db.budzet.from('kontrahenci_aliasy')
       .select('wzorzec, typ_wzorca, kontrahent')
       .eq('household_id', householdId),
@@ -384,7 +404,7 @@ export async function getKontekstParowania(od, doDaty, { hmacAliasow = false } =
   }
   const zDowodem = new Set(dowody.data.map(d => d.transakcja_id));
   return {
-    zobowiazania: zob.data,
+    zobowiazania: await zWydatkami(zob.data, householdId),
     aliasy: hmacAliasow ? await zHmacAliasow(aliasy.data) : aliasy.data,
     bezDowodu: tx.data.filter(t => !zDowodem.has(t.id)),
   };

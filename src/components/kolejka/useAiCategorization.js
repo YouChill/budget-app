@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as categoryAI from '../../services/categoryAI';
+import { domyslnieWybrana } from '../../lib/csvImport/rozliczenie';
 import { validateCategoryExists } from '../../lib/csvImport/kategoryzacja';
 import { logger } from '../../utils/logger';
 
@@ -50,7 +51,8 @@ export function useAiCategorization({ doAi, aiEnabled, transactions, setTransact
           prev.map((tx) => {
             const p = propozycje.get(tx.dowodId);
             if (!p || tx.kategoria !== 'Inne' || tx.podkategoria !== 'Nieprzewidziane') return tx;
-            return { ...tx, ...p, _dedup: { ...tx._dedup, wybrana: true } };
+            const next = { ...tx, ...p };
+            return { ...next, _dedup: { ...next._dedup, wybrana: domyslnieWybrana(next) } };
           })
         );
         const matched = propozycje.size;

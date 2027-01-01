@@ -30,13 +30,18 @@ export const zastosujParowanie = (lista, wyniki, kategorie) =>
       reczne: (w.reczne || []).map(t => wybierz(t, ['id', 'data', 'kwota', 'kategoria', 'komentarz'])),
       kandydaci: (w.kandydaci || []).map(z => wybierz(z, ['id', 'kontrahent', 'dokument', 'kwota_pelna', 'termin'])),
     };
-    if (w.status !== 'polaczona') return { ...tx, _dedup: dedup };
+    // Któraś z pasujących faktur ma już wydatek: bez wyboru powstałby drugi (#300).
+    dedup.wymagaWyboru = (w.kandydaci || []).some(z => z.wydatek);
+    // Do weryfikacji z zobowiązaniem: para była pewna, ale tę samą kwotę ma faktura, której wydatek
+    // czeka na bank. Kategoria i udział są potrzebne, gdyby to jednak był osobny wydatek.
+    if (!w.zobowiazanie) return { ...tx, _dedup: dedup };
 
     const z = w.zobowiazanie;
     const next = { ...tx };
     dedup.zobowiazanie = wybierz(z, ['id', 'kontrahent', 'dokument', 'kwota_pelna', 'termin', 'udzial']);
     dedup.kontrahent = z.kontrahent;
     dedup.dokument = z.dokument;
+    if (z.wydatek) Object.assign(dedup, { akcja: 'dolacz', dolaczDo: z.wydatek.id, czekajacy: wybierz(z.wydatek, ['id', 'data', 'kwota']) });
     if (z.kategoria) {
       Object.assign(next, validateCategoryExists(z.kategoria, z.podkategoria || '', kategorie, tx.typ, tx.opis));
     }

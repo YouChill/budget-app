@@ -8,6 +8,9 @@
  *   4. wielu kandydatów / brak kontrahenta przy zgodnej kwocie → 'do_weryfikacji'
  *   5. podobny wpis bez dowodu (ręczny) → ostrzeżenie, decyzja użytkownika
  *
+ * Zobowiązanie z faktury wpisanej w module (#300) ma już `wydatek`, który czeka na bank. Wiersz
+ * dołącza się do niego, zamiast tworzyć drugi; gdy para nie jest pewna, taki wydatek jest wśród `reczne`.
+ *
  * Moduł jest czysty — dostaje dane z bazy jako argumenty. Zapis (dowody,
  * transakcje, zamknięcie zobowiązań) robi RPC budzet.importuj_transakcje.
  */
@@ -78,8 +81,30 @@ const wOknie = (z, data) => {
 
 const kwotaZobowiazaniaGr = (z) => (z.kwota_pelna === null || z.kwota_pelna === undefined ? null : naGrosze(z.kwota_pelna));
 
-/** Kroki 2–4 dla jednego wiersza (bez konfliktów w obrębie partii). */
+// Okno, w którym pytamy o wydatek z faktury o tej samej kwocie: szersze niż przy łączeniu,
+// bo zapłata bywa spóźniona, a pytanie kosztuje mniej niż drugi wydatek.
+const CZEKA_PRZED = 45;
+const CZEKA_PO = 90;
+const mozeCzekac = (z, w) => {
+  if (!z.wydatek || ![kwotaZobowiazaniaGr(z), naGrosze(z.wydatek.kwota)].includes(w.kwotaGr)) return false;
+  const termin = dni(z.termin ?? z.wydatek.data);
+  return dni(w.data) >= termin - CZEKA_PRZED && dni(w.data) <= termin + CZEKA_PO;
+};
+
+/**
+ * Kroki 2–4 dla jednego wiersza (bez konfliktów w obrębie partii). Zanim wiersz zostanie nowym
+ * wydatkiem, sprawdza wydatki z faktur, które czekają na bank (#300), bez względu na sprzedawcę:
+ * nazwa z formularza nie musi zgadzać się z aliasem, a radar mógł zapisać ten dokument osobno.
+ */
 function parujWiersz(w, otwarte, aliasy) {
+  const wynik = dopasuj(w, otwarte, aliasy);
+  if (w.typ !== 'Wydatek' || wynik.status === 'do_weryfikacji' || wynik.zobowiazanie?.wydatek) return wynik;
+  const czekajace = otwarte.filter((z) => mozeCzekac(z, w));
+  // `zobowiazanie` zostaje w wyniku: gdy użytkownik wybierze nowy wydatek, trzeba je zamknąć.
+  return czekajace.length > 0 ? { ...wynik, status: 'do_weryfikacji', kandydaci: czekajace, powod: 'czeka_faktura' } : wynik;
+}
+
+function dopasuj(w, otwarte, aliasy) {
   if (w.typ !== 'Wydatek') return { status: 'nowa' };
 
   // 2. Numer dokumentu w tytule / opisie
@@ -89,6 +114,11 @@ function parujWiersz(w, otwarte, aliasy) {
     return dok.length >= MIN_DOKUMENT && tekst.includes(dok);
   });
   if (poDokumencie.length === 1) {
+    // Wydatek już jest i ma inną kwotę: którą uznać, decyduje użytkownik.
+    const [z] = poDokumencie;
+    if (z.wydatek && kwotaZobowiazaniaGr(z) !== null && kwotaZobowiazaniaGr(z) !== w.kwotaGr) {
+      return { status: 'do_weryfikacji', kandydaci: poDokumencie, powod: 'inna_kwota' };
+    }
     return { status: 'polaczona', zobowiazanie: poDokumencie[0], powod: 'dokument' };
   }
   if (poDokumencie.length > 1) {
@@ -108,6 +138,9 @@ function parujWiersz(w, otwarte, aliasy) {
     if (kandydaci.length > 1) {
       return { status: 'do_weryfikacji', kandydaci, powod: 'wielu_kandydatow', kontrahent };
     }
+    // Ten sprzedawca ma w tym oknie wydatek z faktury, tylko w innej kwocie: pytamy.
+    const inneKwoty = otwarte.filter((z) => z.wydatek && z.kontrahent === kontrahent && wOknie(z, w.data));
+    if (inneKwoty.length > 0) return { status: 'do_weryfikacji', kandydaci: inneKwoty, powod: 'inna_kwota', kontrahent };
     return { status: 'nowa', kontrahent };
   }
 
@@ -146,7 +179,7 @@ export function parujPartie(wiersze, kontekst = {}) {
   // bez transakcji) nadal czeka na wiersz z banku — to on tworzy wydatek.
   const otwarte = (kontekst.zobowiazania ?? []).filter((z) => {
     const status = z.status ?? 'otwarte';
-    return status === 'otwarte' || (status === 'oplacone' && !z.transakcja_id);
+    return status === 'otwarte' || (status === 'oplacone' && !z.transakcja_id) || !!z.wydatek;
   });
   const aliasy = kontekst.aliasy ?? [];
   const bezDowodu = kontekst.bezDowodu ?? [];
@@ -175,6 +208,9 @@ export function parujPartie(wiersze, kontekst = {}) {
 
   return wyniki.map((r, i) => {
     if (r.status === 'zaksiegowana') return { ...r, reczne: [] };
-    return { ...r, reczne: znajdzPodobneReczne(wiersze[i], bezDowodu, r.zobowiazanie?.udzial) };
+    const czekajace = (r.kandydaci ?? []).map((z) => z.wydatek).filter(Boolean);
+    const pominiete = new Set([r.zobowiazanie?.wydatek?.id, ...czekajace.map((t) => t.id)]);
+    const podobne = znajdzPodobneReczne(wiersze[i], bezDowodu, r.zobowiazanie?.udzial).filter((t) => !pominiete.has(t.id));
+    return { ...r, reczne: [...czekajace, ...podobne] };
   });
 }
