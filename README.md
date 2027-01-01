@@ -395,6 +395,8 @@ Faktury i odczyty gazu, wody i ścieków w schemacie `media`. Kwoty żyją wył�
 | `media.odczyty` | `licznik` (`gaz` / `woda`), `data`, `stan_m3`; jeden odczyt licznika dziennie, stan może spaść po wymianie |
 | `media.zapisz_fakture(p)` | faktura, zobowiązanie i wydatek jednym zapisem; to samo `id` = ta sama faktura |
 | `media.kandydaci_wydatku(…)` | wydatki, które mogą być tą fakturą; wybiera użytkownik |
+| `media.v_zuzycie_miesieczne` | zużycie gazu i wody oraz ilość ścieków po miesiącach (#286, #297). Faktura mówi, ile zużyto, a odczyty, kiedy: suma w okresie rozliczenia jest z faktury (przy nachodzących z wpisanej później), poza fakturami liczą się odczyty, prognoza wypełnia puste dni. `pelny` = dane z każdego dnia, `szacowany` = prognoza, okres ponad 45 dni rozłożony po równo albo odczyty wyraźnie przeczące fakturze. Spadek stanu to wymiana licznika, nie ujemne zużycie. kWh z odczytów gazu liczy przelicznik z najbliższej faktury |
+| `media.v_faktury` | faktura z wydatkiem, stanem płatności i ceną za m³ i kWh z pełnej kwoty rachunku, razem z prognozami z jej okresu; bez kompletu wydatków albo przy nachodzącym rozliczeniu (korekta) ceny nie ma |
 | `media.v_koszty_miesieczne` | koszt z wydatków podkategorii i wydatków połączonych z fakturami, każdy raz |
 
 Wydatek z faktury czeka na bank, a wyciąg dołącza się do niego zamiast tworzyć drugi:
@@ -557,7 +559,7 @@ część wspólna: `profiles`, `households`.
 | `public` | `profiles`, `households`, `handle_new_user`, `profiles_lock_household`. Nic z modułów |
 | `budzet` | tabele i funkcje modułu wydatków: `transakcje`, `transakcje_dowody`, `budzety`, `kategorie`, `osoby`, `category_rules`, `reguly_rozpoznawania`, `kontrahenci_aliasy`, `zobowiazania`, kopie `transakcje_backup_*`; oszczędności (#291): `konta_oszczednosci`, `salda_oszczednosci`, widoki `v_oszczednosci_konta`, `v_oszczednosci_miesieczne`; RPC `importuj_transakcje`, `kolejka_*`, `istniejace_odciski`, `match_category_rules`, … |
 | `energia` | moduł Prąd (#165); `odczyty_miesieczne` (#166). Widoki tylko do odczytu (#168): `v_dzienne`, `v_miesieczne`, `v_sezony`, `v_profil_godzinowy`, `v_zmiany_efekt` (+ `zmiany_efekt(p_dni)`), `v_wydajnosc`. Model zwrotu (#169): RPC `model_zwrotu(p_horyzont)`, `model_zwrotu_podsumowanie(p_horyzont)`. Import historii i synchronizacja `energia sync` (#167): [`scripts/energia/README.md`](scripts/energia/README.md) |
-| `media` | gaz, woda i ścieki (#300): `faktury`, `odczyty`, widok `v_koszty_miesieczne`; RPC `zapisz_fakture`, `polacz_fakture`, `rozlacz_fakture`, `usun_fakture`, `kandydaci_wydatku` |
+| `media` | gaz, woda i ścieki (#300): `faktury`, `odczyty`, widoki `v_faktury`, `v_zuzycie_miesieczne`, `v_koszty_miesieczne`; RPC `zapisz_fakture`, `polacz_fakture`, `rozlacz_fakture`, `usun_fakture`, `kandydaci_wydatku` |
 | `pojazdy` | moduł Paliwo (#288): `auta`, `tankowania`, widoki `v_tankowania` (spalanie l/100 km od pełna do pełna, koszt km) i `v_miesieczne` (koszty z `budzet.transakcje`, litry, ważone spalanie i koszt km) |
 
 Przenosiny szły w trybie expand → contract:
