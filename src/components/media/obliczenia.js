@@ -52,7 +52,7 @@ function porownanie(wiersze, pole, znany, znanyPrzed) {
   const wspolne = obecne.filter(znanyPrzed);
   const [razem, teraz, przed] = [suma(obecne, pole), suma(wspolne, pole), suma(wspolne, `${pole}Przed`)];
   return {
-    razem, miesiecy: obecne.length, wszystkie: wspolne.length === obecne.length, wspolne: teraz,
+    razem, miesiecy: obecne.length, szacowane: obecne.some(w => w.szacowany), wszystkie: wspolne.length === obecne.length, wspolne: teraz,
     przed: wspolne.length ? przed : null, zmiana: przed > 0 ? (teraz / przed - 1) * 100 : null,
   };
 }

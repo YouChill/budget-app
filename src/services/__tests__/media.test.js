@@ -106,12 +106,21 @@ describe('zmienFakture', () => {
 
   it.each([
     ['kwota: poprawia wydatek', { zmianyWydatku: { kwota_pelna: 210 } }, {}, { tryb: 'nowy', kwota_pelna: 210, bez_banku: false }],
+    ['termin', { zmianyWydatku: { termin: '2026-02-20' } }, {}, { tryb: 'nowy', termin: '2026-02-20', bez_banku: false }],
+    ['osoba', { zmianyWydatku: { osoba: 'B' } }, {}, { tryb: 'nowy', osoba: 'B', bez_banku: false }],
     ['sprzedawca: kwota i data wydatku zostają', { zmianyWydatku: { kontrahent: 'inna' } }, {}, { tryb: 'istniejacy', kontrahent: 'inna', bez_banku: false }],
     ['numer: poprawia dokument', {}, { numer: 'FV/2' }, { tryb: 'istniejacy', bez_banku: false }],
     ['bez wyciągu', { zmianyWydatku: { bez_banku: true } }, {}, { tryb: 'istniejacy', bez_banku: true }],
   ])('%s', async (_, opcje, zmiany, wydatek) => {
     await api.zmienFakture('f', zmiany, opcje);
     expect(wyslane().wydatek).toEqual({ id: 't', kwota_pelna: 200, udzial: '1/2', osoba: 'A', termin: '2026-02-10', data_wystawienia: null, kontrahent: 'gazownia', ...wydatek });
+  });
+
+  it('podział cofnięty w Miesiącu nie wraca przy zmianie terminu', async () => {
+    Object.assign(baza.tabele[F][0], { wydatek_kwota: 200 });
+    expect((await api.getMedia(['gaz'])).faktury[0].udzial).toBeNull();
+    await api.zmienFakture('f', {}, { zmianyWydatku: { termin: '2026-02-20' } });
+    expect(wyslane().wydatek).toMatchObject({ tryb: 'nowy', kwota_pelna: 200, udzial: null });
   });
 
   it('numer przy wydatku bez wyciągu: nadal nie czeka na bank', async () => {

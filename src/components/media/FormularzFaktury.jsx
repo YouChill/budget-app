@@ -4,6 +4,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { radaPoBledzie } from '../../lib/bladPobrania';
 import { wynikNieznany } from '../../lib/limitCzasu';
 import { naGrosze, parsujUlamek, udzialWGroszach } from '../../lib/odciski';
+import { biezacyUzytkownik } from '../../lib/wlasciciel';
 import { oglosZmiany } from '../../lib/zmianyDanych';
 import { formatCurrency, roundTo2 } from '../../utils/calculations';
 import { logger } from '../../utils/logger';
@@ -26,6 +27,8 @@ const BLEDY = {
   MD004: 'Ta faktura ma już inny wydatek, zapisany wcześniej albo na innym urządzeniu. Zamknij okno i sprawdź listę.',
   MD005: 'Ten wydatek należy już do innej faktury. Kliknij „Wróć” i zapisz jeszcze raz.',
 };
+// Przy edycji faktury, która ma wydatek, nie ma czego wybierać: musi najpierw oddać swój.
+const MD002_Z_WYDATKIEM = 'Faktura o tym numerze od tego sprzedawcy ma już osobny wydatek. Popraw numer albo najpierw odłącz wydatek od tej faktury.';
 const PO_ZAMKNIECIU = 'Nie wiadomo, czy faktura się zapisała. Sprawdź listę, zanim wpiszesz ją jeszcze raz.';
 
 const FAKTURY = ['typ', 'numer', 'okres_od', 'okres_do', 'zuzycie_m3', 'zuzycie_kwh', 'uwagi'];
@@ -34,7 +37,7 @@ const DATY = { okres_od: 'Okres od', okres_do: 'Okres do', data_wystawienia: 'Da
 const wybierz = (rekord, pola) => Object.fromEntries(pola.map(p => [p, rekord[p]]));
 
 /** Wydatki, które mogą być już tym rachunkiem, albo nowy. */
-function WyborWydatku({ kandydaci, tylkoTen, wybor, onWybierz, kwotaFaktury }) {
+function WyborWydatku({ kandydaci, tylkoTen, wybor, onWybierz, kwotaFaktury, kwotaUdzialu }) {
   const naglowekRef = useRef(null);
   useEffect(() => naglowekRef.current?.focus(), []);
   const wybrany = kandydaci.find(k => k.id === wybor);
@@ -62,7 +65,7 @@ function WyborWydatku({ kandydaci, tylkoTen, wybor, onWybierz, kwotaFaktury }) {
         )))}
         {!tylkoTen && opcja('nowy', <span className="text-gray-800">Żaden z nich, dodaj nowy wydatek</span>)}
       </fieldset>
-      {wybrany && ![wybrany.kwota, wybrany.kwota_pelna].includes(kwotaFaktury) && (
+      {wybrany && ![kwotaFaktury, kwotaUdzialu].includes(wybrany.kwota) && wybrany.kwota_pelna !== kwotaFaktury && (
         <p role="status" className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800">
           Wydatek zostaje bez zmian: {formatCurrency(wybrany.kwota)}, a na fakturze jest {formatCurrency(kwotaFaktury)}.
         </p>
@@ -84,11 +87,11 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
     if (nieznanyRef.current && !wysylaRef.current) addToast(PO_ZAMKNIECIU, 'error');
     onZamknij();
   };
+  const maWydatek = Boolean(wpis?.transakcja_id);
   const zapis = useZapis({
-    onZamknij: zamknij, onZmiana, bledy: BLEDY, modul: 'Media', odrzucone: 'Baza odrzuciła te wartości. Sprawdź daty i liczby.',
+    onZamknij: zamknij, onZmiana, bledy: maWydatek ? { ...BLEDY, MD002: MD002_Z_WYDATKIEM } : BLEDY, modul: 'Media', odrzucone: 'Baza odrzuciła te wartości. Sprawdź daty i liczby.',
     poZamknieciu: () => (nieznanyRef.current ? PO_ZAMKNIECIU : null),
   });
-  const maWydatek = Boolean(wpis?.transakcja_id);
   const zamkniety = maWydatek && !wpis.czeka_na_bank; // potwierdzony przez bank albo bez wyciągu
   const [poczatkowe] = useState(() => {
     // Nowa faktura jest zwykle od tego samego sprzedawcy i dzielona tak samo.
@@ -108,7 +111,13 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
   const [pyta, setPyta] = useState(null); // 'usun' | 'rozlacz'
   const [usunWydatek, setUsunWydatek] = useState(false);
   const [noweId] = useState(() => ({ faktura: crypto.randomUUID(), wydatek: crypto.randomUUID() }));
-  const decyzjaRef = useRef(null); // wybór wysłany w próbie o nieznanym wyniku: ponawiamy dokładnie ten
+  const wybranyRef = useRef(null); // wydatek wskazany w poprzedniej próbie: jeśli dotarła, wśród pasujących już go nie ma
+  const zWydatkiemRef = useRef(false); // próba o nieznanym wyniku mogła zapisać wydatek
+  const otwartyRef = useRef(true);
+  useEffect(() => {
+    otwartyRef.current = true;
+    return () => { otwartyRef.current = false; };
+  }, []);
   const bylaProbaRef = useRef(false);
   const ramkaRef = useRef(null);
   const ustaw = (nazwa) => (w) => setPola(p => ({ ...p, [nazwa]: w }));
@@ -135,7 +144,7 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
     if (zamkniety) return null;
     if (w.kwota_pelna === null) {
       if (maWydatek) return 'Uzupełnij pole „Kwota do zapłaty”. Żeby usunąć wydatek, usuń fakturę razem z nim.';
-      return decyzjaRef.current ? 'Poprzednia próba mogła już dodać wydatek. Zostaw kwotę, a po zapisaniu sprawdź fakturę na liście.' : null;
+      return zWydatkiemRef.current ? 'Poprzednia próba mogła już dodać wydatek. Zostaw kwotę, a po zapisaniu sprawdź fakturę na liście.' : null;
     }
     if (!kwotaOk || roundTo2(w.kwota_pelna) !== w.kwota_pelna) return 'W polu „Kwota do zapłaty” wpisz kwotę większą od zera, np. 250,40.';
     if (!udzialOk) return 'W polu „Nasz udział” wpisz ułamek, np. 1/2, albo zostaw je puste.';
@@ -144,15 +153,18 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
     return w.osoba ? null : 'Wybierz osobę. Osoby dodaje się w Ustawieniach.';
   };
 
-  const wyslij = (operacja, potwierdzenie) => zapis.wykonaj(async (autor) => {
+  const wyslij = (operacja, potwierdzenie, zWydatkiem = false) => zapis.wykonaj(async (autor) => {
     wysylaRef.current = true;
     try {
       await operacja(autor);
       nieznanyRef.current = false;
     } catch (err) {
-      if (wynikNieznany(err)) nieznanyRef.current = true;
-      else if (!nieznanyRef.current) decyzjaRef.current = null; // baza odrzuciła całość, więc wybór znów jest wolny
-      if (err.code === 'MD002' && err.details) {
+      if (wynikNieznany(err)) {
+        nieznanyRef.current = true;
+        zWydatkiemRef.current ||= zWydatkiem;
+      }
+      if (['23503', 'MD005'].includes(err.code)) wybranyRef.current = null; // tego wydatku nie da się już wskazać
+      if (err.code === 'MD002' && err.details && !maWydatek) {
         const jego = await api.getWydatek(err.details).catch(() => []);
         if (jego.length) {
           setKandydaci(jego);
@@ -169,11 +181,10 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
 
   /** `decyzja`: { tryb, id } dla faktury, która dostaje wydatek, albo null. */
   const wyslijZapis = (decyzja) => {
-    decyzjaRef.current = decyzja;
     const opis = wybierz(w, WYDATKU);
     if (!wpis) {
       return wyslij((autor) => api.dodajFakture(noweId.faktura, { ...wybierz(w, FAKTURY), rodzaj }, decyzja && { ...opis, ...decyzja }, autor),
-        !decyzja ? 'Faktura dodana' : decyzja.tryb === 'nowy' ? 'Faktura i wydatek dodane' : 'Faktura dodana i połączona z wydatkiem');
+        !decyzja ? 'Faktura dodana' : decyzja.tryb === 'nowy' ? 'Faktura i wydatek dodane' : 'Faktura dodana i połączona z wydatkiem', Boolean(decyzja));
     }
     const przedtem = wartosci(poczatkowe);
     const zmienione = (nazwy) => Object.fromEntries(nazwy.filter(n => bylaProbaRef.current || w[n] !== przedtem[n]).map(n => [n, w[n]]));
@@ -184,28 +195,35 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
       return onZamknij();
     }
     bylaProbaRef.current = true;
-    return wyslij((autor) => api.zmienFakture(wpis.id, zmiany, { zmianyWydatku, wybor: decyzja }, autor), 'Zmiany zapisane');
+    return wyslij((autor) => api.zmienFakture(wpis.id, zmiany, { zmianyWydatku, wybor: decyzja }, autor), 'Zmiany zapisane', Boolean(decyzja));
   };
 
   const zapisz = async () => {
     if (kandydaci) {
       if (!wybor) return zapis.setBlad('Wybierz wydatek albo „Żaden z nich”.');
+      wybranyRef.current = kandydaci.find(k => k.id === wybor) ?? null;
       return wyslijZapis(wybor === 'nowy' ? { tryb: 'nowy', id: noweId.wydatek } : { tryb: 'istniejacy', id: wybor });
     }
     const blad = problem();
     if (blad) return zapis.setBlad(blad);
     if (maWydatek || w.kwota_pelna === null) return wyslijZapis(null);
-    if (decyzjaRef.current) return wyslijZapis(decyzjaRef.current);
     zapis.setBlad(null);
     setSzuka(true);
+    const autor = biezacyUzytkownik(); // przed pierwszym await — wpis jest jego
+    // Okno zamknięte albo konto zmienione w trakcie szukania: z zapisu zrezygnowano.
+    const nieaktualne = () => !otwartyRef.current || biezacyUzytkownik() !== autor;
     try {
       const pasujace = await api.kandydaciWydatku({ ...w, rodzaj });
-      if (pasujace.length) {
-        setKandydaci(pasujace);
-        setWybor(pasujace.length === 1 ? pasujace[0].id : null);
+      if (nieaktualne()) return;
+      const poprzedni = wybranyRef.current;
+      const lista = poprzedni && !pasujace.some(k => k.id === poprzedni.id) ? [poprzedni, ...pasujace] : pasujace;
+      if (lista.length) {
+        setKandydaci(lista);
+        setWybor(poprzedni?.id ?? (lista.length === 1 ? lista[0].id : null));
         return;
       }
     } catch (err) {
+      if (nieaktualne()) return;
       logger.warn('Media', 'Nie udało się sprawdzić wydatków', err);
       return zapis.setBlad(`Nie udało się sprawdzić, czy ten rachunek jest już w wydatkach, więc nic nie zapisano. ${radaPoBledzie(err)}`);
     } finally {
@@ -225,10 +243,14 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
     return (
       <Okno tytul="Czy ten rachunek jest już w wydatkach?" zapis={stanOkna} onSubmit={zapisz} onAnuluj={zamknij}
         akcja={<button type="button" disabled={stanOkna.trwa} onClick={wroc} className="min-h-11 px-2 text-sm font-medium text-indigo-700 hover:underline disabled:opacity-50">Wróć</button>}>
-        <WyborWydatku kandydaci={kandydaci} tylkoTen={tylkoTen} wybor={wybor} onWybierz={setWybor} kwotaFaktury={w.kwota_pelna} />
+        <WyborWydatku kandydaci={kandydaci} tylkoTen={tylkoTen} wybor={wybor} onWybierz={setWybor} kwotaFaktury={w.kwota_pelna}
+          kwotaUdzialu={udzialWGroszach(naGrosze(w.kwota_pelna), w.udzial) / 100} />
       </Okno>
     );
   }
+  // Baza przy zmianie kwoty, osoby albo terminu ustawia wydatkowi datę terminu.
+  const przesunieDate = maWydatek && !zamkniety && w.termin && wpis.wydatek_data !== w.termin
+    && ['kwota_pelna', 'udzial', 'osoba', 'termin'].some(n => w[n] !== wartosci(poczatkowe)[n]);
   const kwotaWydatku = maWydatek && formatCurrency(wpis.wydatek_kwota);
   return (
     <Okno tytul={wpis ? 'Faktura' : 'Nowa faktura'} zapis={stanOkna} onSubmit={zapisz} onAnuluj={zamknij}
@@ -284,7 +306,8 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
           <button type="button" disabled={stanOkna.trwa} onClick={() => setPyta('rozlacz')} className="min-h-11 font-medium text-indigo-700 hover:underline disabled:opacity-50">Odłącz wydatek</button>
         </div>
       )}
-      <Ostrzezenia lista={ostrzezeniaFaktury({ ...w, rodzaj, id: wpis?.id }, faktury)} />
+      <Ostrzezenia lista={[...ostrzezeniaFaktury({ ...w, rodzaj, id: wpis?.id }, faktury),
+        przesunieDate && `Zapis zmieni też datę wydatku: z ${dataPl(wpis.wydatek_data)} na termin płatności, ${dataPl(w.termin)}.`].filter(Boolean)} />
       {pyta === 'rozlacz' && (
         <ConfirmDialog title="Odłączyć wydatek?" confirmLabel="Odłącz" isWarning message="Faktura i wydatek zostaną, ale ceny za ten okres nie policzymy."
           onCancel={() => setPyta(null)} onConfirm={() => { setPyta(null); wyslij((autor) => api.rozlaczFakture(wpis.id, autor), 'Wydatek odłączony'); }} />

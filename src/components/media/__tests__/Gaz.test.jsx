@@ -10,6 +10,7 @@ vi.mock('../../../services/media', () => ({
 
 import * as api from '../../../services/media';
 import { ToastProvider } from '../../../contexts/ToastContext';
+import { ustawBiezacego } from '../../../lib/wlasciciel';
 import { poZmianie } from '../../../lib/zmianyDanych';
 import { mediaZBazy } from '../../../test/atrapaMediow';
 import Gaz from '../Gaz';
@@ -116,7 +117,7 @@ describe('ekran', () => {
     expect(await kafelek('Koszt w tym miesiącu')).toMatch(/391,12 złz wydatków, czeka na potwierdzenie z banku/);
     expect(await kafelek('Cena 1 kWh')).toMatch(/0,368 zł01\.09\.2026 – 31\.10\.2026, wcześniej 0,493 zł/);
     const karta = tekst(screen.getByRole('heading', { name: 'Rok 2026' }).closest('section'));
-    expect(karta).toMatch(/Zużycie: 8 825 kWh \(pełne miesiące: 11\)\. W tych samych miesiącach 2025: 9 788 kWh \(-10%\)/);
+    expect(karta).toMatch(/Zużycie: 8 825 kWh \(pełne miesiące: 11, częściowo szacowane\)\. W tych samych miesiącach 2025: 9 788 kWh \(-10%\)/);
     expect(karta).toMatch(/Koszt do końca poprzedniego miesiąca: 3370,43 zł\. W miesiącach znanych w obu latach: 2288,83 zł, a w 2025 2699,90 zł \(-15%\)/);
     expect(karta).toMatch(/październik 2026szacowany/);
     expect(karta).toMatch(/grudzień 2026niepełny/);
@@ -210,8 +211,82 @@ describe('nowa faktura', () => {
     expect(api.dodajFakture).not.toHaveBeenCalled();
   });
 
-  it('ponowienie po nieznanym wyniku: te same id i ten sam wybór, bez drugiego pytania', async () => {
+  const odroczona = () => {
+    let koniec;
+    return { obietnica: new Promise((ok) => { koniec = ok; }), koniec: (w) => act(async () => { koniec(w); await new Promise(r => setTimeout(r, 0)); }) };
+  };
+
+  it('okno zamknięte w trakcie szukania wydatków: nic się nie zapisuje', async () => {
+    const szukanie = odroczona();
+    api.kandydaciWydatku.mockReturnValue(szukanie.obietnica);
+    await nowa(Z_KWOTA);
+    await klik('Zapisz');
+    expect(okno().getByRole('button', { name: 'Zapisywanie…' })).toBeDisabled();
+    await user.keyboard('{Escape}'); // fokus nie ucieka z okna razem z zablokowanym przyciskiem
+    await zamkniete();
+    await szukanie.koniec([]);
+    expect(api.dodajFakture).not.toHaveBeenCalled();
+  });
+
+  it('konto zmienione w trakcie szukania wydatków: nic się nie zapisuje', async () => {
+    ustawBiezacego('u1');
+    const szukanie = odroczona();
+    api.kandydaciWydatku.mockReturnValue(szukanie.obietnica);
+    await nowa(Z_KWOTA);
+    await klik('Zapisz');
+    ustawBiezacego('u2');
+    await szukanie.koniec([]);
+    ustawBiezacego(undefined);
+    expect(api.dodajFakture).not.toHaveBeenCalled();
+  });
+
+  it('poprawka kwoty po nieznanym wyniku szuka wydatków od nowa', async () => {
+    api.dodajFakture.mockRejectedValueOnce(BRAK_SIECI);
+    await nowa({ ...Z_KWOTA, 'Kwota do zapłaty': '427,40' });
+    await klik('Zapisz');
+    await okno().findByRole('alert');
+    await wpisz(/^Kwota do zapłaty/, '472,40');
+    api.kandydaciWydatku.mockResolvedValue([KANDYDAT]);
+    await klik('Zapisz');
+    expect(await okno().findByRole('radio', { name: /14\.12\.2026/ })).toBeChecked();
+    expect(api.dodajFakture).toHaveBeenCalledTimes(1);
+  });
+
+  it('ponowienie nowego wydatku po nieznanym wyniku ma te same id', async () => {
+    api.dodajFakture.mockRejectedValueOnce(BRAK_SIECI);
+    await nowa(Z_KWOTA);
+    await klik('Zapisz');
+    await okno().findByRole('alert');
+    await klik('Zapisz');
+    await zamkniete();
+    const [a, b] = api.dodajFakture.mock.calls;
+    expect([b[0], b[2]]).toEqual([a[0], a[2]]);
+  });
+
+  it('wskazany wydatek zniknął: po „Wróć” nie jest już proponowany', async () => {
     api.kandydaciWydatku.mockResolvedValueOnce([KANDYDAT]);
+    api.dodajFakture.mockRejectedValueOnce(blad('23503'));
+    await nowa(Z_KWOTA);
+    await klik('Zapisz');
+    await okno().findByRole('radio', { name: /14\.12\.2026/ });
+    await klik('Zapisz');
+    await okno().findByRole('alert');
+    await klik('Wróć');
+    await klik('Zapisz');
+    await zamkniete();
+    expect(api.dodajFakture.mock.calls[1][2].tryb).toBe('nowy');
+  });
+
+  it('wydatek równy naszemu udziałowi nie wywołuje ostrzeżenia o innej kwocie', async () => {
+    api.kandydaciWydatku.mockResolvedValue([{ ...KANDYDAT, kwota: 236.2 }]);
+    await nowa({ ...Z_KWOTA, 'Nasz udział': '1/2' });
+    await klik('Zapisz');
+    await okno().findByRole('radio', { name: /14\.12\.2026/ });
+    expect(okno().queryByText(/Wydatek zostaje bez zmian/)).not.toBeInTheDocument();
+  });
+
+  it('ponowienie po nieznanym wyniku z wybranym wydatkiem: pokazuje go znowu i wysyła to samo', async () => {
+    api.kandydaciWydatku.mockResolvedValueOnce([KANDYDAT]); // potem już połączony, więc go nie ma
     api.dodajFakture.mockRejectedValueOnce(BRAK_SIECI);
     await nowa(Z_KWOTA);
     await klik('Zapisz');
@@ -219,11 +294,13 @@ describe('nowa faktura', () => {
     await klik('Zapisz');
     expect(await okno().findByRole('alert')).toHaveTextContent(/Nie wiadomo, czy zmiana dotarła/);
     await klik('Wróć');
+    expect(screen.getByRole('dialog')).toContainElement(document.activeElement);
+    await klik('Zapisz');
+    expect(await okno().findByRole('radio', { name: /14\.12\.2026/ })).toBeChecked();
     await klik('Zapisz');
     await zamkniete();
     const [a, b] = api.dodajFakture.mock.calls;
     expect([b[0], b[2]]).toEqual([a[0], a[2]]);
-    expect(api.kandydaciWydatku).toHaveBeenCalledTimes(1);
   });
 
   it('po nieznanym wyniku nie da się skasować kwoty, a zamknięcie okna ostrzega', async () => {
@@ -259,6 +336,7 @@ describe('nowa faktura', () => {
     [{ 'Kwota do zapłaty': '10', 'Termin płatności': '' }, /Uzupełnij pole „Termin płatności”/],
     [{ ...Z_KWOTA, 'Nasz udział': '3/2' }, /wpisz ułamek/],
     [{ ...Z_KWOTA, Sprzedawca: '' }, /Uzupełnij pole „Sprzedawca”/],
+    [{ ...Z_KWOTA, 'Kwota do zapłaty': '10,123' }, /kwotę większą od zera/],
   ])('złe pola %o nie wychodzą z okna', async (pola, wzor) => {
     await nowa(pola);
     await klik('Zapisz');
@@ -284,6 +362,52 @@ describe('zmiana faktury', () => {
     await zamkniete();
     expect(api.zmienFakture.mock.calls[0].slice(0, 3)).toEqual([CZEKA.id, { uwagi: 'po reklamacji' }, { zmianyWydatku: { kwota_pelna: 400 }, wybor: null }]);
     expect(api.kandydaciWydatku).not.toHaveBeenCalled();
+  });
+
+  it('zmiana kwoty uprzedza, że data wydatku przejdzie na termin; sam sprzedawca jej nie rusza', async () => {
+    const f = { ...CZEKA, wydatek_data: '2026-11-28' };
+    ustaw({ faktury: [f] });
+    await edytuj(f);
+    await wpisz(/^Sprzedawca/, 'inna gazownia');
+    expect(okno().queryByText(/Zapis zmieni też datę wydatku/)).not.toBeInTheDocument();
+    await wpisz(/^Kwota do zapłaty/, '400');
+    expect(okno().getByText(/Zapis zmieni też datę wydatku: z 28\.11\.2026 na termin płatności, 28\.12\.2026/)).toBeInTheDocument();
+  });
+
+  it('numer należy do dokumentu z innym wydatkiem: wyjaśnia, bez wyboru, który nie może się udać', async () => {
+    api.zmienFakture.mockRejectedValue(blad('MD002', { details: 'k1' }));
+    await edytuj(CZEKA);
+    await wpisz(/^Numer/, 'FV/2');
+    await klik('Zapisz');
+    expect(await okno().findByRole('alert')).toHaveTextContent(/ma już osobny wydatek\. Popraw numer albo najpierw odłącz wydatek/);
+    expect(okno().queryByRole('radio')).not.toBeInTheDocument();
+    expect(api.getWydatek).not.toHaveBeenCalled();
+  });
+
+  it('ponowienie po nieznanym wyniku wysyła też pole przywrócone do poprzedniej wartości', async () => {
+    api.zmienFakture.mockRejectedValueOnce(BRAK_SIECI);
+    await edytuj(CZEKA);
+    await wpisz(/^Uwagi/, 'x');
+    await klik('Zapisz');
+    await okno().findByRole('alert');
+    await wpisz(/^Uwagi/, '');
+    await klik('Zapisz');
+    await zamkniete();
+    expect(api.zmienFakture.mock.calls[1][1]).toMatchObject({ uwagi: null });
+  });
+
+  it('wydatek czekający: kwoty nie da się skasować; bez wyciągu: kwota tylko w Miesiącu', async () => {
+    await edytuj(CZEKA);
+    await wpisz(/^Kwota do zapłaty/, '');
+    await klik('Zapisz');
+    expect(okno().getByRole('alert')).toHaveTextContent(/Uzupełnij pole „Kwota do zapłaty”/);
+    expect(api.zmienFakture).not.toHaveBeenCalled();
+    cleanup();
+    const gotowka = { ...CZEKA, czeka_na_bank: false };
+    ustaw({ faktury: [gotowka] });
+    await edytuj(gotowka);
+    expect(okno().getByText(/bez wyciągu\. Kwotę, datę i osobę zmienisz w Miesiącu/)).toBeInTheDocument();
+    expect(okno().queryByLabelText(/^Kwota do zapłaty/)).not.toBeInTheDocument();
   });
 
   it('potwierdzona przez bank: bez pól kwoty; bez zmian nic nie wysyła', async () => {

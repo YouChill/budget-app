@@ -82,7 +82,8 @@ function Rok({ miesiace, biezacy, j }) {
       <div className="space-y-4">
         {dostepne.length > 1 && <Przelacznik etykieta="Rok" opcje={dostepne.map(r => ({ id: r, nazwa: r }))} wybrana={rok} onZmiana={setWybrany} />}
         <div className="space-y-1">
-          <Wiersz nazwa="Zużycie" p={zuzycie} rok={rok} format={j.format} dopisek={zuzycie?.miesiecy < 12 && ` (pełne miesiące: ${zuzycie.miesiecy})`} />
+          <Wiersz nazwa="Zużycie" p={zuzycie} rok={rok} format={j.format} dopisek={zuzycie && (zuzycie.miesiecy < 12 || zuzycie.szacowane)
+            && ` (${[zuzycie.miesiecy < 12 && `pełne miesiące: ${zuzycie.miesiecy}`, zuzycie.szacowane && 'częściowo szacowane'].filter(Boolean).join(', ')})`} />
           <Wiersz nazwa={rok === obecny ? 'Koszt do końca poprzedniego miesiąca' : 'Koszt'} p={koszt} rok={rok} format={formatCurrency} />
         </div>
         {wiersze.some(w => w.zuzycie !== null || w.zuzyciePrzed !== null) && (

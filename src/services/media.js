@@ -15,6 +15,9 @@ const FAKTURA = 'id, rodzaj, numer, okres_od, okres_do, typ, zuzycie_m3, zuzycie
   + 'wydatek_data, wydatek_kwota, udzial, osoba, kwota_pelna, kontrahent, termin, data_wystawienia, czeka_na_bank, potwierdzony, '
   + 'nachodzi_rozliczenie, koszt_okresu, cena_m3, cena_kwh';
 
+// Cały rachunek wpisany potem w Miesiącu: podziału już nie ma, choć baza pamięta ułamek.
+const bezCofnietego = (f) => (f.udzial && f.wydatek_kwota === f.kwota_pelna ? { ...f, udzial: null } : f);
+
 /** Faktury i odczyty od najnowszych, zużycie i koszty po miesiącach oraz podpowiedzi do formularza. */
 export async function getMedia(rodzaje) {
   const { household_id: id } = await getUserProfile();
@@ -30,7 +33,7 @@ export async function getMedia(rodzaje) {
     getOsoby(),
     getAliasyKontrahentow(),
   ]);
-  return { faktury, odczyty, zuzycie, koszty, osoby, sprzedawcy: [...new Set(aliasy.map(a => a.kontrahent))] };
+  return { faktury: faktury.map(bezCofnietego), odczyty, zuzycie, koszty, osoby, sprzedawcy: [...new Set(aliasy.map(a => a.kontrahent))] };
 }
 
 // `autor` to zalogowany w chwili kliknięcia: po zmianie konta zapis rzuca ZmianaKonta (#200).
@@ -70,7 +73,7 @@ const wybierz = (rekord, pola) => Object.fromEntries(pola.map(p => [p, rekord[p]
  */
 export async function zmienFakture(id, zmiany, { zmianyWydatku = {}, wybor = null } = {}, autor = undefined) {
   const household_id = await getHouseholdId(autor);
-  const [teraz] = wynik(await db.media.from('v_faktury').select(FAKTURA).eq('id', id).eq('household_id', household_id));
+  const [teraz] = wynik(await db.media.from('v_faktury').select(FAKTURA).eq('id', id).eq('household_id', household_id)).map(bezCofnietego);
   if (!teraz) throw blad('BRAK_WPISU', 'Faktura już nie istnieje'); // zapis utworzyłby ją od nowa
   const pola = { ...wybierz(teraz, POLA), ...zmiany };
   if (wybor) return zapisz(id, pola, { ...zmianyWydatku, ...wybor });
