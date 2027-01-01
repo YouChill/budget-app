@@ -64,6 +64,7 @@ const YearlySummary = leniwy('YearlySummary', () => import('./components/YearlyS
 const Kolejka = leniwy('Kolejka', () => import('./components/kolejka/Kolejka'));
 const SettingsPanel = leniwy('SettingsPanel', () => import('./components/settings/SettingsPanel'));
 const Oszczednosci = leniwy('Oszczednosci', () => import('./components/oszczednosci/Oszczednosci'));
+const Paliwo = leniwy('Paliwo', () => import('./components/paliwo/Paliwo'));
 const Prad = leniwy('Prad', () => import('./components/prad/Prad'));
 
 const POZYCJA = Object.fromEntries(POZYCJE.map(p => [p.id, p]));
@@ -601,6 +602,10 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
               <Route
                 path={POZYCJA.oszczednosci.sciezka}
                 element={<TylkoOnline isOffline={isOffline}><Oszczednosci /></TylkoOnline>}
+              />
+              <Route
+                path={POZYCJA.paliwo.sciezka}
+                element={<TylkoOnline isOffline={isOffline}><Paliwo /></TylkoOnline>}
               />
               <Route
                 path={USTAWIENIA.sciezka}

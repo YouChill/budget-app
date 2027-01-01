@@ -46,7 +46,7 @@ function pliki(katalog, wzorzec) {
 }
 const czytaj = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
-const FRONT = { supabase: 'public', 'db.budzet': 'budzet', 'db.energia': 'energia' };
+const FRONT = { supabase: 'public', 'db.budzet': 'budzet', 'db.energia': 'energia', 'db.pojazdy': 'pojazdy' };
 const zrodla = pliki('src', /\.(js|jsx|mjs|ts|tsx)$/).filter((p) => p !== 'src/lib/supabase.js');
 
 describe('schematy w src/', () => {

@@ -1,4 +1,4 @@
-// Zrzuty ekranów Pulpitu (#285), oszczędności (#292) i modułu Prąd (#170) na zmyślonych danych, bez połączenia z jakąkolwiek bazą.
+// Zrzuty ekranów Pulpitu (#285), oszczędności (#292), paliwa (#289) i modułu Prąd (#170) na zmyślonych danych, bez połączenia z jakąkolwiek bazą.
 //
 //   node scripts/zrzuty-prad.cjs            → zrzuty-prad/*.png (katalog poza gitem)
 //   node scripts/zrzuty-prad.cjs energia    → tylko pliki z „energia" w nazwie
@@ -32,6 +32,24 @@ const EKRANY = [
   ['oszczednosci-salda', '/wydatki/oszczednosci', { dane: 'braki', akcja: (s) => s.getByRole('button', { name: 'Wpisz salda za miesiąc' }).click() }],
   ['oszczednosci-nowe-konto', '/wydatki/oszczednosci', { akcja: (s) => s.getByRole('button', { name: 'Dodaj konto' }).click() }],
   ['oszczednosci-edycja', '/wydatki/oszczednosci', { szerokosci: [380], akcja: (s) => s.getByRole('button', { name: 'Edytuj: Złoto' }).click() }],
+  ['paliwo', '/auto/paliwo'],
+  ['paliwo-pusto', '/auto/paliwo', { dane: 'pusto' }],
+  ['paliwo-same-wydatki', '/auto/paliwo', { dane: 'same-wydatki' }],
+  ['paliwo-tabele', '/auto/paliwo', { szerokosci: [380], akcja: async (s) => { for (const t of await s.locator('main summary').all()) await t.click(); } }],
+  ['paliwo-nowe', '/auto/paliwo', { akcja: async (s) => {
+    await s.getByRole('button', { name: 'Dodaj tankowanie' }).click();
+    await s.getByLabel('Litry').fill('38,5');
+    await s.getByLabel(/^Kwota za paliwo/).fill('242,55');
+  } }],
+  ['paliwo-ostrzezenie', '/auto/paliwo', { szerokosci: [380], akcja: async (s) => {
+    await s.getByRole('button', { name: 'Dodaj tankowanie' }).click();
+    await s.getByLabel('Litry').fill('38,5');
+    await s.getByLabel(/^Kwota za paliwo/).fill('442,55');
+    await s.getByLabel(/^Przebieg/).fill('61000');
+    await s.getByRole('checkbox', { name: /^Dodaj też wydatek/ }).check();
+    await s.getByText('Jeśli wszystko się zgadza').scrollIntoViewIfNeeded();
+  } }],
+  ['paliwo-auto', '/auto/paliwo', { szerokosci: [380], akcja: (s) => s.getByRole('button', { name: 'Edytuj: Auto miejskie' }).click() }],
   ['rok', '/wydatki/rok/2026', { szerokosci: [1280] }],
   ['energia', '/prad/podsumowanie'],
   ['energia-po-zwrocie', '/prad/podsumowanie', { dane: 'po-zwrocie' }],
@@ -74,11 +92,12 @@ const budzet = (adres) => {
   const tabela = adres.pathname.split('/').pop();
   if (tabela === 'transakcje') return [TRANSAKCJE, TRANSAKCJE.length];
   if (tabela === 'budzety') return [adres.searchParams.get('zakres') === 'eq.yearly' ? LIMITY : [], LIMITY.length];
+  if (tabela === 'osoby') return [[{ nazwa: 'Osoba A' }, { nazwa: 'Osoba B' }], 2];
   if (tabela === 'transakcje_dowody') return [[], adres.searchParams.has('data') ? 2 : 7];
   return [[], 0];
 };
 
-const odpowiedz = (energia, oszczednosci) => async (route) => {
+const odpowiedz = (energia, oszczednosci, paliwo) => async (route) => {
   const zadanie = route.request();
   const adres = new URL(zadanie.url());
   if (adres.hostname === 'localhost') return route.continue();
@@ -91,6 +110,11 @@ const odpowiedz = (energia, oszczednosci) => async (route) => {
   if (zadanie.method() !== 'OPTIONS' && profil === 'energia') {
     if (!energia) return route.fulfill({ status: 500, headers: naglowki, body: '{"message":"atrapa: błąd"}' });
     const wiersze = energia[adres.pathname.split('/').pop()] ?? [];
+    return route.fulfill({ status: 200, headers: { ...naglowki, 'content-range': `0-${wiersze.length}/${wiersze.length}` }, body: JSON.stringify(wiersze) });
+  }
+  if (zadanie.method() !== 'OPTIONS' && profil === 'pojazdy') {
+    if (!energia) return route.fulfill({ status: 500, headers: naglowki, body: '{"message":"atrapa: błąd"}' });
+    const wiersze = paliwo[adres.pathname.split('/').pop()] ?? [];
     return route.fulfill({ status: 200, headers: { ...naglowki, 'content-range': `0-${wiersze.length}/${wiersze.length}` }, body: JSON.stringify(wiersze) });
   }
   if (zadanie.method() !== 'OPTIONS' && profil === 'budzet') {
@@ -106,13 +130,13 @@ const odpowiedz = (energia, oszczednosci) => async (route) => {
   return route.fulfill({ status: 200, headers: naglowki, body: JSON.stringify(tresc) });
 };
 
-async function zrzut(przegladarka, port, atrapa, atrapaOszczednosci, [nazwa, adres, { dane = 'dane', akcja, offline } = {}], szerokosc) {
+async function zrzut(przegladarka, port, atrapa, atrapaOszczednosci, atrapaPaliwa, [nazwa, adres, { dane = 'dane', akcja, offline } = {}], szerokosc) {
   const kontekst = await przegladarka.newContext({
     viewport: { width: szerokosc, height: 800 }, deviceScaleFactor: 2, locale: 'pl-PL', timezoneId: 'Europe/Warsaw',
     serviceWorkers: 'block', reducedMotion: 'reduce',
   });
   try {
-    await kontekst.route('**/*', odpowiedz(dane === 'blad' ? null : atrapa.odpowiedziBazy(dane === 'braki' ? 'dane' : dane), atrapaOszczednosci.oszczednosciZBazy(dane)));
+    await kontekst.route('**/*', odpowiedz(dane === 'blad' ? null : atrapa.odpowiedziBazy(['braki', 'same-wydatki'].includes(dane) ? 'dane' : dane), atrapaOszczednosci.oszczednosciZBazy(dane), atrapaPaliwa.paliwoZBazy(dane)));
     await kontekst.addInitScript((s) => localStorage.setItem('sb-przyklad-auth-token', JSON.stringify(s)), sesja());
     const strona = await kontekst.newPage();
     await strona.clock.setFixedTime(new Date(`${atrapa.DZIS}T12:00:00+01:00`));
@@ -159,13 +183,14 @@ async function zrzut(przegladarka, port, atrapa, atrapaOszczednosci, [nazwa, adr
   // Moduł aplikacji (importy bez rozszerzeń) wczytuje Vite, nie sam Node.
   const { runnerImport } = await import('vite');
   const { module: atrapaOszczednosci } = await runnerImport(path.join(KORZEN, 'src/test/atrapaOszczednosci.js'));
+  const { module: atrapaPaliwa } = await runnerImport(path.join(KORZEN, 'src/test/atrapaPaliwa.js'));
   const przegladarka = await chromium.launch();
   const filtr = process.argv[2] ?? '';
   const zadania = EKRANY.filter(([n]) => n.includes(filtr)).flatMap(e => (e[2]?.szerokosci ?? SZEROKOSCI).map(s => [e, s]));
   let bylBlad = false;
   const pracownik = async () => {
     for (let z = zadania.shift(); z; z = zadania.shift()) {
-      const { plik, bledy } = await zrzut(przegladarka, port, atrapa, atrapaOszczednosci, ...z);
+      const { plik, bledy } = await zrzut(przegladarka, port, atrapa, atrapaOszczednosci, atrapaPaliwa, ...z);
       if (bledy.length) bylBlad = true;
       console.log(path.relative(KORZEN, plik), bledy.length ? `✗ ${bledy.join('; ')}` : '✓');
     }

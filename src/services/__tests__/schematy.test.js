@@ -122,4 +122,9 @@ describe('żądania do Data API — schemat i sesja', () => {
     await modul.db.energia.from('odczyty_miesieczne').select('*');
     expect(zadania).toMatchObject([{ schemat: 'energia', token: `Bearer ${TOKEN}` }]);
   });
+
+  it('db.pojazdy trafia do schematu pojazdy z tą samą sesją', async () => {
+    await modul.db.pojazdy.from('auta').select('*');
+    expect(zadania).toMatchObject([{ schemat: 'pojazdy', token: `Bearer ${TOKEN}` }]);
+  });
 });

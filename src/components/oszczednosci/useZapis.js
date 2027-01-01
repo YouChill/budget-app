@@ -7,10 +7,11 @@ import { logger } from '../../utils/logger';
 
 /**
  * Zapis z okna formularza: blokada przycisków, komunikat błędu i odświeżenie listy.
- * `bledy`: kod błędu bazy → komunikat. Zapisy oszczędności można powtarzać, więc po
- * zerwanym połączeniu radzimy spróbować jeszcze raz.
+ * `bledy`: kod błędu bazy → komunikat; `czesciowo`: co dopisać, gdy zapisała się tylko część.
+ * Takie zapisy można powtarzać, więc po zerwanym połączeniu radzimy spróbować jeszcze raz.
  */
-export function useZapis({ onZamknij, onZmiana, bledy = {} }) {
+export function useZapis({ onZamknij, onZmiana, bledy = {}, modul = 'Oszczednosci',
+  odrzucone = 'Baza odrzuciła te wartości. Sprawdź kwoty i miesiące.', czesciowo = 'Część zmian jest już zapisana.' }) {
   const { addToast } = useToast();
   const [trwa, setTrwa] = useState(false);
   const [blad, setBlad] = useState(null);
@@ -21,9 +22,9 @@ export function useZapis({ onZamknij, onZmiana, bledy = {} }) {
   }, []);
 
   const powod = (err) => bledy[err?.code]
-    ?? (/^(22...|23514)$/.test(err?.code ?? '') ? 'Baza odrzuciła te wartości. Sprawdź kwoty i miesiące.' : null)
+    ?? (/^(22...|23514)$/.test(err?.code ?? '') ? odrzucone : null)
     ?? `${wynikNieznany(err) ? 'Nie wiadomo, czy zmiana dotarła.' : 'Nie udało się zapisać.'} ${radaPoBledzie(err)}`;
-  const opisBledu = (err) => `${powod(err)}${err?.czesciowo && !wynikNieznany(err) ? ' Część zmian jest już zapisana.' : ''}`;
+  const opisBledu = (err) => `${powod(err)}${err?.czesciowo && !wynikNieznany(err) ? ` ${czesciowo}` : ''}`;
 
   const wykonaj = async (operacja, potwierdzenie) => {
     const autor = biezacyUzytkownik(); // przed pierwszym await — wpis jest jego
@@ -32,7 +33,7 @@ export function useZapis({ onZamknij, onZmiana, bledy = {} }) {
     try {
       await operacja(autor);
     } catch (err) {
-      logger.warn('Oszczednosci', 'Nie udało się zapisać', err);
+      logger.warn(modul, 'Nie udało się zapisać', err);
       if (biezacyUzytkownik() !== autor) return; // komunikat zobaczyłby ktoś inny
       onZmiana();
       if (otwartyRef.current) {

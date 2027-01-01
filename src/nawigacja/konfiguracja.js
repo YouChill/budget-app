@@ -39,6 +39,13 @@ export const MODULY = [
       { id: 'prad-taryfy', etykieta: 'Taryfy i faktury', sciezka: '/prad/taryfy', offline: false, zPodsumowania: true },
     ],
   },
+  {
+    id: 'auto',
+    etykieta: 'Auto',
+    pozycje: [
+      { id: 'paliwo', etykieta: 'Paliwo', sciezka: '/auto/paliwo', offline: false },
+    ],
+  },
 ];
 
 export const USTAWIENIA = { id: 'ustawienia', etykieta: 'Ustawienia', sciezka: '/ustawienia', offline: false };

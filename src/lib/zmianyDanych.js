@@ -5,8 +5,8 @@
 export const TABELE = ['transakcje', 'kategorie', 'osoby', 'transakcje_dowody', 'budzety', 'zobowiazania'];
 // Bez zdarzeń na żywo: ogłasza je tylko odświeżenie wszystkiego, np. powrót do
 // aplikacji. `energia` dopisuje synchronizacja na Macu, a salda oszczędności
-// wpisuje się raz w miesiącu.
-export const WSZYSTKO = [...TABELE, 'energia', 'oszczednosci'];
+// i tankowania wpisuje się rzadko.
+export const WSZYSTKO = [...TABELE, 'energia', 'oszczednosci', 'paliwo'];
 
 const sluchacze = new Set();
 
