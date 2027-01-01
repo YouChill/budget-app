@@ -52,7 +52,7 @@ const EKRANY = [
   ['paliwo-wybor-wydatku', '/auto/paliwo', { akcja: async (s) => {
     await s.getByText('Tankowania bez wydatku (1)').click();
     await s.getByRole('button', { name: /^Wybierz wydatek/ }).click();
-    await s.getByRole('radio').first().check();
+    await s.getByRole('radio').nth(2).check();
   } }],
   ['paliwo-rozlacz', '/auto/paliwo', { szerokosci: [380], akcja: (s) => s.getByRole('button', { name: /^Połączony wydatek/ }).first().click() }],
   ['paliwo-auto', '/auto/paliwo', { szerokosci: [380], akcja: (s) => s.getByRole('button', { name: 'Edytuj: Auto miejskie' }).click() }],

@@ -1,4 +1,5 @@
 import { naGrosze } from '../../lib/odciski';
+import { formatCurrency } from '../../utils/calculations';
 
 // Łączenie tankowań z wydatkami (#290). Kaskada z lib/parowanie.js dotyczy wierszy wyciągu
 // i faktur, więc stąd bierzemy tylko jej zasadę: pewna jest para, w której obie strony mają
@@ -14,7 +15,8 @@ const nrDnia = (data) => Date.parse(`${data}T00:00:00Z`) / DZIEN;
 export const przesunDni = (data, ile) => new Date((nrDnia(data) + ile) * DZIEN).toISOString().slice(0, 10);
 
 /** Ta sama kwota co do grosza; przy rachunku podzielonym pasuje też kwota sprzed podziału. */
-const taSamaKwota = (t, w) => [w.kwota, w.kwota_pelna].some(k => k != null && naGrosze(k) === naGrosze(t.kwota_paragonu));
+const kwoty = (w) => [w.kwota, w.kwota_pelna].filter(k => k != null);
+const taSamaKwota = (t, w) => kwoty(w).some(k => naGrosze(k) === naGrosze(t.kwota_paragonu));
 const pasuje = (t, w) => {
   const dni = nrDnia(w.data) - nrDnia(t.data);
   return dni >= -OKNO.przed && dni <= OKNO.po && taSamaKwota(t, w);
@@ -44,11 +46,14 @@ export function doPolaczenia(tankowania, wydatki) {
   };
 }
 
+/** Kwota wydatku, a przy rachunku podzielonym także ta sprzed podziału. */
+export const kwotaWydatku = (w) => `${formatCurrency(w.kwota)}${w.kwota_pelna != null && w.kwota_pelna !== w.kwota ? ` (przed podziałem ${formatCurrency(w.kwota_pelna)})` : ''}`;
+
 export const naPaliwo = (w) => w.kategoria === 'Transport' && w.podkategoria === 'Paliwo';
 
 /** Wydatki do ręcznego wyboru: najpierw na paliwo, potem o najbliższej kwocie i dacie. */
 export function wedlugTrafnosci(wydatki, t) {
-  const roznicaKwot = (w) => (t.kwota_paragonu ? Math.abs(w.kwota - t.kwota_paragonu) : 0);
+  const roznicaKwot = (w) => (t.kwota_paragonu ? Math.min(...kwoty(w).map(k => Math.abs(naGrosze(k) - naGrosze(t.kwota_paragonu)))) : 0);
   const roznicaDni = (w) => Math.abs(nrDnia(w.data) - nrDnia(t.data));
   return [...wydatki].sort((a, b) => naPaliwo(b) - naPaliwo(a) || roznicaKwot(a) - roznicaKwot(b) || roznicaDni(a) - roznicaDni(b));
 }
@@ -58,5 +63,5 @@ export const BLEDY_LACZENIA = {
   23505: 'Ten wydatek jest już połączony z innym tankowaniem.',
   23503: 'Tego wydatku już nie ma. Mógł zostać usunięty na innym urządzeniu.',
   BRAK_WPISU: 'Tego tankowania już nie ma. Mogło zostać usunięte na innym urządzeniu.',
-  ZMIENIONY_OBOK: 'To tankowanie ma już inny wydatek, połączony na innym urządzeniu. Zamknij okno i sprawdź listę.',
+  ZMIENIONY_OBOK: 'To tankowanie ma już inny wydatek, połączony na innym urządzeniu. Sprawdź listę tankowań.',
 };

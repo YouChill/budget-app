@@ -80,7 +80,9 @@ export async function dodajTankowanie(id, pola, { wydatek = null, cofnijWydatek 
   if (wydatek) await zapiszWydatek(wydatek, autor);
   try {
     const household_id = await getHouseholdId(autor);
-    wynik(await tankowania().upsert({ ...pola, id, household_id, transakcja_id: wydatek?.id ?? null }, { onConflict: 'id' }).select('id'));
+    // Bez wydatku połączenia nie ruszamy: po poprzedniej próbie mogło je dodać inne urządzenie.
+    const polaczenie = wydatek || cofnijWydatek ? { transakcja_id: wydatek?.id ?? null } : {};
+    wynik(await tankowania().upsert({ ...pola, id, household_id, ...polaczenie }, { onConflict: 'id' }).select('id'));
   } catch (err) {
     throw wydatek ? Object.assign(err, { czesciowo: true }) : err;
   }

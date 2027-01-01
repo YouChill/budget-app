@@ -35,10 +35,11 @@ vi.mock('../../lib/supabase', async () => {
     for (const m of ['insert', 'upsert', 'update', 'delete']) q[m] = (...a) => { zapis = [m, ...a]; return q; };
     for (const m of ['select', 'order', 'range']) q[m] = () => q;
     q.single = () => { jeden = true; return q; };
-    q.is = (pole, w) => { filtry.push(x => x[pole] === w); return q; };
+    q.is = (pole, w) => { filtry.push(x => (x[pole] ?? null) === w); return q; };
     q.gte = (pole, w) => { filtry.push(x => x[pole] >= w); return q; };
     q.lte = (pole, w) => { filtry.push(x => x[pole] <= w); return q; };
-    q.eq = (pole, w) => { filtry.push(x => x[pole] === w); return q; };
+    // Jak w SQL: `= null` nie pasuje do niczego, do tego jest `is`.
+    q.eq = (pole, w) => { if (w === null) filtry.push(() => false); filtry.push(x => x[pole] === w); return q; };
     return q;
   }, getSession: async () => ({ data: { session: { user: { id: 'u1' } } }, error: null }) });
 });
@@ -86,7 +87,7 @@ describe('dodajTankowanie', () => {
 
   it('bez wydatku nie rusza wydatków', async () => {
     await api.dodajTankowanie('n', pola);
-    expect(nowe()).toEqual({ ...pola, id: 'n', household_id: 'h1', transakcja_id: null });
+    expect(nowe()).toEqual({ ...pola, id: 'n', household_id: 'h1' });
     expect(baza.zapisy).toEqual([`upsert ${T}`]);
   });
 
@@ -118,6 +119,13 @@ describe('dodajTankowanie', () => {
     await api.dodajTankowanie('n', pola, { cofnijWydatek: 'w' });
     expect(baza.tabele[W].map(w => w.id)).toEqual(['w0']);
     expect(nowe().transakcja_id).toBeNull();
+  });
+
+  it('ponowienie bez wydatku nie rozłącza tego, co w międzyczasie połączyło inne urządzenie', async () => {
+    await api.dodajTankowanie('n', pola);
+    await api.polaczZWydatkiem('n', 'w1');
+    await api.dodajTankowanie('n', { ...pola, litry: 41 });
+    expect(nowe()).toMatchObject({ litry: 41, transakcja_id: 'w1' });
   });
 
   it('rezygnacja: wydatek znika dopiero po odpięciu od tankowania', async () => {

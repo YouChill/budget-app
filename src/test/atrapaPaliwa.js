@@ -47,11 +47,12 @@ function zbuduj() {
 const wydatek = (id, data, kwota, komentarz = null, podkategoria = 'Paliwo') => ({
   id, data, kwota, kwota_pelna: null, typ: 'Wydatek', kategoria: podkategoria === 'Paliwo' ? 'Transport' : 'Jedzenie', podkategoria, osoba: 'Osoba A', komentarz,
 });
-/** Wydatki od najnowszych: połączone, jeden pasujący, jeden z zakupami na stacji, jeden bez tankowania. */
+/** Wydatki od najnowszych: połączone, jeden pasujący, jeden z zakupami na stacji, jeden bez tankowania i codzienne zakupy. */
 function wydatki(tankowania) {
   const przedostatnie = tankowania.at(-2);
   return [
     wydatek('w24', '2026-12-18', 168.4, 'Stacja paliw'), wydatek('w-inny', '2026-12-16', 126.5, 'Sklep', 'Zakupy domowe'),
+    ...Array.from({ length: 25 }, (_, i) => wydatek(`w-d${i}`, `2026-12-${10 + (i % 10)}`, 20 + 7 * i, `Sklep ${i + 1}`, 'Zakupy domowe')),
     wydatek('w22', '2026-12-03', przedostatnie.kwota_paragonu, 'Stacja paliw'), wydatek('w-bez', '2026-10-25', 80, 'Stacja przy autostradzie'),
     ...tankowania.filter(t => t.transakcja_id).map(t => wydatek(t.transakcja_id, t.data, t.wydatek_kwota)).toReversed(),
   ];

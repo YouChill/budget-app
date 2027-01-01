@@ -183,9 +183,7 @@ export default function Paliwo() {
                 <Uwaga>Koszt tego miesiąca może być niepełny: części tankowań nie ma jeszcze w wydatkach.</Uwaga>
               )}
               {(ciag.length > 0 || tankowania.length > 0) && <Kafelki miesiace={ciag} tankowania={tankowania} auta={auta} biezacy={biezacy} />}
-              {(laczenie.pary.length > 0 || laczenie.tankowania.length > 0 || laczenie.wydatki.length > 0) && (
-                <Laczenie {...laczenie} onWybierz={(t) => setOkno({ wydatekDla: t })} onZmiana={zapytanie.refresh} />
-              )}
+              <Laczenie {...laczenie} onWybierz={(t) => setOkno({ wydatekDla: t })} onZmiana={zapytanie.refresh} />
               {auta.length > 0 && <Tankowania tankowania={tankowania} auta={auta} onEdytuj={(t) => setOkno({ tankowanie: t })} onWydatek={(t) => setOkno({ wydatekDla: t })} />}
               {ciag.length > 0 && <Historia miesiace={ciag} />}
               {auta.length > 0 && <Auta auta={auta} tankowania={tankowania} dzis={dzis} onEdytuj={(a) => setOkno({ auto: a })} onDodaj={() => setOkno({ auto: null })} />}
@@ -193,7 +191,7 @@ export default function Paliwo() {
                 <FormularzTankowania {...wspolne} wpis={okno.tankowanie} auta={wybor(okno.tankowanie)} tankowania={tankowania} osoby={osoby} dzis={dzis} />
               )}
               {okno?.wydatekDla && (
-                <OknoWydatku {...wspolne} tankowanie={okno.wydatekDla} polaczone={new Set(tankowania.map(t => t.transakcja_id).filter(Boolean))} />
+                <OknoWydatku {...wspolne} tankowanie={okno.wydatekDla} zajete={new Set(tankowania.filter(t => t.id !== okno.wydatekDla.id).map(t => t.transakcja_id))} />
               )}
               {okno?.auto !== undefined && (
                 <FormularzAuta {...wspolne} auto={okno.auto} maTankowania={tankowania.some(t => t.auto_id === okno.auto?.id)}
