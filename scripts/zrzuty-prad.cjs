@@ -1,4 +1,4 @@
-// Zrzuty ekranów Pulpitu (#285), oszczędności (#292), paliwa (#289), gazu (#287) i modułu Prąd (#170) na zmyślonych danych, bez połączenia z jakąkolwiek bazą.
+// Zrzuty ekranów Pulpitu (#285), oszczędności (#292), paliwa (#289), gazu, wody i ścieków (#287, #298) i modułu Prąd (#170) na zmyślonych danych, bez połączenia z jakąkolwiek bazą.
 //
 //   node scripts/zrzuty-prad.cjs            → zrzuty-prad/*.png (katalog poza gitem)
 //   node scripts/zrzuty-prad.cjs energia    → tylko pliki z „energia" w nazwie
@@ -85,6 +85,13 @@ const EKRANY = [
     await s.getByRole('button', { name: 'Dodaj odczyt' }).click();
     await s.getByLabel(/^Stan licznika/).fill('12,5');
   } }],
+  ['woda', '/media/woda'],
+  ['woda-pusto', '/media/woda', { dane: 'pusto', szerokosci: [380] }],
+  ['woda-liczby', '/media/woda', { szerokosci: [380], akcja: (s) => s.getByText('Pokaż liczby').click() }],
+  ['woda-nowa-faktura', '/media/woda', { szerokosci: [380], akcja: async (s) => {
+    await s.getByRole('button', { name: 'Dodaj fakturę' }).click();
+    await s.getByLabel('Za co').selectOption('scieki');
+  } }],
   ['rok', '/wydatki/rok/2026', { szerokosci: [1280] }],
   ['energia', '/prad/podsumowanie'],
   ['energia-po-zwrocie', '/prad/podsumowanie', { dane: 'po-zwrocie' }],
@@ -155,7 +162,10 @@ const odpowiedz = (energia, oszczednosci, paliwo, media) => async (route) => {
   }
   if (zadanie.method() !== 'OPTIONS' && ['pojazdy', 'media'].includes(profil)) {
     if (!energia) return route.fulfill({ status: 500, headers: naglowki, body: '{"message":"atrapa: błąd"}' });
-    const wiersze = (profil === 'media' ? media : paliwo)[adres.pathname.split('/').pop()] ?? [];
+    const tabela = adres.pathname.split('/').pop();
+    const rodzaje = adres.searchParams.get('rodzaj') ?? adres.searchParams.get('licznik'); // in.(woda,scieki)
+    const wiersze = profil === 'pojazdy' ? paliwo[tabela] ?? []
+      : media.flatMap(m => m[tabela] ?? []).filter(w => !rodzaje || rodzaje.slice(4, -1).split(',').includes(w.rodzaj ?? w.licznik));
     return route.fulfill({ status: 200, headers: { ...naglowki, 'content-range': `0-${wiersze.length}/${wiersze.length}` }, body: JSON.stringify(wiersze) });
   }
   if (zadanie.method() !== 'OPTIONS' && profil === 'budzet') {
@@ -177,7 +187,7 @@ async function zrzut(przegladarka, port, { atrapa, atrapaOszczednosci, atrapaPal
     serviceWorkers: 'block', reducedMotion: 'reduce',
   });
   try {
-    await kontekst.route('**/*', odpowiedz(dane === 'blad' ? null : atrapa.odpowiedziBazy(['braki', 'same-wydatki'].includes(dane) ? 'dane' : dane), atrapaOszczednosci.oszczednosciZBazy(dane), atrapaPaliwa.paliwoZBazy(dane), atrapaMediow.mediaZBazy(dane)));
+    await kontekst.route('**/*', odpowiedz(dane === 'blad' ? null : atrapa.odpowiedziBazy(['braki', 'same-wydatki'].includes(dane) ? 'dane' : dane), atrapaOszczednosci.oszczednosciZBazy(dane), atrapaPaliwa.paliwoZBazy(dane), [atrapaMediow.mediaZBazy(dane), atrapaMediow.wodaZBazy(dane)]));
     await kontekst.addInitScript((s) => localStorage.setItem('sb-przyklad-auth-token', JSON.stringify(s)), sesja());
     const strona = await kontekst.newPage();
     await strona.clock.setFixedTime(new Date(`${atrapa.DZIS}T12:00:00+01:00`));

@@ -44,6 +44,7 @@ export const MODULY = [
     etykieta: 'Media',
     pozycje: [
       { id: 'gaz', etykieta: 'Gaz', sciezka: '/media/gaz', offline: false },
+      { id: 'woda', etykieta: 'Woda i ścieki', sciezka: '/media/woda', offline: false },
     ],
   },
   {

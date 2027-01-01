@@ -73,6 +73,8 @@ beforeEach(() => {
 it('odczyt: wybrane rodzaje z własnego gospodarstwa; błąd każdej części wychodzi na zewnątrz', async () => {
   const d = await api.getMedia(['gaz']);
   expect([d.faktury.map(f => f.id), d.odczyty.map(o => o.id), d.zuzycie.length, d.koszty.length, d.osoby, d.sprzedawcy]).toEqual([['f'], ['o'], 1, 1, ['A'], ['gazownia']]);
+  baza.tabele[F][0].kontrahent = 'z faktury';
+  expect((await api.getMedia(['gaz'])).sprzedawcy).toEqual(['z faktury', 'gazownia']);
   for (const tabela of [F, 'media.odczyty', 'media.v_zuzycie_miesieczne', 'media.v_koszty_miesieczne', 'budzet.osoby', 'budzet.kontrahenci_aliasy']) {
     baza.blad = (t) => t === tabela && { message: 'awaria', code: 'X' };
     await expect(api.getMedia(['gaz'])).rejects.toMatchObject({ message: 'awaria' });

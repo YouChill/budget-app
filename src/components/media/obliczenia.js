@@ -37,30 +37,59 @@ export const rokObokRoku = (miesiace, rok, pole) => Array.from({ length: 12 }, (
   return {
     miesiac: kluczMiesiaca(rok, i + 1),
     zuzycie: teraz?.[pole] ?? null, pelny: teraz?.pelny ?? false, szacowany: teraz?.szacowany ?? false, koszt: teraz?.koszt ?? null,
-    zuzyciePrzed: przed?.[pole] ?? null, pelnyPrzed: przed?.pelny ?? false, kosztPrzed: przed?.koszt ?? null,
+    zuzyciePrzed: przed?.[pole] ?? null, pelnyPrzed: przed?.pelny ?? false, szacowanyPrzed: przed?.szacowany ?? false, kosztPrzed: przed?.koszt ?? null,
   };
 });
 
 const suma = (lista, pole) => Math.round(lista.reduce((s, x) => s + x[pole], 0) * 1000) / 1000;
 /**
  * Suma roku i porównanie z poprzednim; null, gdy nie ma czego sumować. Porównujemy tylko miesiące
- * znane w obu latach: `wspolne` to ich suma w tym roku, `przed` w poprzednim.
+ * znane w obu latach: `wspolne` to ich suma w tym roku, `przed` w poprzednim. `niepelny(w)`: w którymś z lat
+ * czegoś w tym miesiącu brakuje; procent porównywałby wtedy różne rzeczy, więc go nie ma.
  */
-function porownanie(wiersze, pole, znany, znanyPrzed) {
+function porownanie(wiersze, pole, znany, znanyPrzed, niepelny = () => false) {
   const obecne = wiersze.filter(znany);
   if (!obecne.length) return null;
   const wspolne = obecne.filter(znanyPrzed);
   const [razem, teraz, przed] = [suma(obecne, pole), suma(wspolne, pole), suma(wspolne, `${pole}Przed`)];
   return {
     razem, miesiecy: obecne.length, szacowane: obecne.some(w => w.szacowany), wszystkie: wspolne.length === obecne.length, wspolne: teraz,
-    przed: wspolne.length ? przed : null, zmiana: przed > 0 ? (teraz / przed - 1) * 100 : null,
+    przed: wspolne.length ? przed : null, zmiana: przed > 0 && !wspolne.some(niepelny) ? (teraz / przed - 1) * 100 : null,
   };
 }
 export const porownanieZuzycia = (wiersze) =>
   porownanie(wiersze, 'zuzycie', w => w.pelny && w.zuzycie !== null, w => w.pelnyPrzed && w.zuzyciePrzed !== null);
 /** Koszt bieżącego miesiąca może jeszcze urosnąć, więc porównujemy tylko zakończone. */
-export const porownanieKosztu = (wiersze, biezacy) =>
-  porownanie(wiersze, 'koszt', w => w.koszt !== null && w.miesiac < biezacy, w => w.kosztPrzed !== null);
+export const porownanieKosztu = (wiersze, biezacy, niepelny) =>
+  porownanie(wiersze, 'koszt', w => w.koszt !== null && w.miesiac < biezacy, w => w.kosztPrzed !== null, niepelny);
+
+/** Co jest nie tak ze zużyciem miesiąca z rokObokRoku; pusty tekst, gdy jest pewne albo go nie ma. */
+export const opisStanu = (w) => (w.zuzycie === null ? '' : !w.pelny ? 'niepełny' : w.szacowany ? 'szacowany' : '');
+
+/** To samo dla tego miesiąca rok wcześniej. */
+export const opisStanuPrzed = (w) => opisStanu({ zuzycie: w.zuzyciePrzed, pelny: w.pelnyPrzed, szacowany: w.szacowanyPrzed });
+
+/** To samo dla miesiąca z polaczMiesiace. */
+export const stanMiesiaca = (m) => (m ? opisStanu({ ...m, zuzycie: m.zuzycie_m3 ?? m.zuzycie_kwh }) : '');
+
+/** Miesiące kilku rodzajów razem: { koszt, czekaja_na_bank, koszty: { rodzaj: kwota } }, po kolei. `wedlugRodzaju`: { rodzaj: Map }. */
+export function razem(wedlugRodzaju) {
+  const pary = Object.entries(wedlugRodzaju);
+  const miesiace = [...new Set(pary.flatMap(([, mapa]) => [...mapa.keys()]))].sort();
+  return new Map(miesiace.map(miesiac => {
+    const koszty = Object.fromEntries(pary.map(([rodzaj, mapa]) => [rodzaj, mapa.get(miesiac)?.koszt ?? null]));
+    const znane = Object.values(koszty).filter(k => k !== null);
+    return [miesiac, {
+      miesiac, koszty, koszt: znane.length ? suma(znane.map(k => ({ k })), 'k') : null,
+      czekaja_na_bank: pary.reduce((s, [, mapa]) => s + (mapa.get(miesiac)?.czekaja_na_bank ?? 0), 0),
+    }];
+  }));
+}
+/** Woda i ścieki to osobne rachunki: miesiąc z jednym z nich nie jest kompletny. `m` z razem(). */
+export const brakRachunku = (m) => {
+  const { woda, scieki } = m?.koszty ?? {};
+  return woda && !scieki ? 'bez ścieków' : scieki && !woda ? 'bez wody' : '';
+};
 
 /** Ostatni miesiąc z danymi z każdego dnia i jego zużycie rok wcześniej; null, gdy takiego nie ma. */
 export function ostatniPelny(miesiace, pole) {
