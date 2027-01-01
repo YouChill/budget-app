@@ -154,7 +154,8 @@ export default function Paliwo() {
           const ciag = ciagMiesiecy(miesiace, biezacy);
           const doWyboru = aktywne(auta, dzis);
           // Ostatnio tankowane auto jest domyślne.
-          const ostatnie = tankowania.find(t => doWyboru.some(a => a.id === t.auto_id))?.auto_id;
+          const ostatnie = tankowania.filter(t => doWyboru.some(a => a.id === t.auto_id))
+            .reduce((n, t) => (!n || t.data > n.data || (t.data === n.data && t.created_at > n.created_at) ? t : n), null)?.auto_id;
           const wybor = (t) => (t ? auta.filter(a => a.id === t.auto_id || doWyboru.includes(a))
             : [...doWyboru].sort((a, b) => (b.id === ostatnie) - (a.id === ostatnie)));
           const wspolne = { onZamknij: zamknij, onZmiana: zapytanie.refresh };

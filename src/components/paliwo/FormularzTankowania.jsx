@@ -50,7 +50,7 @@ export default function FormularzTankowania({ wpis, auta, tankowania, osoby, dzi
   const wysylaRef = useRef(false);
   const zamknij = () => {
     // W trakcie zapisu o wyniku powie jego własny komunikat.
-    if (moglZostacRef.current && !wysylaRef.current) addToast(PO_ZAMKNIECIU[moglZostacRef.current], 'info');
+    if (moglZostacRef.current && !wysylaRef.current) addToast(PO_ZAMKNIECIU[moglZostacRef.current], 'error'); // widać dłużej niż 'info'
     onZamknij();
   };
   const zapis = useZapis({
@@ -115,8 +115,8 @@ export default function FormularzTankowania({ wpis, auta, tankowania, osoby, dzi
         } catch (err) {
           if (err.czesciowo) moglZostacRef.current = 'wydatek';
           else if (wynikNieznany(err)) {
-            if (cofnijWydatek) moglZostacRef.current = 'oba';
-            else moglZostacRef.current ??= wydatek ? 'oba' : 'tankowanie';
+            if (cofnijWydatek || (wydatek && moglZostacRef.current !== 'wydatek')) moglZostacRef.current = 'oba';
+            else moglZostacRef.current ??= 'tankowanie';
           }
           throw err;
         } finally {

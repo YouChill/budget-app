@@ -190,6 +190,13 @@ describe('tankowanie', () => {
     expect([...pole.options].map(o => o.text)).toEqual(['Auto A', 'Auto B']);
   });
 
+  it('dwa auta tego samego dnia: domyślne to zapisane później', async () => {
+    const wpis = (auto_id, created_at) => ({ ...t(auto_id, '2026-12-10', 10, 1000), auto_id, created_at });
+    ustaw({ auta: [A, auto('b', 'Auto B')], tankowania: [wpis('b', '1'), wpis('a', '2')] });
+    await nowe();
+    expect(okno().getByLabelText('Auto')).toHaveValue('a');
+  });
+
   it('błędne pola nie wychodzą, nietypowe tylko ostrzegają', async () => {
     await nowe();
     await zapisz();
@@ -252,6 +259,18 @@ describe('tankowanie', () => {
     await user.click(okno().getByRole('button', { name: 'Anuluj' }));
     await zamkniete();
     expect(screen.getByText(poZamknieciu)).toBeInTheDocument();
+  });
+
+  it('zerwana próba bez wydatku, potem z wydatkiem: powiadomienie wspomina o wydatku', async () => {
+    await nowe();
+    await wpisz('Litry', '40');
+    api.dodajTankowanie.mockRejectedValueOnce(zerwane());
+    await zapisz();
+    await okno().findByRole('alert');
+    await zWydatkiemDo(zerwane());
+    await okno().findByRole('alert');
+    await user.click(okno().getByRole('button', { name: 'Anuluj' }));
+    expect(await screen.findByText(/^Nie wiadomo, czy wydatek i tankowanie się zapisały/)).toBeInTheDocument();
   });
 
   it('okno zamknięte przez „wstecz” w trakcie: komunikat nie obiecuje ponowienia', async () => {
