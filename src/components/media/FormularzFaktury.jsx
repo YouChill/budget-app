@@ -25,7 +25,7 @@ const BLEDY = {
   MD002: 'Ta faktura ma już wydatek, więc nowego nie dodano.',
   MD003: 'Wydatek potwierdził już bank. Zamknij okno i otwórz fakturę z listy jeszcze raz.',
   MD004: 'Ta faktura ma już inny wydatek, zapisany wcześniej albo na innym urządzeniu. Zamknij okno i sprawdź listę. Jeśli tamten wydatek jest zbędny, usuń fakturę razem z nim i dodaj ją jeszcze raz.',
-  MD005: 'Ten wydatek należy już do innej faktury. Kliknij „Wróć” i zapisz jeszcze raz.',
+  MD005: 'Ten wydatek należy już do innej faktury. Kliknij „Wróć”, sprawdź numer i zapisz jeszcze raz.',
 };
 // Przy edycji faktury, która ma wydatek, nie ma czego wybierać: musi najpierw oddać swój.
 const MD002_Z_WYDATKIEM = 'Faktura o tym numerze od tego sprzedawcy ma już osobny wydatek. Popraw numer albo najpierw odłącz wydatek od tej faktury.';
@@ -37,13 +37,15 @@ const DATY = { okres_od: 'Okres od', okres_do: 'Okres do', data_wystawienia: 'Da
 const wybierz = (rekord, pola) => Object.fromEntries(pola.map(p => [p, rekord[p]]));
 
 /** Wydatki, które mogą być już tym rachunkiem, albo nowy. */
-function WyborWydatku({ kandydaci, tylkoTen, wybor, onWybierz, kwotaFaktury, udzial }) {
+function WyborWydatku({ kandydaci, tylkoTen, wybor, onWybierz, kwotaFaktury, udzial, rodzaj, rodzaje }) {
   const naglowekRef = useRef(null);
   useEffect(() => naglowekRef.current?.focus(), []);
   const wybrany = kandydaci.find(k => k.id === wybor);
   const powinno = udzialWGroszach(naGrosze(kwotaFaktury), udzial) / 100;
   // Wydatek już podzielony, a udziału nie wpisano: rachunek jest ten sam.
   const inny = wybrany && wybrany.kwota !== powinno && (udzial !== null || wybrany.kwota_pelna !== kwotaFaktury);
+  // Rachunek za ścieki bywa wpisany jako „Woda” i odwrotnie.
+  const innaKategoria = wybrany && wybrany.podkategoria !== rodzaje[rodzaj] && Object.values(rodzaje).includes(wybrany.podkategoria);
   const opcja = (id, tresc) => (
     <label key={id} className="flex items-start gap-3 min-h-11 py-2 text-sm">
       <input type="radio" name="wydatek" checked={wybor === id} onChange={() => onWybierz(id)} className="mt-0.5 h-5 w-5 shrink-0 accent-indigo-600" />
@@ -68,6 +70,11 @@ function WyborWydatku({ kandydaci, tylkoTen, wybor, onWybierz, kwotaFaktury, udz
         )))}
         {!tylkoTen && opcja('nowy', <span className="text-gray-800">Żaden z nich, dodaj nowy wydatek</span>)}
       </fieldset>
+      {innaKategoria && (
+        <p role="status" className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800">
+          Ten wydatek ma podkategorię „{wybrany.podkategoria}”. Tutaj policzymy go jako „{rodzaje[rodzaj]}”, a w Miesiącu i Roku zostanie tam, gdzie jest.
+        </p>
+      )}
       {inny && (
         <p role="status" className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800">
           Wydatek zostaje bez zmian: {formatCurrency(wybrany.kwota)}, a {udzial ? 'nasz udział w fakturze to' : 'na fakturze jest'} {formatCurrency(powinno)}.
@@ -120,8 +127,10 @@ export default function FormularzFaktury({ rodzaje, wpis, faktury, osoby, sprzed
   const [pyta, setPyta] = useState(null); // 'usun' | 'rozlacz'
   const [usunWydatek, setUsunWydatek] = useState(false);
   const [noweId] = useState(() => ({ faktura: crypto.randomUUID(), wydatek: crypto.randomUUID() }));
-  const nowyRef = useRef(false); // w poprzedniej próbie wybrano „Żaden z nich”
-  const wybranyRef = useRef(null); // wydatek wskazany w poprzedniej próbie: jeśli dotarła, wśród pasujących już go nie ma
+  // Poprzedni wybór: { kandydat (null = „Żaden z nich”), rachunek }. Wskazany wydatek zostaje na liście, bo jeśli
+  // tamta próba dotarła, baza już go nie proponuje. Zaznaczamy go z góry tylko dla tego samego rachunku.
+  const poprzedniRef = useRef(null);
+  const dotknieteRef = useRef(new Set()); // pola zmienione ręcznie
   const zWydatkiemRef = useRef(false); // próba o nieznanym wyniku mogła zapisać wydatek
   const otwartyRef = useRef(true);
   useEffect(() => {
@@ -130,14 +139,17 @@ export default function FormularzFaktury({ rodzaje, wpis, faktury, osoby, sprzed
   }, []);
   const bylaProbaRef = useRef(false);
   const ramkaRef = useRef(null);
-  const ustaw = (nazwa) => (w) => setPola(p => ({ ...p, [nazwa]: w }));
+  const ustaw = (nazwa) => (w) => {
+    dotknieteRef.current.add(nazwa);
+    setPola(p => ({ ...p, [nazwa]: w }));
+  };
   const pole = polaZe(pola, ustaw);
   const { rodzaj } = pola;
   // Podpowiedź poprzedniego rodzaju zamieniamy, a to, co wpisano ręcznie, zostaje.
-  const zmienRodzaj = (nowy) => setPola(p => {
-    const [stara, nowa] = [podpowiedz(p.rodzaj), podpowiedz(nowy)];
-    return { ...p, rodzaj: nowy, ...Object.fromEntries(Object.keys(nowa).filter(n => p[n] === stara[n]).map(n => [n, nowa[n]])) };
-  });
+  const zmienRodzaj = (nowy) => {
+    const nietkniete = Object.entries(podpowiedz(nowy)).filter(([n]) => !dotknieteRef.current.has(n));
+    setPola(p => ({ ...p, rodzaj: nowy, ...Object.fromEntries(nietkniete) }));
+  };
 
   const wartosci = (z) => ({
     typ: z.typ, numer: z.numer.trim() || null, okres_od: z.okres_od || null, okres_do: z.okres_do || null,
@@ -179,7 +191,7 @@ export default function FormularzFaktury({ rodzaje, wpis, faktury, osoby, sprzed
         nieznanyRef.current = true;
         zWydatkiemRef.current ||= zWydatkiem;
       }
-      if (['23503', 'MD005'].includes(err.code)) wybranyRef.current = null; // tego wydatku nie da się już wskazać
+      if (['23503', 'MD005'].includes(err.code)) poprzedniRef.current = null; // tego wydatku nie da się już wskazać
       if (err.code === 'MD002' && err.details && !maWydatek) {
         const jego = await api.getWydatek(err.details).catch(() => []);
         if (jego.length) {
@@ -214,11 +226,18 @@ export default function FormularzFaktury({ rodzaje, wpis, faktury, osoby, sprzed
     return wyslij((autor) => api.zmienFakture(wpis.id, zmiany, { zmianyWydatku, wybor: decyzja }, autor), 'Zmiany zapisane', Boolean(decyzja));
   };
 
+  /** Pasujące wydatki; z innego rodzaju z tego ekranu dopiero na końcu i z `innyRodzaj`. */
+  const szukajWydatkow = async () => {
+    const listy = await Promise.all([rodzaj, ...Object.keys(rodzaje).filter(r => r !== rodzaj)].map(r => api.kandydaciWydatku({ ...w, rodzaj: r })));
+    const znane = new Set();
+    return listy.flatMap((lista, i) => lista.map(k => (i ? { ...k, innyRodzaj: true } : k))).filter(k => !znane.has(k.id) && znane.add(k.id));
+  };
+
   const zapisz = async () => {
+    const rachunek = JSON.stringify([rodzaj, w.kwota_pelna, w.udzial, w.numer, w.data_wystawienia, w.termin]);
     if (kandydaci) {
       if (!wybor) return zapis.setBlad('Wybierz wydatek albo „Żaden z nich”.');
-      wybranyRef.current = kandydaci.find(k => k.id === wybor) ?? null;
-      nowyRef.current = wybor === 'nowy';
+      poprzedniRef.current = { kandydat: kandydaci.find(k => k.id === wybor) ?? null, rachunek };
       return wyslijZapis(wybor === 'nowy' ? { tryb: 'nowy', id: noweId.wydatek } : { tryb: 'istniejacy', id: wybor });
     }
     const blad = problem();
@@ -230,13 +249,15 @@ export default function FormularzFaktury({ rodzaje, wpis, faktury, osoby, sprzed
     // Okno zamknięte albo konto zmienione w trakcie szukania: z zapisu zrezygnowano.
     const nieaktualne = () => !otwartyRef.current || biezacyUzytkownik() !== autor;
     try {
-      const pasujace = await api.kandydaciWydatku({ ...w, rodzaj });
+      const pasujace = await szukajWydatkow();
       if (nieaktualne()) return;
-      const poprzedni = wybranyRef.current;
-      const lista = poprzedni && !pasujace.some(k => k.id === poprzedni.id) ? [poprzedni, ...pasujace] : pasujace;
+      const poprzedni = poprzedniRef.current;
+      const wskazany = poprzedni?.kandydat;
+      const lista = wskazany && !pasujace.some(k => k.id === wskazany.id) ? [wskazany, ...pasujace] : pasujace;
       if (lista.length) {
         setKandydaci(lista);
-        setWybor(poprzedni?.id ?? (nowyRef.current ? 'nowy' : lista.length === 1 ? lista[0].id : null));
+        if (poprzedni) setWybor(poprzedni.rachunek === rachunek ? wskazany?.id ?? 'nowy' : null);
+        else setWybor(lista.length === 1 && !lista[0].innyRodzaj ? lista[0].id : null);
         return;
       }
     } catch (err) {
@@ -260,7 +281,7 @@ export default function FormularzFaktury({ rodzaje, wpis, faktury, osoby, sprzed
     return (
       <Okno tytul="Czy ten rachunek jest już w wydatkach?" zapis={stanOkna} onSubmit={zapisz} onAnuluj={zamknij}
         akcja={<button type="button" disabled={stanOkna.trwa} onClick={wroc} className="min-h-11 px-2 text-sm font-medium text-indigo-700 hover:underline disabled:opacity-50">Wróć</button>}>
-        <WyborWydatku kandydaci={kandydaci} tylkoTen={tylkoTen} wybor={wybor} onWybierz={setWybor} kwotaFaktury={w.kwota_pelna} udzial={w.udzial} />
+        <WyborWydatku kandydaci={kandydaci} tylkoTen={tylkoTen} wybor={wybor} onWybierz={setWybor} kwotaFaktury={w.kwota_pelna} udzial={w.udzial} rodzaj={rodzaj} rodzaje={rodzaje} />
       </Okno>
     );
   }

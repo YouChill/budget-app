@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { dzis as dzisiaj } from '../../services/energia';
-import { formatCurrency } from '../../utils/calculations';
+import { formatCurrency, roundTo2 } from '../../utils/calculations';
 import Button from '../Button';
 import { miesiacDaty, przesun } from '../oszczednosci/obliczenia';
 import { liczba, miesiacRok } from '../prad/format';
@@ -41,7 +41,7 @@ function Kafelki({ woda, scieki, lacznie, faktury, biezacy }) {
       <Kafelek tytul="Koszt w tym miesiącu" wartosc={formatCurrency(obecny?.koszt ?? 0)}
         opis={[rozbicie(obecny), obecny?.czekaja_na_bank > 0 && 'czeka na potwierdzenie z banku'].filter(Boolean).join(', ')
           || (poprzedni?.koszt != null ? [`${miesiacRok(poprzedni.miesiac)}: ${formatCurrency(poprzedni.koszt)}`, brakRachunku(poprzedni)].filter(Boolean).join(', ') : 'z wydatków na wodę i ścieki')} />
-      <Kafelek tytul={obie ? 'Cena 1 m³ razem' : cenaSciekow !== null ? 'Cena 1 m³ ścieków' : 'Cena 1 m³ wody'} wartosc={obie ? zlZaM3(cenaWody + cenaSciekow) : cenaWody ?? cenaSciekow !== null ? zlZaM3(cenaWody ?? cenaSciekow) : '—'}
+      <Kafelek tytul={obie ? 'Cena 1 m³ razem' : cenaSciekow !== null ? 'Cena 1 m³ ścieków' : 'Cena 1 m³ wody'} wartosc={obie ? zlZaM3(roundTo2(cenaWody) + roundTo2(cenaSciekow)) : cenaWody ?? cenaSciekow !== null ? zlZaM3(cenaWody ?? cenaSciekow) : '—'}
         opis={obie ? `woda ${zlZaM3(cenaWody)}, ścieki ${zlZaM3(cenaSciekow)}` : cenaWody !== null ? 'nie ma jeszcze ceny ścieków' : cenaSciekow !== null ? 'nie ma jeszcze ceny wody' : 'potrzebne rozliczenie z m³ i kwotą'} />
     </div>
   );
