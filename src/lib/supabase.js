@@ -26,4 +26,5 @@ przygotujStart(supabase.auth);
 export const db = {
   budzet: supabase.schema('budzet'),
   energia: supabase.schema('energia'),
+  pojazdy: supabase.schema('pojazdy'),
 };

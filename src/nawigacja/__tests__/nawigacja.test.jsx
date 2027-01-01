@@ -64,7 +64,7 @@ describe('PasekBoczny', () => {
     renderuj(Zwijany, { aktywnaId: 'budzety' });
     expect(nav().getAllByRole('link').map(l => l.getAttribute('aria-label'))).toEqual([
       'Pulpit', 'Miesiąc', 'Rok', 'Do rozliczenia (5)', 'Budżety', 'Oszczędności', 'Import CSV',
-      'Podsumowanie', 'Wydajność', 'Zużycie', 'Pompa ciepła', 'Dziennik ustawień', 'Taryfy i faktury', 'Ustawienia',
+      'Podsumowanie', 'Wydajność', 'Zużycie', 'Pompa ciepła', 'Dziennik ustawień', 'Taryfy i faktury', 'Paliwo', 'Ustawienia',
     ]);
     expect(nav().getAllByRole('link', { current: 'page' })).toEqual([nav().getByRole('link', { name: 'Budżety' })]);
   });
@@ -125,7 +125,7 @@ describe('PasekBoczny', () => {
 
   it('offline: wyszarzone pozycje bez adresu i licznika', () => {
     renderuj(Zwijany, { isOffline: true });
-    for (const nazwa of ['Do rozliczenia', 'Budżety', 'Oszczędności', 'Import CSV', 'Podsumowanie', 'Wydajność', 'Zużycie', 'Ustawienia']) {
+    for (const nazwa of ['Do rozliczenia', 'Budżety', 'Oszczędności', 'Import CSV', 'Podsumowanie', 'Wydajność', 'Zużycie', 'Paliwo', 'Ustawienia']) {
       const link = nav().getByRole('link', { name: `${nazwa} — niedostępne offline` });
       expect(link).toHaveAttribute('aria-disabled', 'true');
       expect(link).not.toHaveAttribute('href');
@@ -151,7 +151,7 @@ describe('PasekDolny', () => {
     const wiecej = nav().getByRole('button', { name: 'Więcej (do rozliczenia: 5)' });
     expect(wiecej).toHaveTextContent('5');
     await userEvent.click(wiecej);
-    expect(nazwy(within(screen.getByRole('dialog')))).toEqual(['Do rozliczenia (5)', 'Budżety', 'Oszczędności', 'Import CSV', 'Wydajność', 'Ustawienia']);
+    expect(nazwy(within(screen.getByRole('dialog')))).toEqual(['Do rozliczenia (5)', 'Budżety', 'Oszczędności', 'Import CSV', 'Wydajność', 'Paliwo', 'Ustawienia']);
   });
 
   it('offline: skróty bez sieci wyszarzone, bez licznika', () => {
@@ -184,7 +184,7 @@ describe('PasekDolny', () => {
     await user.click(screen.getByRole('button', { name: /^Więcej/ }));
     const menu = within(screen.getByRole('dialog'));
     await user.click(menu.getByRole('button', { name: 'Finanse' }));
-    expect(nazwy(menu)).toEqual(['Wydajność', 'Ustawienia']);
+    expect(nazwy(menu)).toEqual(['Wydajność', 'Paliwo', 'Ustawienia']);
   });
 
   it('wybór pozycji zamyka menu i zmienia widok', async () => {
