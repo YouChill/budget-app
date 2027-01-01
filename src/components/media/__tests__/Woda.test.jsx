@@ -112,7 +112,7 @@ describe('niepełne miesiące w przeszłości', () => {
     ustaw({ faktury: [], odczyty: [], zuzycie: [], koszty: [w('2025-10-01', 50), w('2025-11-01', 50), s('2026-10-01', 80), w('2026-10-01', 50), s('2026-11-01', 80), w('2026-11-01', 50)].sort((a, b) => a.miesiac.localeCompare(b.miesiac)) });
     renderuj();
     const t = await karta();
-    expect(t).toMatch(/Koszt do końca poprzedniego miesiąca: 260,00 zł \(niektóre miesiące są niepełne\)\. W miesiącach znanych w obu latach: 260,00 zł, a w 2025 100,00 zł\./);
+    expect(t).toMatch(/Koszt do końca poprzedniego miesiąca: 260,00 zł \(w 2025 niektóre miesiące są niepełne\)\. W miesiącach znanych w obu latach: 260,00 zł, a w 2025 100,00 zł\./);
     expect(t).not.toMatch(/%/);
     expect(t).toMatch(/niepełny koszt/);
   });
@@ -133,6 +133,13 @@ describe('niepełne miesiące w przeszłości', () => {
     const t = await karta();
     expect(t).toMatch(/\(\+20%\)/);
     expect(t).not.toMatch(/niepełn/);
+  });
+
+  it('szacowane zużycie poprzedniego roku jest w legendzie', async () => {
+    const z = (miesiac, szacowany) => ({ rodzaj: 'woda', miesiac, zuzycie_m3: 8, zuzycie_kwh: null, pelny: true, szacowany });
+    ustaw({ faktury: [], odczyty: [], koszty: [], zuzycie: [z('2025-11-01', true), z('2026-11-01', false)] });
+    renderuj();
+    expect(await karta()).toMatch(/szacowane albo niepełne/);
   });
 
   it('stan zużycia stoi przy właściwym rodzaju; kafelek i cena faktury', async () => {
@@ -177,6 +184,7 @@ describe('faktura', () => {
     await klik('Zapisz');
     const radio = await okno().findByRole('radio', { name: /10\.12\.2026/ });
     expect(radio).not.toBeChecked();
+    expect(okno().getByText(/Połącz tylko wtedy, gdy to na pewno ten rachunek/)).toBeInTheDocument();
     expect(api.dodajFakture).not.toHaveBeenCalled();
     await user.click(radio);
     expect(okno().getByText(/ma podkategorię „Woda”\. Tutaj policzymy go jako „Ścieki”/)).toBeInTheDocument();

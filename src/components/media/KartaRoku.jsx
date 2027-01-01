@@ -65,6 +65,7 @@ export default function KartaRoku({ serie, koszt, kolumny, dopisek = () => '', b
   const koszty = rokObokRoku(koszt.miesiace, rok, 'koszt');
   const brak = (w) => (w.koszt ? koszt.brak(koszt.miesiace.get(w.miesiac)) : '');
   const brakPrzed = (w) => (w.kosztPrzed ? koszt.brak(koszt.miesiace.get(przesun(w.miesiac, -12))) : '');
+  const wSumie = koszty.filter(w => w.koszt !== null && w.miesiac < biezacy);
   const niepelny = (w) => Boolean(brak(w) || brakPrzed(w));
   const sumaKosztu = porownanieKosztu(koszty, biezacy, niepelny);
   return (
@@ -77,7 +78,7 @@ export default function KartaRoku({ serie, koszt, kolumny, dopisek = () => '', b
             return <Wiersz key={s.nazwa} nazwa={s.nazwa} p={p} rok={rok} format={s.format} dopiski={[p?.miesiecy < 12 && `pełne miesiące: ${p.miesiecy}`, p?.szacowane && 'częściowo szacowane']} />;
           })}
           <Wiersz nazwa={rok === obecny ? 'Koszt do końca poprzedniego miesiąca' : 'Koszt'} p={sumaKosztu} rok={rok} format={formatCurrency}
-            dopiski={[koszty.some(w => w.koszt !== null && w.miesiac < biezacy && niepelny(w)) && 'niektóre miesiące są niepełne']} />
+            dopiski={[wSumie.some(brak) && 'niektóre miesiące są niepełne', wSumie.some(brakPrzed) && `w ${rok - 1} niektóre miesiące są niepełne`]} />
         </div>
         {lataSerii.filter(s => s.wiersze.some(w => w.zuzycie !== null || w.zuzyciePrzed !== null)).map(s => (
           <WykresRoku key={s.nazwa} legenda={s.legenda} opis={s.opis} wiersze={s.wiersze} pole="zuzycie" kolor={s.kolor} rok={rok} maPrzed={maPrzed} format={s.format}

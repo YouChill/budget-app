@@ -55,7 +55,9 @@ function WyborWydatku({ kandydaci, tylkoTen, wybor, onWybierz, kwotaFaktury, udz
   return (
     <div className="space-y-3">
       <p ref={naglowekRef} tabIndex={-1} className="text-sm text-gray-600 outline-none">
-        {tylkoTen ? 'Faktura o tym numerze od tego sprzedawcy ma już wydatek. Połącz je albo wróć i popraw numer.' : kandydaci.length > 1 ? 'Te wydatki pasują do faktury. Jeśli któryś jest za nią, połącz je, żeby rachunek nie liczył się dwa razy.'
+        {tylkoTen ? 'Faktura o tym numerze od tego sprzedawcy ma już wydatek. Połącz je albo wróć i popraw numer.'
+          : kandydaci.every(k => k.innyRodzaj) ? 'Zgadza się kwota albo numer, ale nie podkategoria. Połącz tylko wtedy, gdy to na pewno ten rachunek.'
+          : kandydaci.length > 1 ? 'Te wydatki pasują do faktury. Jeśli któryś jest za nią, połącz je, żeby rachunek nie liczył się dwa razy.'
           : 'Ten wydatek pasuje do faktury. Połącz je, żeby rachunek nie liczył się dwa razy.'}
       </p>
       <fieldset className="divide-y divide-gray-100">
@@ -72,7 +74,7 @@ function WyborWydatku({ kandydaci, tylkoTen, wybor, onWybierz, kwotaFaktury, udz
       </fieldset>
       {innaKategoria && (
         <p role="status" className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800">
-          Ten wydatek ma podkategorię „{wybrany.podkategoria}”. Tutaj policzymy go jako „{rodzaje[rodzaj]}”, a w Miesiącu i Roku zostanie tam, gdzie jest.
+          Ten wydatek ma podkategorię „{wybrany.podkategoria}”. Tutaj policzymy go jako „{rodzaje[rodzaj]}”, a w Miesiącu i Roku zostanie pod „{wybrany.podkategoria}”, dopóki tego nie zmienisz.
         </p>
       )}
       {inny && (
