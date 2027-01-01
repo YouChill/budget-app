@@ -88,7 +88,7 @@ END $$;
 DO $$ BEGIN
   PERFORM pg_temp.f('gaz', '2044-01-01', '2044-01-31', 31, 'rozliczenie', 310);
   PERFORM pg_temp.o('gaz', '2044-01-01', 100); PERFORM pg_temp.o('gaz', '2044-01-06', 120);
-  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2044-01-01'), '31.000|310.0|31|0|t|f', 'odczyty z 5 dni i reszta z faktury');
+  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2044-01-01'), '31.000|310.0|31|0|t|t', 'suma z faktury, a 10 razy mniejsze zużycie w pozostałe dni to znak sprzeczności');
   -- Faktury miesięczne i odczyty w środku miesiąca.
   PERFORM pg_temp.f('woda', '2044-03-01', '2044-03-31', 310); PERFORM pg_temp.f('woda', '2044-04-01', '2044-04-30', 200);
   PERFORM pg_temp.o('woda', '2044-03-10', 50); PERFORM pg_temp.o('woda', '2044-04-10', 279); PERFORM pg_temp.o('woda', '2044-05-01', 400);
@@ -151,6 +151,42 @@ DO $$ BEGIN
   ASSERT (SELECT dni_z_odczytow = 5 AND najdluzszy_okres_dni = 26 FROM media.v_zuzycie_miesieczne WHERE rodzaj = 'gaz' AND miesiac = '2044-01-01'), 'opis źródeł';
 END $$;
 
+-- Odczyty przeczą fakturze albo ktoś zabrał za dużo: suma jest z faktury, a miesiąc oznaczony.
+DO $$ BEGIN
+  PERFORM pg_temp.f('woda', '2060-01-01', '2060-02-29', 60);
+  PERFORM pg_temp.o('woda', '2060-01-01', 10); PERFORM pg_temp.o('woda', '2060-02-01', 15); PERFORM pg_temp.o('woda', '2060-02-28', 20);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2060-02-01'), '55.000|-|29|0|t|t', 'dwa dni bez odczytu nie zużyły 50 m³');
+  PERFORM pg_temp.f('woda', '2061-01-01', '2061-01-31', 13);
+  PERFORM pg_temp.o('woda', '2061-01-01', 5); PERFORM pg_temp.o('woda', '2061-03-01', 17);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2061-02-01'), '0.000|-|28|0|t|t', 'zero z obcięcia to nie dokładne zero');
+  -- Sezonowość to nie sprzeczność: luty o połowę mniejszy od stycznia.
+  PERFORM pg_temp.f('woda', '2062-01-01', '2062-02-28', 90); PERFORM pg_temp.o('woda', '2062-01-01', 3); PERFORM pg_temp.o('woda', '2062-02-01', 63);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2062-02-01'), '30.000|-|28|0|t|f', 'zwykła różnica miesięcy');
+  -- Próg 20% i 2 m³, ten sam dla kWh.
+  PERFORM pg_temp.f('gaz', '2063-01-01', '2063-01-31', 100, 'rozliczenie', 1100); PERFORM pg_temp.o('gaz', '2063-01-01', 0); PERFORM pg_temp.o('gaz', '2063-02-01', 119);
+  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2063-01-01'), '100.000|1100.0|31|0|t|f', '19%');
+  PERFORM pg_temp.f('gaz', '2063-02-01', '2063-02-28', 100, 'rozliczenie', 1100); PERFORM pg_temp.o('gaz', '2063-03-01', 240);
+  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2063-02-01'), '100.000|1100.0|28|0|t|t', '21%');
+  PERFORM pg_temp.f('gaz', '2063-03-01', '2063-03-31', 5, 'rozliczenie', 55); PERFORM pg_temp.o('gaz', '2063-04-01', 243.5);
+  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2063-03-01'), '5.000|55.0|31|0|t|f', '1,5 m³ to mało, także w kWh');
+  -- Rzadsze odczyty nie psują oceny miesięcy z własną fakturą.
+  PERFORM pg_temp.f('woda', '2064-01-01', '2064-01-31', 31); PERFORM pg_temp.f('woda', '2064-02-01', '2064-02-29', 29);
+  PERFORM pg_temp.o('woda', '2064-01-01', 1); PERFORM pg_temp.o('woda', '2064-03-01', 61);
+  PERFORM pg_temp.rowne(pg_temp.m('woda', '2064-01-01'), '31.000|-|31|0|t|f', 'dokładna faktura zostaje dokładna');
+  -- Przelicznik z najbliższej faktury, nie z najnowszej.
+  PERFORM pg_temp.f('gaz', '2065-01-01', '2065-01-31', 31, 'rozliczenie', 310); PERFORM pg_temp.f('gaz', '2065-02-01', '2065-02-28', 28);
+  PERFORM pg_temp.f('gaz', '2065-12-01', '2065-12-31', 31, 'rozliczenie', 372);
+  PERFORM pg_temp.rowne(pg_temp.m('gaz', '2065-02-01'), '28.000|280.0|28|0|t|f', 'najbliższa faktura');
+END $$;
+DO $$ BEGIN
+  INSERT INTO media.odczyty (household_id, licznik, data, stan_m3) VALUES ('11111111-1111-1111-1111-111111111111', 'gaz', '0026-01-01', 1);
+  RAISE EXCEPTION 'przeszedł rok 0026';
+EXCEPTION WHEN check_violation THEN NULL; END $$;
+DO $$ BEGIN
+  PERFORM pg_temp.f('woda', '2026-01-01', '20260-01-31', 1);
+  RAISE EXCEPTION 'przeszedł rok 20260';
+EXCEPTION WHEN check_violation THEN NULL; END $$;
+
 -- Ceny: z pełnej kwoty, razem z prognozami z okresu.
 DO $$
 DECLARE r uuid; p1 uuid; v record;
@@ -175,6 +211,8 @@ BEGIN
   p1 := pg_temp.f('gaz', '2043-02-01', '2043-02-28', 12, 'rozliczenie', NULL, NULL, pg_temp.tx(20));
   ASSERT (SELECT bool_and(nachodzi_rozliczenie AND cena_m3 IS NULL) FROM media.v_faktury WHERE id IN (r, p1)), 'korekta: ceny nie zgadujemy';
   DELETE FROM media.faktury WHERE id = p1;
+  PERFORM pg_temp.f('scieki', '2043-05-05', '2043-05-05', 1, 'rozliczenie', NULL, NULL, pg_temp.tx(5)); PERFORM pg_temp.f('scieki', '2043-05-05', '2043-05-05', 2, 'rozliczenie', NULL, NULL, pg_temp.tx(5));
+  ASSERT (SELECT bool_and(nachodzi_rozliczenie) FROM media.v_faktury WHERE okres_od = '2043-05-05'), 'ten sam jeden dzień';
   ASSERT (SELECT cena_m3 = 5 AND NOT nachodzi_rozliczenie FROM media.v_faktury WHERE id = r), 'bez korekty cena wraca';
   r := pg_temp.f('woda', '2043-01-01', '2043-01-31', 0, 'rozliczenie', NULL, NULL, pg_temp.tx(20));
   ASSERT (SELECT cena_m3 IS NULL AND koszt_okresu = 20 FROM media.v_faktury WHERE id = r), 'zerowe zużycie';
@@ -204,4 +242,15 @@ DO $$ BEGIN
   ASSERT (SELECT (zuzycie_m3, zuzycie_kwh IS NULL, pelny) = (7, true, true) FROM media.v_zuzycie_miesieczne WHERE miesiac = '2040-01-01'), 'kWh niepełne';
 END $$;
 RESET ROLE;
+-- Rola serwisowa widzi wszystkich, ale gospodarstw nie miesza.
+INSERT INTO public.households (id, name) VALUES ('33333333-3333-3333-3333-333333333333', 'C'), ('44444444-4444-4444-4444-444444444444', 'D');
+INSERT INTO media.faktury (household_id, rodzaj, okres_od, okres_do, zuzycie_m3) VALUES
+  ('33333333-3333-3333-3333-333333333333', 'woda', '2040-01-01', '2040-01-31', 10), ('44444444-4444-4444-4444-444444444444', 'woda', '2040-01-01', '2040-01-31', 20);
+SET ROLE service_role;
+DO $$ BEGIN
+  ASSERT (SELECT array_agg(zuzycie_m3 ORDER BY household_id) = ARRAY[40, 7]::numeric[] FROM media.v_zuzycie_miesieczne WHERE rodzaj = 'gaz' AND miesiac = '2040-01-01'), 'osobno A i B';
+  ASSERT (SELECT array_agg(zuzycie_m3 ORDER BY household_id) = ARRAY[10, 20]::numeric[] FROM media.v_zuzycie_miesieczne WHERE rodzaj = 'woda' AND miesiac = '2040-01-01'), 'osobno C i D';
+END $$;
+RESET ROLE;
+DELETE FROM public.households WHERE name IN ('C', 'D');
 \echo 'OK: testy zużycia mediów przeszły'

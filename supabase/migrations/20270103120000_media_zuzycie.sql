@@ -1,8 +1,8 @@
 -- Zużycie gazu, wody i ścieków po miesiącach oraz ceny z faktur (#286, #297, epik #283).
--- Tylko widoki i funkcje, bez nowych tabel i danych. Rollback: supabase/rollbacks/20270103120000_media_zuzycie.sql.
+-- Widoki, funkcje i zakres dat w tabelach z #300, bez nowych tabel i danych. Rollback: supabase/rollbacks/20270103120000_media_zuzycie.sql.
 --
 -- Zasady:
---  * Faktura mówi, ile zużyto, a odczyty, kiedy. Suma w okresie rozliczenia jest zawsze z faktury,
+--  * Faktura mówi, ile zużyto, a odczyty, kiedy. Suma w okresie rozliczenia jest z faktury,
 --    a odczyty tylko rozkładają ją na doby. Nic nie liczy się więc dwa razy.
 --  * Poza okresami faktur zużycie jest z odczytów: odczyt, którego część okresu obejmuje faktura,
 --    oddaje na pozostałe dni resztę. Prognoza wypełnia tylko dni, dla których nie ma nic innego.
@@ -14,6 +14,10 @@
 --  * Ścieki nie mają licznika, więc pochodzą tylko z faktur. Każdy rodzaj liczony jest osobno.
 --  * NULL = brak danych, nie 0.
 --  * Cena liczy się z pełnej kwoty rachunku, także gdy do wydatków wszedł tylko udział.
+
+-- Zużycie liczymy doba po dobie, więc literówka w roku (0026, 20260) zablokowałaby cały widok.
+ALTER TABLE media.faktury ADD CONSTRAINT faktury_zakres_dat CHECK (okres_od >= DATE '2000-01-01' AND okres_do <= DATE '2100-12-31');
+ALTER TABLE media.odczyty ADD CONSTRAINT odczyty_zakres_dat CHECK (data BETWEEN DATE '2000-01-01' AND DATE '2100-12-31');
 
 -- ═══════════════════════════════════════════
 -- 1. Pełna kwota rachunku z wydatku
@@ -83,7 +87,10 @@ COMMENT ON VIEW media.v_faktury IS 'Faktury z wydatkiem, stanem płatności i ce
 -- Osobno dla m³ i kWh (miara), bo faktura bywa tylko z jedną z nich. Brakującą uzupełnia
 -- przelicznik: własny faktury, a bez niego z faktury najbliższej w czasie.
 -- okres_dni: na ile kolejnych dni rozłożono po równo; szacowana: prognoza, ponad 45 dni albo
--- odczyty wyraźnie przeczą fakturze (różnica ponad 20% i 2 jednostki).
+-- odczyty wyraźnie przeczą fakturze:
+--   * pokrywają cały okres albo dają więcej niż ona, a różnica przekracza 20% i 2 m³,
+--   * dają mniej, a dni bez odczytu musiałyby zużyć ponad 3 razy więcej (albo mniej) niż reszta,
+--   * inne źródła zabrały więcej, niż to miało, więc jego pozostałe dni dostały zero.
 --
 -- Cztery przebiegi po dobach jednego rodzaju i miary:
 --   1. odczyty     → kształt: ile wypada na dobę według licznika,
@@ -113,6 +120,7 @@ DECLARE
   v_ksuma   double precision;
   v_cel     double precision;
   v_mnoznik double precision;
+  v_prog    double precision;
   v_pierw   integer;
   v_ostat   integer;
   v_uzyte   double precision;
@@ -199,31 +207,34 @@ BEGIN
     CONTINUE WHEN v_wolne + v_zksz = 0;
 
     v_cel := GREATEST(0, s.razem - v_uzyte);
+    v_prog := 2 * CASE WHEN s.miara = 'kwh' THEN COALESCE(s.prz, 11) ELSE 1 END; -- 2 m³, także w kWh
     v_mnoznik := 1;
     v_szacuj := false;
     IF s.przebieg = 4 THEN
       v_stawka := s.razem / (s.do_wyl - s.od); -- prognoza to średnia, nie rozlicza się jej co do reszty
     ELSIF v_wolne > 0 AND v_ksuma <= v_cel THEN
       v_stawka := (v_cel - v_ksuma) / v_wolne;
+      v_szacuj := v_zksz > 0 AND (v_stawka > 3 * v_ksuma / v_zksz OR v_stawka < v_ksuma / v_zksz / 3)
+                  AND abs(v_stawka - v_ksuma / v_zksz) * v_wolne > v_prog;
     ELSIF v_ksuma > 0 THEN
       -- Odczyty pokrywają cały okres albo dają więcej niż faktura: zostaje ich rozkład, suma z faktury.
       v_stawka := v_ksuma / v_zksz;
       v_mnoznik := v_cel / (v_ksuma + v_stawka * v_wolne);
       v_stawka := v_stawka * v_mnoznik;
-      v_szacuj := abs(v_ksuma - v_cel) > GREATEST(2, 0.2 * v_cel);
+      v_szacuj := abs(v_ksuma - v_cel) > GREATEST(v_prog, 0.2 * v_cel);
     ELSE
       -- Według odczytów zero, według faktury nie: nie ma czego skalować.
       v_stawka := v_cel / (v_wolne + v_zksz);
       v_mnoznik := NULL;
-      v_szacuj := v_cel > 2;
+      v_szacuj := v_cel > v_prog;
     END IF;
-    v_szacuj := v_szacuj OR v_uzyte > s.razem + GREATEST(2, 0.2 * s.razem);
+    v_szacuj := v_szacuj OR v_uzyte > s.razem + 0.01 * v_prog;
 
     FOR i IN s.od - v_pocz + 1 .. s.do_wyl - v_pocz LOOP
       CONTINUE WHEN v_ilosc[i] IS NOT NULL;
       IF s.przebieg = 2 AND v_ksztalt[i] IS NOT NULL THEN
         v_ilosc[i] := COALESCE(v_ksztalt[i] * v_mnoznik, v_stawka);
-        v_zrodlo[i] := 'odczyt'; v_okres[i] := v_kokres[i];
+        v_zrodlo[i] := 'odczyt'; v_okres[i] := LEAST(v_kokres[i], s.do_wyl - s.od);
       ELSE
         v_ilosc[i] := v_stawka;
         v_zrodlo[i] := s.zrodlo; v_okres[i] := v_ostat - v_pierw + 1;
@@ -242,8 +253,8 @@ GRANT EXECUTE ON FUNCTION media.zuzycie_dobowe() TO authenticated, service_role;
 -- ═══════════════════════════════════════════
 -- 4. v_zuzycie_miesieczne
 -- ═══════════════════════════════════════════
--- Opis danych (dni, źródła, oznaczenia) dotyczy m³, a w miesiącu bez żadnych m³ kWh. Zużycie,
--- które pokrywa mniej dni niż to, jest NULL: w tabeli nie staną obok siebie różne okresy.
+-- Opis danych (dni, źródła, oznaczenia) dotyczy m³, a w miesiącu bez żadnych m³ kWh.
+-- kWh za inną liczbę dni niż m³ jest NULL: w tabeli nie staną obok siebie różne okresy.
 CREATE VIEW media.v_zuzycie_miesieczne WITH (security_invoker = true) AS
 WITH miary AS (
   SELECT household_id, rodzaj, miara, date_trunc('month', dzien::timestamp)::date AS miesiac,
@@ -266,7 +277,7 @@ SELECT g.household_id, g.rodzaj, g.miesiac,
        g.szacowany OR COALESCE(k.szacowany, false) AS szacowany
   FROM glowna g
   LEFT JOIN miary k ON k.household_id = g.household_id AND k.rodzaj = g.rodzaj AND k.miesiac = g.miesiac
-                   AND k.miara = 'kwh' AND k.dni >= g.dni;
+                   AND k.miara = 'kwh' AND k.dni = g.dni;
 COMMENT ON VIEW media.v_zuzycie_miesieczne IS
   'Zużycie gazu, wody i ilość ścieków po miesiącach, zgodne z sumami faktur. pelny = dane z każdego dnia; szacowany = prognoza, ponad 45 dni rozłożone po równo albo odczyty przeczą fakturze';
 
