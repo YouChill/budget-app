@@ -16,10 +16,19 @@ export default function Laczenie({ pary, tankowania, wydatki, onWybierz, onZmian
   const ref = useRef(null);
   const polacz = (tankowanie, wydatek) => zapis.wykonaj(async (autor) => {
     await api.polaczZWydatkiem(tankowanie.id, wydatek.id, autor);
-    ref.current?.focus(); // przycisk zniknie razem z parą
+    // Przycisk zniknie razem z parą. Fokusu z okna otwartego w międzyczasie nie zabieramy.
+    const { activeElement } = document;
+    if (activeElement === document.body || ref.current?.contains(activeElement)) ref.current?.focus();
   }, 'Tankowanie połączone z wydatkiem');
   // Karta znika sama, ale nie z komunikatem o błędzie, który zmienił listę.
-  if (!pary.length && !tankowania.length && !wydatki.length && !zapis.blad) return null;
+  if (!pary.length && !tankowania.length && !wydatki.length && !zapis.blad) {
+    // Pusty element trzyma fokus po połączeniu ostatniej pary.
+    return <div ref={ref} tabIndex={-1} className="sr-only" />;
+  }
+  const wybierz = (tankowanie) => {
+    zapis.setBlad(null); // dotyczył próby z karty
+    onWybierz(tankowanie);
+  };
   return (
     <div ref={ref} tabIndex={-1} role="group" aria-label="Połącz z wydatkami" className="outline-none">
       <Karta tytul="Połącz z wydatkami" opis="Połączenie pozwala policzyć koszt kilometra. Nie zmienia kwot ani liczby wydatków.">
@@ -35,7 +44,7 @@ export default function Laczenie({ pary, tankowania, wydatki, onWybierz, onZmian
                 <div className="shrink-0 flex flex-col items-center">
                   <Button variant="secondary" disabled={zapis.trwa} onClick={() => polacz(tankowanie, wydatek)}
                     aria-label={`Połącz: ${opisTankowania(tankowanie)}`} className="min-h-11">Połącz</Button>
-                  <button disabled={zapis.trwa} onClick={() => onWybierz(tankowanie)} aria-label={`Wybierz inny wydatek: ${opisTankowania(tankowanie)}`}
+                  <button disabled={zapis.trwa} onClick={() => wybierz(tankowanie)} aria-label={`Wybierz inny wydatek: ${opisTankowania(tankowanie)}`}
                     className="min-h-11 px-2 text-sm font-medium text-indigo-700 hover:underline disabled:opacity-50">Wybierz inny</button>
                 </div>
               </li>
@@ -51,7 +60,7 @@ export default function Laczenie({ pary, tankowania, wydatki, onWybierz, onZmian
                   <span className="min-w-0 text-gray-800">{opisTankowania(tankowanie)}
                     {kandydaci.length > 0 && <span className="block text-gray-500">pasujące wydatki: {kandydaci.length}</span>}
                   </span>
-                  <button onClick={() => onWybierz(tankowanie)} aria-label={`Wybierz wydatek: ${opisTankowania(tankowanie)}`}
+                  <button onClick={() => wybierz(tankowanie)} aria-label={`Wybierz wydatek: ${opisTankowania(tankowanie)}`}
                     className="shrink-0 min-h-11 px-2 font-medium text-indigo-700 hover:underline">Wybierz wydatek</button>
                 </li>
               ))}

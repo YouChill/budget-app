@@ -444,6 +444,40 @@ describe('łączenie z wydatkami', () => {
     expect(okno().getByRole('button', { name: 'Zapisywanie…' })).toBeDisabled();
   });
 
+  it('połączenie kończące się przy otwartym oknie nie zabiera mu fokusu', async () => {
+    let dokoncz;
+    api.polaczZWydatkiem.mockReturnValue(new Promise(r => { dokoncz = r; }));
+    ustaw({ wydatki: [wydatek('x', '2026-12-07', 121)] });
+    renderuj();
+    await user.click(await screen.findByRole('button', { name: /^Połącz:/ }));
+    await user.click(screen.getByRole('button', { name: 'Dodaj tankowanie' }));
+    const litry = okno().getByLabelText('Litry');
+    await user.type(litry, '4');
+    await act(async () => dokoncz());
+    expect(litry).toHaveFocus();
+  });
+
+  it('po połączeniu ostatniej pary fokus nie ginie razem z kartą', async () => {
+    ustaw({ tankowania: [TANKOWANIA[0]], wydatki: [wydatek('x', '2026-12-07', 121)] });
+    renderuj();
+    const przycisk = await screen.findByRole('button', { name: /^Połącz:/ });
+    ustaw({ tankowania: [{ ...TANKOWANIA[0], transakcja_id: 'x' }], wydatki: [] });
+    await user.click(przycisk);
+    await waitFor(() => expect(screen.queryByText('Połącz z wydatkami')).not.toBeInTheDocument());
+    expect(document.body).not.toHaveFocus();
+  });
+
+  it('ręczny wybór czyści błąd poprzedniej próby', async () => {
+    ustaw({ wydatki: [wydatek('x', '2026-12-07', 121)] });
+    api.getWydatkiOkresu.mockResolvedValue([]);
+    renderuj();
+    api.polaczZWydatkiem.mockRejectedValueOnce(Object.assign(new Error('x'), { code: '23505' }));
+    await user.click(await screen.findByRole('button', { name: /^Połącz:/ }));
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('button', { name: /^Wybierz inny wydatek/ }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('błąd zostaje, gdy po odświeżeniu nie ma już czego łączyć', async () => {
     ustaw({ tankowania: [TANKOWANIA[0]], wydatki: [wydatek('x', '2026-12-07', 121)] });
     renderuj();
