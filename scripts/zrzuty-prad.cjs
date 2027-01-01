@@ -49,6 +49,12 @@ const EKRANY = [
     await s.getByRole('checkbox', { name: /^Dodaj też wydatek/ }).check();
     await s.getByText('Jeśli wszystko się zgadza').scrollIntoViewIfNeeded();
   } }],
+  ['paliwo-wybor-wydatku', '/auto/paliwo', { akcja: async (s) => {
+    await s.getByText('Tankowania bez wydatku (1)').click();
+    await s.getByRole('button', { name: /^Wybierz wydatek/ }).click();
+    await s.getByRole('radio').nth(2).check();
+  } }],
+  ['paliwo-rozlacz', '/auto/paliwo', { szerokosci: [380], akcja: (s) => s.getByRole('button', { name: /^Połączony wydatek/ }).first().click() }],
   ['paliwo-auto', '/auto/paliwo', { szerokosci: [380], akcja: (s) => s.getByRole('button', { name: 'Edytuj: Auto miejskie' }).click() }],
   ['rok', '/wydatki/rok/2026', { szerokosci: [1280] }],
   ['energia', '/prad/podsumowanie'],
@@ -88,8 +94,14 @@ const TRANSAKCJE = [
   tx('t3', '08', 'Wydatek', 315.5, 'Transport'), tx('t4', '12', 'Wydatek', 1200, 'Mieszkanie'),
 ];
 const LIMITY = [['Jedzenie', 1000, 'Osoba A'], ['Jedzenie', 400, 'Osoba B'], ['Transport', 500, null]].map(([kategoria, limit_kwota, osoba]) => ({ kategoria, limit_kwota, zakres: 'yearly', miesiac: null, rok: 2026, osoba }));
-const budzet = (adres) => {
+const budzet = (adres, paliwo) => {
   const tabela = adres.pathname.split('/').pop();
+  // Zapytania modułu Paliwo: wydatki na paliwo albo wszystkie wydatki z okresu.
+  if (tabela === 'transakcje' && adres.searchParams.get('typ') === 'eq.Wydatek') {
+    const [od, doDnia] = adres.searchParams.getAll('data').map(w => w.slice(4));
+    const wiersze = (paliwo.transakcje ?? []).filter(w => (od ? w.data >= od && w.data <= doDnia : w.podkategoria === 'Paliwo'));
+    return [wiersze, wiersze.length];
+  }
   if (tabela === 'transakcje') return [TRANSAKCJE, TRANSAKCJE.length];
   if (tabela === 'budzety') return [adres.searchParams.get('zakres') === 'eq.yearly' ? LIMITY : [], LIMITY.length];
   if (tabela === 'osoby') return [[{ nazwa: 'Osoba A' }, { nazwa: 'Osoba B' }], 2];
@@ -121,7 +133,7 @@ const odpowiedz = (energia, oszczednosci, paliwo) => async (route) => {
     if (!energia) return route.fulfill({ status: 500, headers: naglowki, body: '{"message":"atrapa: błąd"}' });
     // „pusto" to pusta mapa: nowe gospodarstwo nie ma też wydatków.
     const zOszczednosci = oszczednosci[adres.pathname.split('/').pop()];
-    const [wiersze, ile] = zOszczednosci ? [zOszczednosci, zOszczednosci.length] : Object.keys(energia).length ? budzet(adres) : [[], 0];
+    const [wiersze, ile] = zOszczednosci ? [zOszczednosci, zOszczednosci.length] : Object.keys(energia).length ? budzet(adres, paliwo) : [[], 0];
     return route.fulfill({ status: 200, headers: { ...naglowki, 'content-range': ile ? `0-${ile - 1}/${ile}` : '*/0' }, body: JSON.stringify(wiersze) });
   }
   const jeden = (zadanie.headers().accept ?? '').includes('vnd.pgrst.object');

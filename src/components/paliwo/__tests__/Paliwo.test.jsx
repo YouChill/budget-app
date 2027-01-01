@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 vi.mock('../../../lib/supabase', () => ({ supabase: {}, db: {} }));
 vi.mock('../../../services/paliwo', () => ({
   getPaliwo: vi.fn(), dodajAuto: vi.fn(), zmienAuto: vi.fn(), usunAuto: vi.fn(), dodajTankowanie: vi.fn(), zmienTankowanie: vi.fn(), usunTankowanie: vi.fn(),
+  getWydatkiOkresu: vi.fn(), polaczZWydatkiem: vi.fn(), rozlaczWydatek: vi.fn(),
 }));
 
 import * as api from '../../../services/paliwo';
@@ -12,6 +13,7 @@ import { ToastProvider } from '../../../contexts/ToastContext';
 import { poZmianie } from '../../../lib/zmianyDanych';
 import { widokTankowan } from '../../../test/atrapaPaliwa';
 import Paliwo from '../Paliwo';
+import { doPolaczenia, przesunDni, wedlugTrafnosci } from '../laczenie';
 import { ciagMiesiecy, kosztKm, kosztNiepelny, ostrzezenia, srednieSpalanie, szacowaneSpalanie, odNajnowszych } from '../obliczenia';
 
 const auto = (id, nazwa, inne = {}) => ({ id, nazwa, paliwo: 'benzyna', aktywne_do: null, kolejnosc: 1, ...inne });
@@ -28,7 +30,7 @@ const miesiac = (m, koszt, inne = {}) => ({
   miesiac: m, koszt_wydatkow: koszt, liczba_wydatkow: 1, wydatki_bez_tankowania: 0, litry: null, liczba_tankowan: 0, tankowania_bez_wydatku: 0, spalanie_l_100km: null, koszt_km: null, ...inne,
 });
 const MIESIACE = [miesiac('2026-10-01', 300), miesiac('2026-12-01', 45)];
-const ustaw = (inne = {}) => api.getPaliwo.mockResolvedValue({ auta: [A], tankowania: TANKOWANIA, miesiace: MIESIACE, osoby: ['Osoba A', 'Osoba B'], ...inne });
+const ustaw = (inne = {}) => api.getPaliwo.mockResolvedValue({ auta: [A], tankowania: TANKOWANIA, miesiace: MIESIACE, osoby: ['Osoba A', 'Osoba B'], wydatki: [], ...inne });
 
 const user = userEvent.setup({ advanceTimers: () => {} });
 const renderuj = () => render(<ToastProvider><Paliwo /></ToastProvider>);
@@ -363,5 +365,207 @@ describe('auto', () => {
     await wpisz(/^Używane do/, '2026-12-01');
     await zapisz();
     await waitFor(() => expect(api.zmienAuto.mock.calls[0]?.slice(0, 2)).toEqual(['a', { aktywne_do: '2026-12-01' }]));
+  });
+});
+
+const wydatek = (id, data, kwota, inne = {}) => ({ id, data, kwota, kwota_pelna: null, kategoria: 'Transport', podkategoria: 'Paliwo', komentarz: null, ...inne });
+
+describe('dopasowanie tankowań i wydatków', () => {
+  const tank = (id, data, kwota_paragonu, transakcja_id = null) => ({ ...t(id, data, 10, null), kwota_paragonu, transakcja_id });
+  const wynik = (tankowania, wydatki) => {
+    const d = doPolaczenia(tankowania, wydatki);
+    return { pary: d.pary.map(p => `${p.tankowanie.id}-${p.wydatek.id}`), tankowania: d.tankowania.map(x => x.tankowanie.id + x.kandydaci.length), wydatki: d.wydatki.map(w => w.id) };
+  };
+
+  it('kwota co do grosza i okno od dnia przed do 5 dni po, także przez granicę roku', () => {
+    const para = (data, kwota, inne) => wynik([tank('1', '2026-12-30', 120.1)], [wydatek('a', data, kwota, inne)]).pary.length;
+    expect([para('2026-12-28', 120.1), para('2026-12-29', 120.1), para('2027-01-04', 120.1), para('2027-01-05', 120.1)]).toEqual([0, 1, 1, 0]);
+    expect(wynik([tank('1', '2026-12-30', 0.3)], [wydatek('a', '2026-12-30', 0.1 + 0.2)]).pary).toHaveLength(1);
+    expect([para('2026-12-30', 120.11), para('2026-12-30', 60.05, { kwota_pelna: 120.1 })]).toEqual([0, 1]);
+    expect(przesunDni('2026-12-30', 5)).toBe('2027-01-04');
+  });
+
+  it('dwa wydatki albo dwa tankowania o tej samej kwocie: nic pewnego', () => {
+    expect(wynik([tank('1', '2026-12-10', 100)], [wydatek('a', '2026-12-10', 100), wydatek('b', '2026-12-11', 100)]))
+      .toEqual({ pary: [], tankowania: ['12'], wydatki: ['a', 'b'] });
+    expect(wynik([tank('2', '2026-12-11', 100), tank('1', '2026-12-10', 100)], [wydatek('a', '2026-12-11', 100)]))
+      .toEqual({ pary: [], tankowania: ['21', '11'], wydatki: ['a'] });
+  });
+
+  it('połączone wypadają po obu stronach, tankowanie bez kwoty nie ma kandydatów, stare wydatki się nie liczą', () => {
+    expect(wynik(
+      [tank('3', '2026-12-10', 100), tank('2', '2026-12-09', null), tank('1', '2026-12-01', 100, 'x')],
+      [wydatek('a', '2026-12-10', 100), wydatek('b', '2026-12-09', 50), wydatek('x', '2026-12-09', 100), wydatek('d', '2026-11-30', 70), wydatek('c', '2026-11-29', 70)],
+    )).toEqual({ pary: ['3-a'], tankowania: ['20'], wydatki: ['b', 'd'] });
+    expect(wynik([], [wydatek('a', '2026-12-10', 100)])).toEqual({ pary: [], tankowania: [], wydatki: [] });
+  });
+
+  it('ręczny wybór: najpierw paliwo, potem najbliższa kwota', () => {
+    const lista = [wydatek('a', '2026-12-10', 100, { podkategoria: 'Parking' }), wydatek('b', '2026-12-10', 180), wydatek('c', '2026-12-12', 130)];
+    expect(wedlugTrafnosci(lista, tank('1', '2026-12-10', 100)).map(w => w.id)).toEqual(['c', 'b', 'a']);
+    const podzielony = [wydatek('p', '2026-12-10', 95), wydatek('q', '2026-12-13', 50, { kwota_pelna: 100 }), wydatek('r', '2026-12-11', 100)];
+    expect(wedlugTrafnosci(podzielony, tank('1', '2026-12-10', 100)).map(w => w.id)).toEqual(['r', 'q', 'p']);
+  });
+});
+
+describe('łączenie z wydatkami', () => {
+  it('pewna para: połączenie jednym kliknięciem, dopiero po nim; błąd zostaje na ekranie', async () => {
+    ustaw({ wydatki: [wydatek('x', '2026-12-07', 121, { komentarz: 'Stacja' })] });
+    renderuj();
+    const przycisk = await screen.findByRole('button', { name: /^Połącz: 05\.12\.2026/ });
+    expect(tekst(przycisk.closest('li'))).toContain('Wydatek: 07.12.2026, 121,00 zł, Stacja');
+    expect(api.polaczZWydatkiem).not.toHaveBeenCalled();
+    api.polaczZWydatkiem.mockRejectedValueOnce(Object.assign(new Error('x'), { code: '23505' }));
+    await user.click(przycisk);
+    expect(await screen.findByText('Ten wydatek jest już połączony z innym tankowaniem.')).toBeInTheDocument();
+    const przedtem = api.getPaliwo.mock.calls.length;
+    await user.click(przycisk);
+    expect(await screen.findByText('Tankowanie połączone z wydatkiem')).toBeInTheDocument();
+    expect(api.getPaliwo.mock.calls.length).toBe(przedtem + 1);
+    expect(screen.getByRole('group', { name: 'Połącz z wydatkami' })).toHaveFocus();
+    expect(api.polaczZWydatkiem.mock.calls.map(c => c.slice(0, 2))).toEqual([['4', 'x'], ['4', 'x']]);
+    await waitFor(() => expect(przycisk).toBeEnabled());
+  });
+
+  it('w trakcie łączenia przyciski są zablokowane', async () => {
+    let dokoncz;
+    api.polaczZWydatkiem.mockReturnValue(new Promise(r => { dokoncz = r; }));
+    ustaw({ wydatki: [wydatek('x', '2026-12-07', 121)] });
+    renderuj();
+    const przycisk = await screen.findByRole('button', { name: /^Połącz: 05\.12\.2026/ });
+    await user.click(przycisk);
+    expect(przycisk).toBeDisabled();
+    await act(async () => dokoncz());
+    api.polaczZWydatkiem.mockReturnValue(new Promise(() => {}));
+    api.getWydatkiOkresu.mockResolvedValue([wydatek('y', '2026-12-06', 150)]);
+    await user.click(screen.getByRole('button', { name: /^Wybierz inny wydatek: 05\.12\.2026/ }));
+    await user.click(await okno().findByRole('radio'));
+    await user.click(okno().getByRole('button', { name: 'Połącz' }));
+    expect(okno().getByRole('button', { name: 'Zapisywanie…' })).toBeDisabled();
+  });
+
+  it('połączenie kończące się przy otwartym oknie nie zabiera mu fokusu', async () => {
+    let dokoncz;
+    api.polaczZWydatkiem.mockReturnValue(new Promise(r => { dokoncz = r; }));
+    ustaw({ wydatki: [wydatek('x', '2026-12-07', 121)] });
+    renderuj();
+    await user.click(await screen.findByRole('button', { name: /^Połącz:/ }));
+    await user.click(screen.getByRole('button', { name: 'Dodaj tankowanie' }));
+    const litry = okno().getByLabelText('Litry');
+    await user.type(litry, '4');
+    await act(async () => dokoncz());
+    expect(litry).toHaveFocus();
+  });
+
+  it('po połączeniu ostatniej pary fokus nie ginie razem z kartą', async () => {
+    ustaw({ tankowania: [TANKOWANIA[0]], wydatki: [wydatek('x', '2026-12-07', 121)] });
+    renderuj();
+    const przycisk = await screen.findByRole('button', { name: /^Połącz:/ });
+    ustaw({ tankowania: [{ ...TANKOWANIA[0], transakcja_id: 'x' }], wydatki: [] });
+    await user.click(przycisk);
+    await waitFor(() => expect(screen.queryByText('Połącz z wydatkami')).not.toBeInTheDocument());
+    expect(document.body).not.toHaveFocus();
+  });
+
+  it('ręczny wybór czyści błąd poprzedniej próby', async () => {
+    ustaw({ wydatki: [wydatek('x', '2026-12-07', 121)] });
+    api.getWydatkiOkresu.mockResolvedValue([]);
+    renderuj();
+    api.polaczZWydatkiem.mockRejectedValueOnce(Object.assign(new Error('x'), { code: '23505' }));
+    await user.click(await screen.findByRole('button', { name: /^Połącz:/ }));
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('button', { name: /^Wybierz inny wydatek/ }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('błąd zostaje, gdy po odświeżeniu nie ma już czego łączyć', async () => {
+    ustaw({ tankowania: [TANKOWANIA[0]], wydatki: [wydatek('x', '2026-12-07', 121)] });
+    renderuj();
+    const przycisk = await screen.findByRole('button', { name: /^Połącz:/ });
+    api.polaczZWydatkiem.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'ZMIENIONY_OBOK' }));
+    ustaw({ tankowania: [{ ...TANKOWANIA[0], transakcja_id: 'z' }], wydatki: [] });
+    await user.click(przycisk);
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Połącz:/ })).not.toBeInTheDocument());
+    expect(screen.getByRole('alert')).toHaveTextContent('To tankowanie ma już inny wydatek');
+  });
+
+  it('rachunek podzielony pokazuje kwotę sprzed podziału', async () => {
+    ustaw({ wydatki: [wydatek('x', '2026-12-07', 60.5, { kwota_pelna: 121 })] });
+    renderuj();
+    const przycisk = await screen.findByRole('button', { name: /^Połącz:/ });
+    expect(tekst(przycisk.closest('li'))).toContain('60,50 zł (przed podziałem 121,00 zł)');
+  });
+
+  const wybierzDla = async (data) => {
+    renderuj();
+    await user.click(await screen.findByText('Tankowania bez wydatku (2)'));
+    await user.click(screen.getByRole('button', { name: new RegExp(`^Wybierz wydatek: ${data}`) }));
+  };
+
+  it('wydatek zajęty w międzyczasie znika razem z wyborem', async () => {
+    api.getWydatkiOkresu.mockResolvedValue([wydatek('y', '2026-12-06', 150), wydatek('q', '2026-12-06', 90)]);
+    await wybierzDla('05\\.12');
+    await user.click((await okno().findAllByRole('radio'))[0]);
+    api.polaczZWydatkiem.mockRejectedValueOnce(Object.assign(new Error('x'), { code: '23505' }));
+    ustaw({ tankowania: TANKOWANIA.map(x => (x.id === '3' ? { ...x, transakcja_id: 'y' } : x)) });
+    await user.click(okno().getByRole('button', { name: 'Połącz' }));
+    await waitFor(() => expect(okno().getAllByRole('radio')).toHaveLength(1));
+    expect(okno().getByRole('alert')).toHaveTextContent('już połączony z innym tankowaniem');
+    expect(okno().getByRole('button', { name: 'Połącz' })).toBeDisabled();
+    expect(okno().getByRole('status')).toBeEmptyDOMElement();
+  });
+
+  it('tankowanie bez kwoty: uprzedza, że policzy cały wydatek', async () => {
+    ustaw({ tankowania: TANKOWANIA.map(x => (x.id === '4' ? { ...x, kwota_paragonu: null } : x)) });
+    api.getWydatkiOkresu.mockResolvedValue([wydatek('y', '2026-12-06', 150)]);
+    await wybierzDla('05\\.12');
+    await user.click(await okno().findByRole('radio'));
+    expect(okno().getByRole('status')).toHaveTextContent('policzymy cały wydatek');
+  });
+
+  it('ręcznie: wydatek z zakupami, bez już połączonych, z informacją o różnicy kwot', async () => {
+    api.getWydatkiOkresu.mockResolvedValue([wydatek('w360', '2026-12-05', 360), wydatek('y', '2026-12-06', 150), wydatek('z', '2026-12-06', 121, { kategoria: 'Jedzenie', podkategoria: 'Zakupy domowe' })]);
+    renderuj();
+    await user.click(await screen.findByText('Tankowania bez wydatku (2)'));
+    await user.click(screen.getByRole('button', { name: /^Wybierz wydatek: 05\.12\.2026/ }));
+    const radia = await okno().findAllByRole('radio');
+    expect(api.getWydatkiOkresu).toHaveBeenCalledWith('2026-11-28', '2026-12-19');
+    expect(radia).toHaveLength(2);
+    expect(okno().getByRole('button', { name: 'Połącz' })).toBeDisabled();
+    await user.click(radia[0]);
+    expect(tekst(okno().getByRole('status'))).toContain('policzymy 121,00 zł z tankowania, a w sumach wydatków zostanie 150,00 zł');
+    expect(okno().queryByText(/w innej kategorii/)).not.toBeInTheDocument();
+    await user.click(radia[1]);
+    expect(okno().getByText(/w innej kategorii/)).toBeInTheDocument();
+    await user.click(radia[0]);
+    await user.click(okno().getByRole('button', { name: 'Połącz' }));
+    await zamkniete();
+    expect(api.polaczZWydatkiem.mock.calls[0].slice(0, 2)).toEqual(['4', 'y']);
+  });
+
+  it('brak i błąd wydatków do wyboru', async () => {
+    api.getWydatkiOkresu.mockRejectedValueOnce(new Error('500')).mockResolvedValue([]);
+    renderuj();
+    await user.click(await screen.findByText('Tankowania bez wydatku (2)'));
+    await user.click(screen.getByRole('button', { name: /^Wybierz wydatek: 05\.12\.2026/ }));
+    expect(await okno().findByText('Nie udało się wczytać wydatków.')).toBeInTheDocument();
+    await user.click(okno().getByRole('button', { name: 'Spróbuj ponownie' }));
+    expect(await okno().findByText('W tych dniach nie ma wydatku do połączenia.')).toBeInTheDocument();
+  });
+
+  it('rozłączenie z listy', async () => {
+    renderuj();
+    await user.click(await screen.findByRole('button', { name: /^Połączony wydatek: tankowanie z 01\.11\.2026/ }));
+    expect(tekst(screen.getByRole('dialog'))).toContain('Rozłączenie nie usuwa ani wydatku, ani tankowania.');
+    await user.click(okno().getByRole('button', { name: 'Rozłącz' }));
+    await zamkniete();
+    expect(api.rozlaczWydatek.mock.calls[0].slice(0, 2)).toEqual(['2', 'w360']);
+  });
+
+  it('wszystko połączone: karty nie ma', async () => {
+    ustaw({ tankowania: TANKOWANIA.filter(x => x.transakcja_id) });
+    renderuj();
+    await screen.findByText('Tankowania');
+    expect(screen.queryByText('Połącz z wydatkami')).not.toBeInTheDocument();
   });
 });

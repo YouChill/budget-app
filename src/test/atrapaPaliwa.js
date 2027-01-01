@@ -44,14 +44,31 @@ function zbuduj() {
   return widokTankowan(wpisy);
 }
 
+const wydatek = (id, data, kwota, komentarz = null, podkategoria = 'Paliwo') => ({
+  id, data, kwota, kwota_pelna: null, typ: 'Wydatek', kategoria: podkategoria === 'Paliwo' ? 'Transport' : 'Jedzenie', podkategoria, osoba: 'Osoba A', komentarz,
+});
+/** Wydatki od najnowszych: połączone, jeden pasujący, jeden z zakupami na stacji, jeden bez tankowania i codzienne zakupy. */
+function wydatki(tankowania) {
+  const przedostatnie = tankowania.at(-2);
+  return [
+    wydatek('w24', '2026-12-18', 168.4, 'Stacja paliw'), wydatek('w-inny', '2026-12-16', 126.5, 'Sklep', 'Zakupy domowe'),
+    ...Array.from({ length: 25 }, (_, i) => wydatek(`w-d${i}`, `2026-12-${10 + (i % 10)}`, 20 + 7 * i, `Sklep ${i + 1}`, 'Zakupy domowe')),
+    wydatek('w22', '2026-12-03', przedostatnie.kwota_paragonu, 'Stacja paliw'), wydatek('w-bez', '2026-10-25', 80, 'Stacja przy autostradzie'),
+    ...tankowania.filter(t => t.transakcja_id).map(t => wydatek(t.transakcja_id, t.data, t.wydatek_kwota)).toReversed(),
+  ];
+}
+const naPaliwo = (w) => w.podkategoria === 'Paliwo';
+
 /** Jak pojazdy.v_miesieczne. */
-function miesieczne(tankowania) {
+function miesieczne(tankowania, naPaliwoWydatki) {
   return [...new Set(tankowania.map(t => `${t.data.slice(0, 7)}-01`))].map((miesiac) => {
     const jego = tankowania.filter(t => t.data.startsWith(miesiac.slice(0, 7)));
     const suma = (pole, lista = jego) => lista.reduce((s, t) => s + (t[pole] ?? 0), 0);
+    const koszty = naPaliwoWydatki.filter(w => w.data.startsWith(miesiac.slice(0, 7)));
     const zKosztem = jego.filter(t => t.koszt_odcinka != null);
     return {
-      miesiac, koszt_wydatkow: suma('wydatek_kwota'), liczba_wydatkow: jego.filter(t => t.transakcja_id).length, wydatki_bez_tankowania: 0,
+      miesiac, koszt_wydatkow: suma('kwota', koszty), liczba_wydatkow: koszty.length,
+      wydatki_bez_tankowania: koszty.length - jego.filter(t => t.transakcja_id).length,
       litry: suma('litry'), liczba_tankowan: jego.length, tankowania_bez_wydatku: jego.filter(t => !t.transakcja_id).length,
       spalanie_l_100km: suma('dystans_odcinka_km') ? (suma('litry_odcinka') * 100) / suma('dystans_odcinka_km') : null,
       koszt_km: zKosztem.length ? suma('koszt_odcinka', zKosztem) / suma('dystans_odcinka_km', zKosztem) : null,
@@ -59,13 +76,14 @@ function miesieczne(tankowania) {
   });
 }
 
-/** 'dane' | 'pusto' | 'same-wydatki' (bez auta) → wiersze według tabel schematu pojazdy. */
+/** 'dane' | 'pusto' | 'same-wydatki' (bez auta) → wiersze według tabel schematu pojazdy i wydatki w `transakcje`. */
 export function paliwoZBazy(scenariusz = 'dane') {
   if (scenariusz === 'pusto') return {};
   const tankowania = zbuduj();
-  const miesiace = miesieczne(tankowania);
+  const transakcje = wydatki(tankowania);
+  const miesiace = miesieczne(tankowania, transakcje.filter(naPaliwo));
   if (scenariusz === 'same-wydatki') {
     return { v_miesieczne: miesiace.map(m => ({ ...m, litry: null, liczba_tankowan: 0, tankowania_bez_wydatku: 0, spalanie_l_100km: null, koszt_km: null })) };
   }
-  return { auta: AUTA, v_tankowania: tankowania.toReversed(), v_miesieczne: miesiace };
+  return { transakcje, auta: AUTA, v_tankowania: tankowania.toReversed(), v_miesieczne: miesiace };
 }

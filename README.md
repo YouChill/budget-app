@@ -10,7 +10,7 @@ Aplikacja do śledzenia domowych wydatków i przychodów. Stworzona z myślą o 
 ## Funkcjonalności
 
 - **Pulpit** — strona startowa z jednym kafelkiem na obszar: wydatki bieżącego miesiąca z budżetem, operacje do rozliczenia, prąd, paliwo, oszczędności (kwoty zasłonięte do dotknięcia)
-- **Paliwo** — koszt paliwa z wydatków oraz wpisywane tankowania: spalanie od pełna do pełna, koszt kilometra, ostrzeżenia o nietypowym przebiegu, cenie i spalaniu; formularz działa tylko z siecią
+- **Paliwo** — koszt paliwa z wydatków oraz wpisywane tankowania: spalanie od pełna do pełna, koszt kilometra, ostrzeżenia o nietypowym przebiegu, cenie i spalaniu; łączenie tankowań z wydatkami z wyciągu (`src/components/paliwo/laczenie.js`), zawsze po potwierdzeniu; formularz działa tylko z siecią
 - **Oszczędności** — konta, lokaty i inwestycje z saldem wpisywanym raz w miesiącu: stan łączny, przyrost, część emerytalna (IKE, IKZE, PPE, PPK), historia
 - **Miesiąc** — podsumowanie miesiąca (przychody, wydatki, bilans)
 - **Dodawanie i edycja transakcji** — z kategorią, podkategorią, osobą i komentarzem; edycja zapisuje tylko pola zmienione od otwarcia formularza (typ, kategoria i podkategoria idą razem), więc zmiany różnych pól z dwóch urządzeń zostają obie, także z kolejki offline (`src/lib/zmianyTransakcji.js`)
