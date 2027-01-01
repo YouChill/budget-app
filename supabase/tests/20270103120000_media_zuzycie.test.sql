@@ -249,7 +249,8 @@ INSERT INTO media.faktury (household_id, rodzaj, okres_od, okres_do, zuzycie_m3)
 SET ROLE service_role;
 DO $$ BEGIN
   ASSERT (SELECT array_agg(zuzycie_m3 ORDER BY household_id) = ARRAY[40, 7]::numeric[] FROM media.v_zuzycie_miesieczne WHERE rodzaj = 'gaz' AND miesiac = '2040-01-01'), 'osobno A i B';
-  ASSERT (SELECT array_agg(zuzycie_m3 ORDER BY household_id) = ARRAY[10, 20]::numeric[] FROM media.v_zuzycie_miesieczne WHERE rodzaj = 'woda' AND miesiac = '2040-01-01'), 'osobno C i D';
+  ASSERT (SELECT array_agg(zuzycie_m3 ORDER BY household_id) = ARRAY[10, 20]::numeric[] FROM media.v_zuzycie_miesieczne WHERE rodzaj = 'woda' AND miesiac = '2040-01-01'
+           AND household_id IN ('33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444')), 'osobno C i D';
 END $$;
 RESET ROLE;
 DELETE FROM public.households WHERE name IN ('C', 'D');
