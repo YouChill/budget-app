@@ -36,6 +36,7 @@ vi.mock('../services/api', () => ({
 
 const kolejka = vi.hoisted(() => ({ czySesjaTrwa: null }));
 // Widok kolejki ma własne testy — tu tylko jego wpięcie w App.
+vi.mock('../services/media', () => ({ getMedia: async () => { throw new Error('atrapa'); } }));
 vi.mock('../components/YearlySummary', () => ({ default: ({ year }) => <p>podsumowanie {year}</p> }));
 vi.mock('../components/prad/Prad', () => ({ default: ({ widok }) => <p>widok {widok}</p> }));
 vi.mock('../components/kolejka/Kolejka', () => ({

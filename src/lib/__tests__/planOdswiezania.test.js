@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { utworzPlan } from '../planOdswiezania';
 
 // Wypisane, a nie z importu: bez `energia` Prąd na Pulpicie by się nie odświeżał.
-const WSZYSTKO = ['transakcje', 'kategorie', 'osoby', 'transakcje_dowody', 'budzety', 'zobowiazania', 'energia', 'oszczednosci', 'paliwo'];
+const WSZYSTKO = ['transakcje', 'kategorie', 'osoby', 'transakcje_dowody', 'budzety', 'zobowiazania', 'energia', 'oszczednosci', 'paliwo', 'media'];
 
 let oglos, wolno, plan;
 beforeEach(() => {

@@ -9,8 +9,9 @@ Aplikacja do śledzenia domowych wydatków i przychodów. Stworzona z myślą o 
 
 ## Funkcjonalności
 
-- **Pulpit** — strona startowa z jednym kafelkiem na obszar: wydatki bieżącego miesiąca z budżetem, operacje do rozliczenia, prąd, paliwo, oszczędności (kwoty zasłonięte do dotknięcia)
+- **Pulpit** — strona startowa z jednym kafelkiem na obszar: wydatki bieżącego miesiąca z budżetem, operacje do rozliczenia, prąd, gaz, paliwo, oszczędności (kwoty zasłonięte do dotknięcia)
 - **Paliwo** — koszt paliwa z wydatków oraz wpisywane tankowania: spalanie od pełna do pełna, koszt kilometra, ostrzeżenia o nietypowym przebiegu, cenie i spalaniu; łączenie tankowań z wydatkami z wyciągu (`src/components/paliwo/laczenie.js`), zawsze po potwierdzeniu; formularz działa tylko z siecią
+- **Gaz** — zużycie z faktur i odczytów licznika, koszt z wydatków, cena 1 kWh z rozliczeń, porównanie z poprzednim rokiem; faktura z kwotą zapisuje od razu wydatek albo łączy się z istniejącym, który już za nią jest; formularze działają tylko z siecią
 - **Oszczędności** — konta, lokaty i inwestycje z saldem wpisywanym raz w miesiącu: stan łączny, przyrost, część emerytalna (IKE, IKZE, PPE, PPK), historia
 - **Miesiąc** — podsumowanie miesiąca (przychody, wydatki, bilans)
 - **Dodawanie i edycja transakcji** — z kategorią, podkategorią, osobą i komentarzem; edycja zapisuje tylko pola zmienione od otwarcia formularza (typ, kategoria i podkategoria idą razem), więc zmiany różnych pól z dwóch urządzeń zostają obie, także z kolejki offline (`src/lib/zmianyTransakcji.js`)
@@ -272,6 +273,7 @@ więc ponowiony „Zapisz” po zerwanym połączeniu nie robi duplikatu (#251, 
 | `/wydatki/rok/2026` | Rok |
 | `/wydatki/do-rozliczenia`, `/wydatki/budzety`, `/wydatki/import` | Do rozliczenia, Budżety, Import CSV |
 | `/wydatki/oszczednosci` | Oszczędności (`src/components/oszczednosci`, dane w `src/services/oszczednosci.js`) |
+| `/media/gaz` | Gaz (`src/components/media`, dane w `src/services/media.js`) |
 | `/auto/paliwo` | Paliwo (`src/components/paliwo`, dane w `src/services/paliwo.js`) |
 | `/ustawienia` | kategorie i osoby |
 | `/prad/podsumowanie`, `/prad/wydajnosc`, `/prad/zuzycie`, `/prad/pompa`, `/prad/dziennik`, `/prad/taryfy` | moduł Prąd (dawny `/prad/pulpit` przekierowuje do podsumowania) |
