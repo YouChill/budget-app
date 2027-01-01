@@ -277,6 +277,28 @@ describe('nowa faktura', () => {
     expect(api.dodajFakture.mock.calls[1][2].tryb).toBe('nowy');
   });
 
+  it('wydatek na całą kwotę przy wpisanym udziale: uprzedza, że całość zostanie', async () => {
+    api.kandydaciWydatku.mockResolvedValue([KANDYDAT]);
+    await nowa({ ...Z_KWOTA, 'Nasz udział': '1/2' });
+    await klik('Zapisz');
+    await okno().findByRole('radio', { name: /14\.12\.2026/ });
+    expect(tekst(okno().getByRole('status'))).toMatch(/Wydatek zostaje bez zmian: 472,40 zł, a nasz udział w fakturze to 236,20 zł/);
+  });
+
+  it('po wyborze „Żaden z nich” i nieznanym wyniku ponowienie nadal wskazuje nowy wydatek', async () => {
+    api.kandydaciWydatku.mockResolvedValue([KANDYDAT]);
+    api.dodajFakture.mockRejectedValueOnce(BRAK_SIECI);
+    await nowa(Z_KWOTA);
+    await klik('Zapisz');
+    await user.click(await okno().findByRole('radio', { name: /Żaden z nich/ }));
+    await klik('Zapisz');
+    await okno().findByRole('alert');
+    await klik('Wróć');
+    expect(screen.getByRole('dialog')).toHaveFocus();
+    await klik('Zapisz');
+    expect(await okno().findByRole('radio', { name: /Żaden z nich/ })).toBeChecked();
+  });
+
   it('wydatek równy naszemu udziałowi nie wywołuje ostrzeżenia o innej kwocie', async () => {
     api.kandydaciWydatku.mockResolvedValue([{ ...KANDYDAT, kwota: 236.2 }]);
     await nowa({ ...Z_KWOTA, 'Nasz udział': '1/2' });

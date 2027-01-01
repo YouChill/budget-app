@@ -24,7 +24,7 @@ const BLEDY = {
   ZMIENIONY_OBOK: 'Wydatek tej faktury odłączono albo usunięto na innym urządzeniu. Zamknij okno i otwórz ją z listy jeszcze raz.',
   MD002: 'Ta faktura ma już wydatek, więc nowego nie dodano.',
   MD003: 'Wydatek potwierdził już bank. Zamknij okno i otwórz fakturę z listy jeszcze raz.',
-  MD004: 'Ta faktura ma już inny wydatek, zapisany wcześniej albo na innym urządzeniu. Zamknij okno i sprawdź listę.',
+  MD004: 'Ta faktura ma już inny wydatek, zapisany wcześniej albo na innym urządzeniu. Zamknij okno i sprawdź listę. Jeśli tamten wydatek jest zbędny, usuń fakturę razem z nim i dodaj ją jeszcze raz.',
   MD005: 'Ten wydatek należy już do innej faktury. Kliknij „Wróć” i zapisz jeszcze raz.',
 };
 // Przy edycji faktury, która ma wydatek, nie ma czego wybierać: musi najpierw oddać swój.
@@ -37,10 +37,13 @@ const DATY = { okres_od: 'Okres od', okres_do: 'Okres do', data_wystawienia: 'Da
 const wybierz = (rekord, pola) => Object.fromEntries(pola.map(p => [p, rekord[p]]));
 
 /** Wydatki, które mogą być już tym rachunkiem, albo nowy. */
-function WyborWydatku({ kandydaci, tylkoTen, wybor, onWybierz, kwotaFaktury, kwotaUdzialu }) {
+function WyborWydatku({ kandydaci, tylkoTen, wybor, onWybierz, kwotaFaktury, udzial }) {
   const naglowekRef = useRef(null);
   useEffect(() => naglowekRef.current?.focus(), []);
   const wybrany = kandydaci.find(k => k.id === wybor);
+  const powinno = udzialWGroszach(naGrosze(kwotaFaktury), udzial) / 100;
+  // Wydatek już podzielony, a udziału nie wpisano: rachunek jest ten sam.
+  const inny = wybrany && wybrany.kwota !== powinno && (udzial !== null || wybrany.kwota_pelna !== kwotaFaktury);
   const opcja = (id, tresc) => (
     <label key={id} className="flex items-start gap-3 min-h-11 py-2 text-sm">
       <input type="radio" name="wydatek" checked={wybor === id} onChange={() => onWybierz(id)} className="mt-0.5 h-5 w-5 shrink-0 accent-indigo-600" />
@@ -65,9 +68,9 @@ function WyborWydatku({ kandydaci, tylkoTen, wybor, onWybierz, kwotaFaktury, kwo
         )))}
         {!tylkoTen && opcja('nowy', <span className="text-gray-800">Żaden z nich, dodaj nowy wydatek</span>)}
       </fieldset>
-      {wybrany && ![kwotaFaktury, kwotaUdzialu].includes(wybrany.kwota) && wybrany.kwota_pelna !== kwotaFaktury && (
+      {inny && (
         <p role="status" className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800">
-          Wydatek zostaje bez zmian: {formatCurrency(wybrany.kwota)}, a na fakturze jest {formatCurrency(kwotaFaktury)}.
+          Wydatek zostaje bez zmian: {formatCurrency(wybrany.kwota)}, a {udzial ? 'nasz udział w fakturze to' : 'na fakturze jest'} {formatCurrency(powinno)}.
         </p>
       )}
     </div>
@@ -77,9 +80,9 @@ function WyborWydatku({ kandydaci, tylkoTen, wybor, onWybierz, kwotaFaktury, kwo
 /**
  * Nowa faktura albo zmiana istniejącej. Z kwotą zapisuje też wydatek: nowy albo wybrany z pasujących.
  * Kwotę, osobę i termin zmienia się tu, dopóki wydatek czeka na bank; potem tylko w Miesiącu.
- * `faktury` wszystkich rodzajów z ekranu, od najnowszych. Działa tylko z siecią.
+ * `rodzaje`: { rodzaj: nazwa } do wyboru przy nowej; `faktury` wszystkich tych rodzajów, od najnowszych. Działa tylko z siecią.
  */
-export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzedawcy, zKwh, onZamknij, onZmiana }) {
+export default function FormularzFaktury({ rodzaje, wpis, faktury, osoby, sprzedawcy, zKwh, onZamknij, onZmiana }) {
   const { addToast } = useToast();
   const nieznanyRef = useRef(false);
   const wysylaRef = useRef(false);
@@ -93,10 +96,16 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
     poZamknieciu: () => (nieznanyRef.current ? PO_ZAMKNIECIU : null),
   });
   const zamkniety = maWydatek && !wpis.czeka_na_bank; // potwierdzony przez bank albo bez wyciągu
+  // Nowa faktura jest zwykle od tego samego sprzedawcy i dzielona tak samo jak poprzednia.
+  const podpowiedz = (rodzaj) => {
+    const f = faktury.find(x => x.rodzaj === rodzaj && x.kontrahent);
+    return { udzial: f?.udzial ?? '', kontrahent: f?.kontrahent ?? '', osoba: f?.osoba ?? osoby[0] ?? '' };
+  };
   const [poczatkowe] = useState(() => {
-    // Nowa faktura jest zwykle od tego samego sprzedawcy i dzielona tak samo.
-    const wzor = wpis ?? faktury.find(f => f.rodzaj === rodzaj && f.kontrahent);
+    const rodzaj = wpis?.rodzaj ?? Object.keys(rodzaje)[0];
+    const wzor = wpis ?? podpowiedz(rodzaj);
     return {
+      rodzaj,
       typ: wpis?.typ ?? 'rozliczenie', numer: wpis?.numer ?? '', okres_od: wpis?.okres_od ?? '', okres_do: wpis?.okres_do ?? '',
       zuzycie_m3: naTekst(wpis?.zuzycie_m3), zuzycie_kwh: naTekst(wpis?.zuzycie_kwh), uwagi: wpis?.uwagi ?? '',
       kwota_pelna: naTekst(wpis?.kwota_pelna), udzial: wzor?.udzial ?? '', kontrahent: wzor?.kontrahent ?? '',
@@ -111,6 +120,7 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
   const [pyta, setPyta] = useState(null); // 'usun' | 'rozlacz'
   const [usunWydatek, setUsunWydatek] = useState(false);
   const [noweId] = useState(() => ({ faktura: crypto.randomUUID(), wydatek: crypto.randomUUID() }));
+  const nowyRef = useRef(false); // w poprzedniej próbie wybrano „Żaden z nich”
   const wybranyRef = useRef(null); // wydatek wskazany w poprzedniej próbie: jeśli dotarła, wśród pasujących już go nie ma
   const zWydatkiemRef = useRef(false); // próba o nieznanym wyniku mogła zapisać wydatek
   const otwartyRef = useRef(true);
@@ -122,6 +132,12 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
   const ramkaRef = useRef(null);
   const ustaw = (nazwa) => (w) => setPola(p => ({ ...p, [nazwa]: w }));
   const pole = polaZe(pola, ustaw);
+  const { rodzaj } = pola;
+  // Podpowiedź poprzedniego rodzaju zamieniamy, a to, co wpisano ręcznie, zostaje.
+  const zmienRodzaj = (nowy) => setPola(p => {
+    const [stara, nowa] = [podpowiedz(p.rodzaj), podpowiedz(nowy)];
+    return { ...p, rodzaj: nowy, ...Object.fromEntries(Object.keys(nowa).filter(n => p[n] === stara[n]).map(n => [n, nowa[n]])) };
+  });
 
   const wartosci = (z) => ({
     typ: z.typ, numer: z.numer.trim() || null, okres_od: z.okres_od || null, okres_do: z.okres_do || null,
@@ -139,7 +155,7 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
     const zlaData = Object.keys(DATY).find(d => pozaZakresem(w[d]));
     if (zlaData) return `W polu „${DATY[zlaData]}” podaj datę z lat 2000–2100.`;
     if (w.okres_do < w.okres_od) return 'Koniec okresu nie może być przed początkiem.';
-    if (w.zuzycie_m3 !== null && !(w.zuzycie_m3 >= 0)) return 'W polu „Zużycie, m³” wpisz liczbę, np. 123,4.';
+    if (w.zuzycie_m3 !== null && !(w.zuzycie_m3 >= 0)) return `W polu „${rodzaj === 'scieki' ? 'Ilość' : 'Zużycie'}, m³” wpisz liczbę, np. 123,4.`;
     if (w.zuzycie_kwh !== null && !(w.zuzycie_kwh >= 0)) return 'W polu „Zużycie, kWh” wpisz liczbę, np. 1234,5.';
     if (zamkniety) return null;
     if (w.kwota_pelna === null) {
@@ -202,6 +218,7 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
     if (kandydaci) {
       if (!wybor) return zapis.setBlad('Wybierz wydatek albo „Żaden z nich”.');
       wybranyRef.current = kandydaci.find(k => k.id === wybor) ?? null;
+      nowyRef.current = wybor === 'nowy';
       return wyslijZapis(wybor === 'nowy' ? { tryb: 'nowy', id: noweId.wydatek } : { tryb: 'istniejacy', id: wybor });
     }
     const blad = problem();
@@ -219,7 +236,7 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
       const lista = poprzedni && !pasujace.some(k => k.id === poprzedni.id) ? [poprzedni, ...pasujace] : pasujace;
       if (lista.length) {
         setKandydaci(lista);
-        setWybor(poprzedni?.id ?? (lista.length === 1 ? lista[0].id : null));
+        setWybor(poprzedni?.id ?? (nowyRef.current ? 'nowy' : lista.length === 1 ? lista[0].id : null));
         return;
       }
     } catch (err) {
@@ -243,8 +260,7 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
     return (
       <Okno tytul="Czy ten rachunek jest już w wydatkach?" zapis={stanOkna} onSubmit={zapisz} onAnuluj={zamknij}
         akcja={<button type="button" disabled={stanOkna.trwa} onClick={wroc} className="min-h-11 px-2 text-sm font-medium text-indigo-700 hover:underline disabled:opacity-50">Wróć</button>}>
-        <WyborWydatku kandydaci={kandydaci} tylkoTen={tylkoTen} wybor={wybor} onWybierz={setWybor} kwotaFaktury={w.kwota_pelna}
-          kwotaUdzialu={udzialWGroszach(naGrosze(w.kwota_pelna), w.udzial) / 100} />
+        <WyborWydatku kandydaci={kandydaci} tylkoTen={tylkoTen} wybor={wybor} onWybierz={setWybor} kwotaFaktury={w.kwota_pelna} udzial={w.udzial} />
       </Okno>
     );
   }
@@ -256,6 +272,11 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
     <Okno tytul={wpis ? 'Faktura' : 'Nowa faktura'} zapis={stanOkna} onSubmit={zapisz} onAnuluj={zamknij}
       akcja={wpis && <PrzyciskUsun zapis={stanOkna} onClick={() => setPyta('usun')} />}>
       <div ref={ramkaRef} className="space-y-4">
+        {wpis ? Object.keys(rodzaje).length > 1 && <p className="text-sm font-medium text-gray-700">{rodzaje[rodzaj]}</p> : Object.keys(rodzaje).length > 1 && (
+          <Pole etykieta="Za co"><select value={rodzaj} onChange={(e) => zmienRodzaj(e.target.value)} className={POLE}>
+            {Object.entries(rodzaje).map(([id, nazwa]) => <option key={id} value={id}>{nazwa}</option>)}
+          </select></Pole>
+        )}
         <div className="grid grid-cols-2 items-end gap-3">
           <Pole etykieta="Rodzaj"><select value={pola.typ} onChange={(e) => ustaw('typ')(e.target.value)} className={POLE}>
             {Object.entries(TYPY).map(([id, nazwa]) => <option key={id} value={id}>{nazwa}</option>)}
@@ -263,7 +284,7 @@ export default function FormularzFaktury({ rodzaj, wpis, faktury, osoby, sprzeda
           <Pole etykieta="Numer" opcjonalne><input maxLength={100} {...pole.tekst('numer')} /></Pole>
           <Pole etykieta="Okres od"><input {...pole.data('okres_od')} /></Pole>
           <Pole etykieta="Okres do"><input {...pole.data('okres_do')} /></Pole>
-          <Pole etykieta="Zużycie, m³" opcjonalne><input {...pole.liczba('zuzycie_m3')} /></Pole>
+          <Pole etykieta={rodzaj === 'scieki' ? 'Ilość, m³' : 'Zużycie, m³'} opcjonalne><input {...pole.liczba('zuzycie_m3')} /></Pole>
           {zKwh && <Pole etykieta="Zużycie, kWh" opcjonalne><input {...pole.liczba('zuzycie_kwh')} /></Pole>}
         </div>
         {!zamkniety && (

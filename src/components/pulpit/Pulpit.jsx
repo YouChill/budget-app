@@ -4,6 +4,7 @@ import KafelekKolejki from './KafelekKolejki';
 import KafelekOszczednosci from './KafelekOszczednosci';
 import KafelekPaliwa from './KafelekPaliwa';
 import KafelekPradu from './KafelekPradu';
+import KafelekWody from './KafelekWody';
 
 /**
  * Strona startowa (#285): jeden kafelek na obszar. Dane miesiąca, budżetów i kolejki
@@ -15,6 +16,7 @@ export default function Pulpit({ okres, isOffline, miesiac, budzety, kolejka }) 
       <KafelekWydatkow className="md:col-span-2" okres={okres} isOffline={isOffline} miesiac={miesiac} budzety={budzety} kolejka={kolejka} />
       <KafelekPradu isOffline={isOffline} />
       <KafelekGazu isOffline={isOffline} />
+      <KafelekWody isOffline={isOffline} />
       <KafelekPaliwa isOffline={isOffline} />
       <KafelekOszczednosci isOffline={isOffline} />
       <KafelekKolejki isOffline={isOffline} kolejka={kolejka} />

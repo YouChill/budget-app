@@ -62,6 +62,31 @@ export const porownanieZuzycia = (wiersze) =>
 export const porownanieKosztu = (wiersze, biezacy) =>
   porownanie(wiersze, 'koszt', w => w.koszt !== null && w.miesiac < biezacy, w => w.kosztPrzed !== null);
 
+/** Co jest nie tak ze zużyciem miesiąca z rokObokRoku; pusty tekst, gdy jest pewne albo go nie ma. */
+export const opisStanu = (w) => (w.zuzycie === null ? '' : !w.pelny ? 'niepełny' : w.szacowany ? 'szacowany' : '');
+
+/** To samo dla miesiąca z polaczMiesiace. */
+export const stanMiesiaca = (m) => (m ? opisStanu({ ...m, zuzycie: m.zuzycie_m3 ?? m.zuzycie_kwh }) : '');
+
+/** Miesiące kilku rodzajów razem: { koszt, czekaja_na_bank, koszty: { rodzaj: kwota } }, po kolei. `wedlugRodzaju`: { rodzaj: Map }. */
+export function razem(wedlugRodzaju) {
+  const pary = Object.entries(wedlugRodzaju);
+  const miesiace = [...new Set(pary.flatMap(([, mapa]) => [...mapa.keys()]))].sort();
+  return new Map(miesiace.map(miesiac => {
+    const koszty = Object.fromEntries(pary.map(([rodzaj, mapa]) => [rodzaj, mapa.get(miesiac)?.koszt ?? null]));
+    const znane = Object.values(koszty).filter(k => k !== null);
+    return [miesiac, {
+      miesiac, koszty, koszt: znane.length ? suma(znane.map(k => ({ k })), 'k') : null,
+      czekaja_na_bank: pary.reduce((s, [, mapa]) => s + (mapa.get(miesiac)?.czekaja_na_bank ?? 0), 0),
+    }];
+  }));
+}
+/** Woda i ścieki to osobne rachunki: miesiąc z jednym z nich nie jest kompletny. `m` z razem(). */
+export const brakRachunku = (m) => {
+  const { woda, scieki } = m?.koszty ?? {};
+  return woda && !scieki ? 'bez ścieków' : scieki && !woda ? 'bez wody' : '';
+};
+
 /** Ostatni miesiąc z danymi z każdego dnia i jego zużycie rok wcześniej; null, gdy takiego nie ma. */
 export function ostatniPelny(miesiace, pole) {
   const pelne = [...miesiace.values()].filter(m => m.pelny && m[pole] !== null);

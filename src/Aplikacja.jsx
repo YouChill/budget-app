@@ -66,6 +66,7 @@ const SettingsPanel = leniwy('SettingsPanel', () => import('./components/setting
 const Oszczednosci = leniwy('Oszczednosci', () => import('./components/oszczednosci/Oszczednosci'));
 const Paliwo = leniwy('Paliwo', () => import('./components/paliwo/Paliwo'));
 const Gaz = leniwy('Gaz', () => import('./components/media/Gaz'));
+const Woda = leniwy('Woda', () => import('./components/media/Woda'));
 const Prad = leniwy('Prad', () => import('./components/prad/Prad'));
 
 const POZYCJA = Object.fromEntries(POZYCJE.map(p => [p.id, p]));
@@ -607,6 +608,10 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
               <Route
                 path={POZYCJA.gaz.sciezka}
                 element={<TylkoOnline isOffline={isOffline}><Gaz /></TylkoOnline>}
+              />
+              <Route
+                path={POZYCJA.woda.sciezka}
+                element={<TylkoOnline isOffline={isOffline}><Woda /></TylkoOnline>}
               />
               <Route
                 path={POZYCJA.paliwo.sciezka}

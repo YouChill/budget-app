@@ -33,7 +33,7 @@ export async function getMedia(rodzaje) {
     getOsoby(),
     getAliasyKontrahentow(),
   ]);
-  return { faktury: faktury.map(bezCofnietego), odczyty, zuzycie, koszty, osoby, sprzedawcy: [...new Set(aliasy.map(a => a.kontrahent))] };
+  return { faktury: faktury.map(bezCofnietego), odczyty, zuzycie, koszty, osoby, sprzedawcy: [...new Set([...faktury.map(f => f.kontrahent).filter(Boolean), ...aliasy.map(a => a.kontrahent)])] };
 }
 
 // `autor` to zalogowany w chwili kliknięcia: po zmianie konta zapis rzuca ZmianaKonta (#200).
