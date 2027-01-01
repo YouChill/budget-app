@@ -32,10 +32,9 @@ export const zastosujParowanie = (lista, wyniki, kategorie) =>
     };
     // Któraś z pasujących faktur ma już wydatek: bez wyboru powstałby drugi (#300).
     dedup.wymagaWyboru = (w.kandydaci || []).some(z => z.wydatek);
-    if (w.status !== 'polaczona') {
-      if (w.zobowiazanie) dedup.zobowiazanie = wybierz(w.zobowiazanie, ['id', 'kontrahent', 'dokument']);
-      return { ...tx, _dedup: dedup };
-    }
+    // Do weryfikacji z zobowiązaniem: para była pewna, ale tę samą kwotę ma faktura, której wydatek
+    // czeka na bank. Kategoria i udział są potrzebne, gdyby to jednak był osobny wydatek.
+    if (!w.zobowiazanie) return { ...tx, _dedup: dedup };
 
     const z = w.zobowiazanie;
     const next = { ...tx };

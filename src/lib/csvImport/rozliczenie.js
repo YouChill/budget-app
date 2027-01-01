@@ -92,17 +92,31 @@ export function zastosujPropozycje(lista, kontekst, kategorie) {
 }
 
 /**
- * Zobowiązania zmieniły się przy otwartej liście (faktura dodana na innym urządzeniu). Propozycji
- * nie liczymy od nowa; zmieniają się tylko wiersze, które zrobiłyby drugi wydatek obok tego z faktury.
+ * Zobowiązania zmieniły się przy otwartej liście: na innym urządzeniu dodano albo usunięto fakturę.
+ * Propozycji nie liczymy od nowa. Zmieniają się tylko wiersze, które zrobiłyby drugi wydatek obok
+ * tego z faktury, i te, które wskazują wydatek już usunięty. Kwota, udział, kategoria i świadomy
+ * wybór użytkownika zostają.
  */
 export function uwzglednijFaktury(lista, kontekst, kategorie) {
-  const brutto = lista.map((tx) => ({ ...tx, kwota: tx._dowod.kwotaPelna }));
+  const brutto = lista.map((tx) => ({ ...tx, kwota: tx._dowod.kwotaPelna, _dedup: {} }));
   return zastosujPropozycje(brutto, kontekst, kategorie).map(({ _dedup: nowe }, i) => {
     const tx = lista[i];
     const stare = tx._dedup;
-    const dotyczy = nowe.czekajacy || nowe.wymagaWyboru;
-    if (!dotyczy || stare.czekajacy || stare.wymagaWyboru || stare.akcja === 'dolacz' || tx._zapis || tx._rozliczony) return tx;
-    return { ...tx, _dedup: { ...stare, ...nowe } };
+    const wybrany = stare.akcja === 'dolacz' ? stare.dolaczDo : null;
+    const bylo = stare.czekajacy || stare.wymagaWyboru;
+    if (tx._zapis || tx._rozliczony || stare.wybrano || !(bylo || nowe.czekajacy || nowe.wymagaWyboru)) return tx;
+    // Wskazany wpis nadal jest (albo nie ma nic wspólnego z fakturą).
+    if (wybrany && (!bylo || nowe.czekajacy?.id === wybrany || nowe.reczne.some((t) => t.id === wybrany))) return tx;
+    const odznaczony = stare.wybrana === false && !stare.wymagaWyboru && !bezKategorii(tx);
+    return {
+      ...tx,
+      _dedup: {
+        ...stare, ...nowe,
+        czekajacy: nowe.czekajacy, zobowiazanie: nowe.zobowiazanie, dolaczDo: nowe.dolaczDo ?? null,
+        udzial: stare.udzial ?? null, kwotaPelna: stare.kwotaPelna ?? null,
+        wybrana: nowe.czekajacy ? !odznaczony : !nowe.wymagaWyboru && stare.wybrana !== false && !bezKategorii(tx),
+      },
+    };
   });
 }
 

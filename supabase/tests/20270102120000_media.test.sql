@@ -282,6 +282,28 @@ BEGIN
   ASSERT media.usun_fakture(pg_temp.fid(102), true);
   ASSERT (SELECT status = 'otwarte' AND transakcja_id IS NULL AND NOT czeka_na_bank FROM budzet.zobowiazania WHERE id = r), 'mail nadal mówi, że jest co zapłacić';
 
+  -- Zwolnione zobowiązanie z maila zostaje, bez wydatku, a faktura przejmuje inny dokument.
+  INSERT INTO budzet.zobowiazania (household_id, kontrahent, dokument, gmail_thread) VALUES
+    ('11111111-1111-1111-1111-111111111111', 'gazownia', 'MAIL/A', 'watek'), ('11111111-1111-1111-1111-111111111111', 'gazownia', 'MAIL/B', 'watek');
+  PERFORM media.zapisz_fakture(pg_temp.f(111, '{"numer": "MAIL/A"}'));
+  PERFORM media.zapisz_fakture(pg_temp.f(111, '{"numer": "MAIL/B"}'));
+  ASSERT (SELECT array_agg((dokument, transakcja_id IS NULL, czeka_na_bank)::text ORDER BY dokument) = ARRAY['(MAIL/A,t,f)', '(MAIL/B,f,t)']
+            FROM budzet.zobowiazania WHERE dokument LIKE 'MAIL/%'), 'A zwolnione, B przejęte';
+  PERFORM media.zapisz_fakture(pg_temp.f(111, '{"numer": "MAIL/C"}'));
+  ASSERT (SELECT dokument = 'MAIL/B' FROM budzet.zobowiazania WHERE transakcja_id = pg_temp.wid(111)), 'dokumentu z maila nie nadpisuje';
+
+  -- „To ten sam wpis” przy rachunku, który radar zapisał osobno: oba zobowiązania zamknięte,
+  -- a dopisanie numeru łączy fakturę z tym z maila.
+  PERFORM media.zapisz_fakture(pg_temp.f(112, '{"numer": null}'));
+  INSERT INTO budzet.zobowiazania (household_id, kontrahent, dokument, gmail_thread)
+  VALUES ('11111111-1111-1111-1111-111111111111', 'gazownia', 'TEST/GAZ/112', 'watek') RETURNING id INTO r;
+  PERFORM budzet.kolejka_zatwierdz(jsonb_build_object('pozycje', jsonb_build_array(jsonb_build_object(
+    'dowod_id', pg_temp.bank('wyciag-112', '2032-02-18', 312), 'transakcja_id', pg_temp.wid(112), 'zobowiazanie_id', r))));
+  ASSERT (SELECT count(*) = 2 AND bool_and(status = 'oplacone' AND NOT czeka_na_bank) FROM budzet.zobowiazania WHERE transakcja_id = pg_temp.wid(112)), 'oba zapłacone';
+  PERFORM media.zapisz_fakture(pg_temp.f(112));
+  ASSERT (SELECT zobowiazanie_id = r FROM media.faktury WHERE id = pg_temp.fid(112))
+     AND (SELECT count(*) = 1 FROM budzet.zobowiazania WHERE transakcja_id = pg_temp.wid(112)), 'zostaje jedno, to z maila';
+
   -- Zmiana numeru na dokument, który ma już inny wydatek.
   PERFORM media.zapisz_fakture(pg_temp.f(103));
   ASSERT pg_temp.blad($q$SELECT media.zapisz_fakture(pg_temp.f(103, '{"rodzaj": "woda", "numer": "TEST/GAZ/101"}'))$q$) = 'MD002', 'zajęty dokument';

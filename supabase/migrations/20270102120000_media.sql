@@ -191,6 +191,10 @@ BEGIN
       v_dodane := v_dodane + 1;
       v_status := 'dodana';
     ELSIF v_poz ->> 'transakcja_id' IS NOT NULL THEN
+      -- Zobowiązanie przed wydatkiem, jak przy zapisie faktury: inaczej oba zapisy się zakleszczają.
+      PERFORM 1 FROM budzet.zobowiazania z
+       WHERE z.household_id = v_hh AND z.transakcja_id = (v_poz ->> 'transakcja_id')::uuid
+       ORDER BY z.id FOR UPDATE;
       SELECT t.id INTO v_tx_id FROM budzet.transakcje t
       WHERE t.id = (v_poz ->> 'transakcja_id')::uuid AND t.household_id = v_hh;
       IF v_tx_id IS NULL THEN
@@ -217,6 +221,8 @@ BEGIN
        AND v_dowod ->> 'zrodlo' IN ('millennium', 'pko', 'revolut', 'csv')
        AND budzet.import_potwierdz_wydatek(v_tx_id, (v_dowod ->> 'data')::date) THEN
       v_polaczone := v_polaczone + 1;
+      -- Wskazane zobowiązanie bywa inne (ten sam rachunek z maila): też jest zapłacone.
+      PERFORM budzet.import_zamknij_zobowiazanie((v_poz ->> 'zobowiazanie_id')::uuid, v_tx_id);
     ELSIF v_poz ->> 'zobowiazanie_id' IS NOT NULL AND v_tx_id IS NOT NULL THEN
       IF budzet.import_zamknij_zobowiazanie((v_poz ->> 'zobowiazanie_id')::uuid, v_tx_id) THEN
         v_polaczone := v_polaczone + 1;
@@ -303,6 +309,10 @@ BEGIN
       v_zatwierdzone := v_zatwierdzone + 1;
       v_status := 'dodana';
     ELSE
+      -- Zobowiązanie przed wydatkiem, jak przy zapisie faktury: inaczej oba zapisy się zakleszczają.
+      PERFORM 1 FROM budzet.zobowiazania z
+       WHERE z.household_id = v_hh AND z.transakcja_id = (v_poz ->> 'transakcja_id')::uuid
+       ORDER BY z.id FOR UPDATE;
       SELECT t.id INTO v_tx_id FROM budzet.transakcje t
       WHERE t.id = (v_poz ->> 'transakcja_id')::uuid AND t.household_id = v_hh;
       IF v_tx_id IS NULL THEN
@@ -319,6 +329,8 @@ BEGIN
 
     IF budzet.import_potwierdz_wydatek(v_tx_id, v_dowod.data) THEN
       v_polaczone := v_polaczone + 1;
+      -- Wskazane zobowiązanie bywa inne (ten sam rachunek z maila): też jest zapłacone.
+      PERFORM budzet.import_zamknij_zobowiazanie((v_poz ->> 'zobowiazanie_id')::uuid, v_tx_id);
     ELSIF v_poz ->> 'zobowiazanie_id' IS NOT NULL
        AND budzet.import_zamknij_zobowiazanie((v_poz ->> 'zobowiazanie_id')::uuid, v_tx_id) THEN
       v_polaczone := v_polaczone + 1;
@@ -643,13 +655,13 @@ BEGIN
   -- Zobowiązanie: po nim wyciąg znajdzie ten wydatek, a radar Gmail nie doda faktury drugi raz.
   SELECT * INTO v_z FROM budzet.zobowiazania
    WHERE household_id = v_hh AND (id = v_f.zobowiazanie_id OR transakcja_id = v_tx_id)
-   ORDER BY (transakcja_id = v_tx_id) DESC NULLS LAST LIMIT 1 FOR UPDATE;
+   ORDER BY (id = v_f.zobowiazanie_id) DESC NULLS LAST, created_at, id LIMIT 1 FOR UPDATE;
   IF v_kontrahent IS NOT NULL THEN
     SELECT * INTO v_inne FROM budzet.zobowiazania
      WHERE household_id = v_hh AND kontrahent = v_kontrahent AND dokument = v_dokument
        AND id IS DISTINCT FROM v_z.id FOR UPDATE;
   END IF;
-  IF v_inne.id IS NOT NULL AND (v_z.id IS NULL OR v_inne.transakcja_id IS NULL) THEN
+  IF v_inne.id IS NOT NULL AND (v_z.id IS NULL OR v_inne.transakcja_id IS NULL OR v_inne.transakcja_id = v_tx_id) THEN
     -- Właściwy dokument już jest, np. z radaru, a faktura miała dotąd inny numer albo sprzedawcę:
     -- przejmujemy go, bo dwa zobowiązania za jeden rachunek dałyby dwa wydatki.
     IF v_z.id IS NOT NULL THEN
