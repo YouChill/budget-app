@@ -10,15 +10,15 @@
 BEGIN;
 SET LOCAL statement_timeout = '120s';
 
-CREATE FUNCTION pg_temp.hh() RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT 'a0000000-de00-de00-de00-000000000001'::uuid $$;
-CREATE FUNCTION pg_temp.dzis() RETURNS date LANGUAGE sql STABLE AS $$ SELECT (now() AT TIME ZONE 'Europe/Warsaw')::date $$;
-CREATE FUNCTION pg_temp.m0() RETURNS date LANGUAGE sql STABLE AS $$ SELECT date_trunc('month', pg_temp.dzis())::date $$;
+CREATE OR REPLACE FUNCTION pg_temp.hh() RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT 'a0000000-de00-de00-de00-000000000001'::uuid $$;
+CREATE OR REPLACE FUNCTION pg_temp.dzis() RETURNS date LANGUAGE sql STABLE AS $$ SELECT (now() AT TIME ZONE 'Europe/Warsaw')::date $$;
+CREATE OR REPLACE FUNCTION pg_temp.m0() RETURNS date LANGUAGE sql STABLE AS $$ SELECT date_trunc('month', pg_temp.dzis())::date $$;
 -- Stałe id: ponowne zasianie nadaje te same.
-CREATE FUNCTION pg_temp.id(klucz text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('de000000' || substr(md5(klucz), 9))::uuid $$;
+CREATE OR REPLACE FUNCTION pg_temp.id(klucz text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('de000000' || substr(md5(klucz), 9))::uuid $$;
 -- Powtarzalny „los” 0–1.
-CREATE FUNCTION pg_temp.los(klucz text) RETURNS float8 LANGUAGE sql IMMUTABLE AS $$ SELECT ('x' || substr(md5(klucz), 1, 7))::bit(28)::int / 268435456.0 $$;
+CREATE OR REPLACE FUNCTION pg_temp.los(klucz text) RETURNS float8 LANGUAGE sql IMMUTABLE AS $$ SELECT ('x' || substr(md5(klucz), 1, 7))::bit(28)::int / 268435456.0 $$;
 -- Zima = 1, lato = 0.
-CREATE FUNCTION pg_temp.zima(d date) RETURNS float8 LANGUAGE sql IMMUTABLE AS $$ SELECT (1 + cos(2 * pi() * (extract(doy FROM d) - 15) / 365)) / 2 $$;
+CREATE OR REPLACE FUNCTION pg_temp.zima(d date) RETURNS float8 LANGUAGE sql IMMUTABLE AS $$ SELECT (1 + cos(2 * pi() * (extract(doy FROM d) - 15) / 365)) / 2 $$;
 
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.households WHERE id = pg_temp.hh() AND name = 'Rodzina Demo') THEN
@@ -30,6 +30,11 @@ DO $$ BEGIN
 END $$;
 
 -- ═══ Sprzątanie poprzedniego zasiewu ═══
+-- Miesiące z własnymi wpisami demo nie dostają codziennych wydatków, chyba że miały je już z poprzedniego
+-- zasiewu: wtedy własny wpis doszedł później i nie może skasować reszty miesiąca.
+CREATE TEMP TABLE zajete ON COMMIT DROP AS
+  SELECT date_trunc('month', data)::date AS m FROM budzet.transakcje WHERE household_id = pg_temp.hh()
+   GROUP BY 1 HAVING bool_or(id::text NOT LIKE 'de000000-%') AND NOT bool_or(id::text LIKE 'de000000-%' AND komentarz = 'Czynsz');
 DELETE FROM media.faktury WHERE household_id = pg_temp.hh();
 DELETE FROM media.odczyty WHERE household_id = pg_temp.hh();
 DELETE FROM pojazdy.tankowania WHERE household_id = pg_temp.hh();
@@ -46,14 +51,12 @@ DELETE FROM energia.ceny_wegla WHERE household_id = pg_temp.hh();
 DELETE FROM energia.instalacja WHERE household_id = pg_temp.hh();
 DELETE FROM energia.zmiany_ustawien WHERE household_id = pg_temp.hh();
 DELETE FROM energia.inwestycja WHERE household_id = pg_temp.hh();
-DELETE FROM budzet.transakcje_dowody WHERE household_id = pg_temp.hh() AND zrodlo = 'csv' AND zrodlo_id LIKE 'demo-%';
-DELETE FROM budzet.zobowiazania WHERE household_id = pg_temp.hh() AND id::text LIKE 'de000000-%';
+DELETE FROM budzet.transakcje_dowody WHERE household_id = pg_temp.hh() AND zrodlo = 'csv' AND zrodlo_id LIKE 'demo-%' AND status <> 'zatwierdzony';
+-- Także dopisane ręcznie u zmyślonych sprzedawców: numer mógłby się powtórzyć.
+DELETE FROM budzet.zobowiazania WHERE household_id = pg_temp.hh() AND (id::text LIKE 'de000000-%' OR kontrahent LIKE '% demo');
 DELETE FROM budzet.transakcje WHERE household_id = pg_temp.hh() AND id::text LIKE 'de000000-%';
 
 -- ═══ Codzienne wydatki i przychody, 24 miesiące ═══
--- Miesiące, w których demo ma już własne wpisy, zostają bez zmian.
-CREATE TEMP TABLE zajete ON COMMIT DROP AS
-  SELECT DISTINCT date_trunc('month', data)::date AS m FROM budzet.transakcje WHERE household_id = pg_temp.hh();
 INSERT INTO budzet.transakcje (id, household_id, data, typ, kwota, kategoria, podkategoria, osoba, komentarz)
 SELECT pg_temp.id(k.klucz), pg_temp.hh(), k.data, w.typ, round((w.kwota * (1 + w.rozrzut * (pg_temp.los(k.klucz) - 0.5)))::numeric, 2), w.kategoria, w.podkategoria, w.osoba, w.komentarz
   FROM generate_series(pg_temp.m0() - interval '24 months', pg_temp.m0(), '1 month') m(pocz)
@@ -62,6 +65,12 @@ SELECT pg_temp.id(k.klucz), pg_temp.hh(), k.data, w.typ, round((w.kwota * (1 + w
     ('Przychód', 6100, 0, 'Wynagrodzenie', 'Marek', 'Marek', 'Wynagrodzenie', 1, 10),
     ('Przychód', 800, 0, 'Inne przychody', '500+', 'Anna', 'Świadczenie na dziecko', 1, 15),
     ('Wydatek', 2100, 0, 'Dom', 'Czynsz', 'Marek', 'Czynsz', 1, 5),
+    ('Wydatek', 1650, 0, 'Kredyty/Raty', 'Pożyczka prywatna', 'Marek', 'Rata', 1, 5),
+    ('Wydatek', 480, 1.6, 'Dom', 'Wyposażenie', 'Anna', 'Rzeczy do domu', 1, 19),
+    ('Wydatek', 320, 0, 'Edukacja', 'Kursy i lekcje', 'Anna', 'Kurs językowy', 1, 7),
+    ('Wydatek', 180, 1, 'Dzieci', 'Szkoła', 'Marek', 'Wydatki szkolne', 1, 11),
+    ('Wydatek', 200, 0.6, 'Zdrowie', 'Wizyty lekarskie', 'Marek', 'Dentysta', 1, 20),
+    ('Wydatek', 140, 1.2, 'Inne', 'Prezenty', 'Anna', 'Prezent', 1, 23),
     ('Wydatek', 79, 0, 'Dom', 'Internet', 'Marek', 'Internet światłowodowy', 1, 8),
     ('Wydatek', 165, 1.2, 'Jedzenie', 'Zakupy domowe', 'Anna', 'Zakupy tygodniowe', 5, 3),
     ('Wydatek', 95, 1.2, 'Jedzenie', 'Zakupy domowe', 'Marek', 'Zakupy', 4, 5),
@@ -88,8 +97,9 @@ SELECT household_id, kategoria, limit_kwota, miesiac, extract(year FROM pg_temp.
 
 -- Kolejka „Do rozliczenia”.
 INSERT INTO budzet.transakcje_dowody (household_id, zrodlo, zrodlo_id, data, kwota_pelna, opis, osoba)
-SELECT pg_temp.hh(), 'csv', 'demo-' || nr, pg_temp.dzis() - nr, -kwota, opis, osoba
-  FROM (VALUES (1, 64.20, 'PIEKARNIA POD LIPĄ', 'Anna'), (2, 139.99, 'SKLEP SPORTOWY', 'Marek'), (3, 28.50, 'KINO PANORAMA', 'Anna')) d(nr, kwota, opis, osoba);
+SELECT pg_temp.hh(), 'csv', 'demo-' || (pg_temp.dzis() - nr), pg_temp.dzis() - nr, -kwota, opis, osoba
+  FROM (VALUES (1, 64.20, 'PIEKARNIA POD LIPĄ', 'Anna'), (2, 139.99, 'SKLEP SPORTOWY', 'Marek'), (3, 28.50, 'KINO PANORAMA', 'Anna')) d(nr, kwota, opis, osoba)
+ON CONFLICT DO NOTHING; -- zatwierdzona wcześniej nie wraca do kolejki
 
 -- ═══ Oszczędności: cztery konta, salda co miesiąc ═══
 INSERT INTO budzet.konta_oszczednosci (id, household_id, nazwa, rodzaj, opakowanie, kolejnosc)
@@ -99,7 +109,7 @@ SELECT pg_temp.id('konto|' || nr), pg_temp.hh(), nazwa, rodzaj, opakowanie, nr
 INSERT INTO budzet.salda_oszczednosci (household_id, konto_id, miesiac, saldo)
 SELECT pg_temp.hh(), pg_temp.id('konto|' || k.nr), (pg_temp.m0() - make_interval(months => 24 - i))::date,
        round((k.start + i * k.krok + k.start * k.szum * (pg_temp.los(concat_ws('|', 'saldo', k.nr, i)) - 0.5))::numeric, 2)
-  FROM (VALUES (1, 12000, 400, 0.08), (2, 8000, 250, 0), (3, 5000, 300, 0.25), (4, 1500, 120, 0.1)) k(nr, start, krok, szum)
+  FROM (VALUES (1, 12000, 900, 0.08), (2, 8000, 600, 0), (3, 5000, 500, 0.25), (4, 1500, 120, 0.1)) k(nr, start, krok, szum)
  CROSS JOIN generate_series(0, 23) i;
 
 -- ═══ Paliwo: dwa auta ═══
@@ -127,7 +137,7 @@ SELECT pg_temp.id(concat_ws('|', 'tank', auto, i)), pg_temp.hh(), pg_temp.id('au
 
 -- ═══ Gaz, woda i ścieki: odczyty co miesiąc, faktury co dwa miesiące ═══
 CREATE TEMP TABLE zuzycie ON COMMIT DROP AS
-SELECT r.rodzaj, m::date AS m, CASE r.rodzaj WHEN 'gaz' THEN round(12 + 130 * pg_temp.zima(m::date + 15) * (0.9 + 0.2 * pg_temp.los('gaz|' || m::date)))
+SELECT r.rodzaj, m::date AS m, CASE r.rodzaj WHEN 'gaz' THEN round(10 + 45 * pg_temp.zima(m::date + 15) * (0.9 + 0.2 * pg_temp.los('gaz|' || m::date)))
                                    ELSE round(8 + 5 * pg_temp.los('woda|' || m::date)) END::int AS m3
   FROM (VALUES ('gaz'), ('woda')) r(rodzaj) CROSS JOIN generate_series(pg_temp.m0() - interval '24 months', pg_temp.m0() - interval '1 month', '1 month') m;
 INSERT INTO media.odczyty (id, household_id, licznik, data, stan_m3)
@@ -182,14 +192,18 @@ SELECT r AS rok, round((0.92 + 0.05 * (r - extract(year FROM pg_temp.dzis())))::
 INSERT INTO energia.taryfy (household_id, od, "do", taryfa, cena_kwh_brutto)
 SELECT pg_temp.hh(), make_date(rok, 1, 1), CASE WHEN rok < extract(year FROM pg_temp.dzis()) THEN make_date(rok, 12, 31) END, 'G11', cena FROM roczne;
 INSERT INTO energia.ceny_wegla (household_id, rok, cena_t_brutto, zrodlo)
-SELECT pg_temp.hh(), rok, 1500 + 40 * (rok - extract(year FROM pg_temp.dzis())::int), CASE WHEN rok < extract(year FROM pg_temp.dzis()) THEN 'gus' ELSE 'prognoza' END FROM roczne;
+SELECT pg_temp.hh(), rok, 1500 + 40 * (rok - extract(year FROM pg_temp.dzis())::int), 'prognoza' FROM roczne;
 INSERT INTO energia.inwestycja (household_id, koszt_netto, data_uruchomienia, zuzycie_bazowe_kwh, rok_bazowy, wegiel_t_rok, wzrost_cen_pradu, wzrost_cen_wegla, uwagi)
 SELECT pg_temp.hh(), 42000, make_date(min(rok), 1, 1), 3600, min(rok) - 1, 3.5, 4, 3, 'Zmyślone dane demo' FROM roczne;
 INSERT INTO energia.instalacja (household_id, od, typ, moc_kw, opis)
 SELECT pg_temp.hh(), make_date(min(rok), 1, 1), t.typ, t.moc, t.opis FROM roczne CROSS JOIN (VALUES ('pv', 6.0, 'Panele na dachu'), ('pompa', 7.0, 'Pompa powietrze-woda')) t(typ, moc, opis) GROUP BY t.typ, t.moc, t.opis;
 INSERT INTO energia.zmiany_ustawien (household_id, od, "do", kategoria, opis, wynik)
-SELECT pg_temp.hh(), (pg_temp.m0() - make_interval(months => z.temu))::timestamp AT TIME ZONE 'Europe/Warsaw', CASE WHEN z.dlugo IS NOT NULL THEN (pg_temp.m0() - make_interval(months => z.temu - z.dlugo))::timestamp AT TIME ZONE 'Europe/Warsaw' END, z.kategoria, z.opis, z.wynik
-  FROM (VALUES (20, 3, 'obnizenie', 'Obniżenie nocne o 2°C', 'Rano było za chłodno, wróciliśmy do stałej temperatury'), (13, NULL::int, 'krzywa', 'Krzywa grzewcza niżej o 2°C', NULL), (6, NULL, 'cwu', 'Ciepła woda grzana o 13:00, przy słońcu', NULL)) z(temu, dlugo, kategoria, opis, wynik);
+SELECT pg_temp.hh(), z.od::timestamp AT TIME ZONE 'Europe/Warsaw', z.koniec::timestamp AT TIME ZONE 'Europe/Warsaw', z.kategoria, z.opis, z.wynik
+  FROM (SELECT extract(year FROM pg_temp.dzis())::int AS rok) r
+ CROSS JOIN LATERAL (VALUES
+   (make_date(r.rok - 2, 11, 15), make_date(r.rok - 1, 1, 10), 'obnizenie', 'Obniżenie nocne o 2°C', 'Rano było za chłodno, wróciliśmy do stałej temperatury'),
+   (make_date(r.rok - 1, 2, 1), NULL::date, 'krzywa', 'Krzywa grzewcza niżej o 2°C', NULL),
+   (make_date(r.rok - 1, 5, 1), NULL, 'cwu', 'Ciepła woda grzana o 13:00, przy słońcu', NULL)) z(od, koniec, kategoria, opis, wynik);
 -- Faktury półroczne: opust 1:0,8 za oddany prąd i opłata stała.
 INSERT INTO energia.faktury (household_id, numer, data_wystawienia, okres_od, okres_do, kwota_brutto, zuzycie_kwh, typ)
 SELECT pg_temp.hh(), 'PRAD/' || to_char(p.od, 'YYYY') || '/' || CASE WHEN extract(month FROM p.od) = 1 THEN 1 ELSE 2 END, p.koniec + 5, p.od, p.koniec,
@@ -199,4 +213,7 @@ SELECT pg_temp.hh(), 'PRAD/' || to_char(p.od, 'YYYY') || '/' || CASE WHEN extrac
  CROSS JOIN LATERAL (SELECT sum(pobor_bil_kwh) AS pobor, sum(oddanie_bil_kwh) AS oddanie FROM energia.licznik_godzinowy
                       WHERE household_id = pg_temp.hh() AND od >= p.od::timestamp AT TIME ZONE 'Europe/Warsaw' AND od < (p.koniec + 1)::timestamp AT TIME ZONE 'Europe/Warsaw') s
  WHERE p.koniec + 5 <= pg_temp.dzis();
+INSERT INTO budzet.transakcje (id, household_id, data, typ, kwota, kategoria, podkategoria, osoba, komentarz)
+SELECT pg_temp.id('prad|' || numer), household_id, data_wystawienia, 'Wydatek', kwota_brutto, 'Dom', 'Media', 'Marek', 'Faktura ' || numer || ', prąd'
+  FROM energia.faktury WHERE household_id = pg_temp.hh() AND kwota_brutto > 0 AND data_wystawienia >= pg_temp.m0() - interval '24 months';
 COMMIT;

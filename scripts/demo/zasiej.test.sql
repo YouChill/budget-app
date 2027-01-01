@@ -1,14 +1,18 @@
--- Po dwóch zasiewach: każdy ekran ma dane, nic się nie zdublowało, cudze gospodarstwo bez zmian.
+-- Po dwóch zasiewach: cudze dane bez zmian, każdy ekran demo ma dane, nic się nie zdublowało.
 DO $$
-DECLARE c uuid := 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+DECLARE v_rozne text;
 BEGIN
-  ASSERT (SELECT count(*) FROM media.odczyty WHERE household_id = c) = 1 AND (SELECT count(*) FROM pojazdy.auta WHERE household_id = c) = 1
-     AND (SELECT count(*) FROM budzet.konta_oszczednosci WHERE household_id = c) = 1 AND (SELECT count(*) FROM energia.pogoda_dzienna WHERE household_id = c) = 1
-     AND (SELECT count(*) FROM budzet.transakcje WHERE household_id = c) = 1, 'cudze dane ruszone';
+  ASSERT (SELECT count(*) FROM test_demo.przed WHERE NOT demo) >= 20, 'porównanie musi obejmować wypełnione cudze gospodarstwo';
+  SELECT string_agg(COALESCE(a.tabela, b.tabela), ', ') INTO v_rozne
+    FROM (SELECT * FROM test_demo.przed WHERE NOT demo) a FULL JOIN (SELECT * FROM test_demo.skroty() WHERE NOT demo) b USING (tabela) WHERE a.skrot IS DISTINCT FROM b.skrot;
+  ASSERT v_rozne IS NULL, 'zmienione dane spoza demo: ' || v_rozne;
   ASSERT EXISTS (SELECT 1 FROM budzet.transakcje WHERE id = '12340000-0000-0000-0000-000000000001'), 'własny wpis demo zniknął';
   ASSERT (SELECT count(*) FROM budzet.transakcje WHERE household_id = 'a0000000-de00-de00-de00-000000000001' AND kategoria = 'Jedzenie'
             AND date_trunc('month', data) = date_trunc('month', now() - interval '3 months')) = 1, 'miesiąc z własnym wpisem dostał drugie wydatki';
-  ASSERT NOT EXISTS (SELECT 1 FROM energia.licznik_godzinowy WHERE household_id = c), 'Prąd poza demo';
+  -- Dopisane między zasiewami (zasiej.miedzy.sql).
+  ASSERT (SELECT count(*) FROM budzet.transakcje WHERE household_id = 'a0000000-de00-de00-de00-000000000001' AND komentarz IN ('Czynsz', 'Dopisane')
+            AND date_trunc('month', data) = date_trunc('month', now() - interval '5 months')) = 2, 'własny wpis skasował resztę miesiąca';
+  ASSERT (SELECT count(*) FROM budzet.transakcje_dowody WHERE household_id = 'a0000000-de00-de00-de00-000000000001' AND status = 'zatwierdzony') = 1, 'zatwierdzona operacja wróciła do kolejki';
 END $$;
 
 SET ROLE authenticated;
@@ -21,7 +25,7 @@ DECLARE
 BEGIN
   -- Wydatki, kolejka, limity
   ASSERT (SELECT count(DISTINCT date_trunc('month', data)) FROM budzet.transakcje WHERE typ = 'Wydatek' AND data < m0) >= 24, 'wydatki z 24 miesięcy';
-  ASSERT (SELECT count(*) FROM budzet.transakcje_dowody WHERE status = 'nowy') = 3, 'kolejka';
+  ASSERT (SELECT count(*) FROM budzet.transakcje_dowody WHERE status = 'nowy') = 2, 'kolejka: trzy minus zatwierdzona';
   ASSERT (SELECT count(*) FROM budzet.budzety WHERE rok = extract(year FROM dzis)) = 1, 'limit na bieżący rok, raz';
   -- Oszczędności
   ASSERT (SELECT count(*) FROM budzet.konta_oszczednosci) = 4 AND (SELECT count(*) FROM budzet.salda_oszczednosci) = 96, 'oszczędności';
