@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17 # jak produkcja
         env:
           POSTGRES_PASSWORD: postgres
         ports: ['5432:5432']
@@ -120,6 +120,19 @@ jobs:
       - name: Podgląd migracji (PR)
         if: steps.secrets.outputs.ok == 'true' && github.event_name == 'pull_request'
         run: supabase db push --dry-run --password "$SUPABASE_DB_PASSWORD"
-      - name: Wdrożenie migracji (main)
+      # Tuż przed wdrożeniem: w kolejce main mógł pójść dalej.
+      - name: Czy migracje są nadal w main
+        id: aktualne
         if: steps.secrets.outputs.ok == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          kod=0
+          lista="$(bash .github/migracje_aktualne.sh)" || kod=$?
+          if [ "$kod" = 1 ]; then
+            echo "::warning::Nic nie wdrożono: main nie ma już tych migracji albo ma je w innej treści: ${lista//$'\n'/, }. Pozostałe wdroży najnowszy przebieg main, jeśli jest zielony."
+          elif [ "$kod" != 0 ]; then
+            exit "$kod"
+          fi
+          echo "ok=$([ "$kod" = 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Wdrożenie migracji (main)
+        if: steps.aktualne.outputs.ok == 'true'
         run: supabase db push --password "$SUPABASE_DB_PASSWORD"
