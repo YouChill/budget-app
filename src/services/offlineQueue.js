@@ -59,6 +59,8 @@ function saveQueue(queue) {
   }
 }
 
+const nowyId = () => `offline_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+
 export function addToQueue(operation) {
   if (!operation?.action || !VALID_ACTIONS.includes(operation.action)) {
     throw new Error(`Nieznana operacja offline: ${operation?.action}`);
@@ -69,7 +71,7 @@ export function addToQueue(operation) {
   const queue = getQueue();
   queue.push({
     ...operation,
-    id: `offline_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+    id: nowyId(),
     timestamp: Date.now(),
   });
   saveQueue(queue);
@@ -166,8 +168,10 @@ async function zBlokada(fn) {
 // wysyłające naraz odwracały kolejność edycji i starsza nadpisywała nowszą.
 // Termin, odnawiany przed każdą operacją, zwalnia kolejkę po zamkniętej karcie.
 const DZIERZAWA_KEY = `${QUEUE_KEY}_wysyla`;
-const DZIERZAWA_MS = 60_000; // dłużej niż jedna operacja z limitami czasu żądań
-const ROZSTRZYGNIECIE_MS = 50;
+// Dłużej niż jedna operacja: profil, zapis i powtórka po wymianie tokenu, każde z własnym limitem czasu.
+const DZIERZAWA_MS = 120_000;
+// Tyle wpis innej karty może iść do tej. 50 ms na wolnym telefonie nie wystarczało.
+const ROZSTRZYGNIECIE_MS = 400;
 let dzierzawa = null; // id, pod którym ta karta trzyma kolejkę
 
 function czytajDzierzawe() {
@@ -196,8 +200,8 @@ function odnowDzierzawe() {
 
 async function zDzierzawa(fn) {
   if (czytajDzierzawe()) return ZAJETA;
-  dzierzawa = crypto.randomUUID();
-  const id = dzierzawa;
+  const id = nowyId(); // bez crypto.randomUUID: nie ma go tam, gdzie nie ma Web Locks
+  dzierzawa = id;
   try {
     odnowDzierzawe();
     // Powrót sieci budzi wszystkie karty naraz; zostaje ta, która wpisała się ostatnia.

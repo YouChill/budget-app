@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { QUEUE_KEY, ZAJETA, getQueuedOperations, processQueue, saDoWyslania, usunZmiane } from '../services/offlineQueue';
 import { useNiezapisane } from './useNiezapisane';
 import { odmiana } from '../utils/format';
+import { logger } from '../utils/logger';
 
 // Odstępy ponowień po błędzie przejściowym: 15 s, 30 s, 1 min… najwyżej 5 min.
 const ODSTEP_MS = 15_000;
@@ -84,6 +85,10 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
         wszystkie: reczna,
         poKazdej: () => { if (!odmontowanyRef.current) refreshPendingCount(); },
       });
+    } catch (err) {
+      // Bez tego kolejka stałaby do następnego otwarcia aplikacji.
+      logger.error('usePendingOperations', 'wysyłka przerwana:', err);
+      wynik = { succeeded: 0, ponowic: true, zajeta: false };
     } finally {
       trwaRef.current = false;
       if (!odmontowanyRef.current) {

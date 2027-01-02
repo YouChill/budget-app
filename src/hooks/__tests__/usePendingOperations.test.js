@@ -126,6 +126,18 @@ describe('ponawianie', () => {
     expect(onSynced).toHaveBeenCalledTimes(1);
   });
 
+  it('wyjątek z samej kolejki też się ponawia i nie zostawia „Wysyłanie…”', async () => {
+    dodaj('1');
+    const request = vi.spyOn(navigator.locks, 'request').mockImplementationOnce(async (_n, _o, fn) => { fn(null); throw new Error('x'); });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { stan } = await uruchom();
+    expect(proby()).toBe(0);
+    expect(stan().isSyncing).toBe(false);
+    await mija(15_000);
+    expect(proby()).toBe(1);
+    request.mockRestore();
+  });
+
   it('po sukcesie odstęp liczy się od nowa', async () => {
     dodaj('1');
     processOfflineOperation.mockImplementation(async (op) => {

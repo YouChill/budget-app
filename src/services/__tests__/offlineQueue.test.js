@@ -7,6 +7,9 @@ vi.mock('../api', () => ({
 
 import { ZAJETA, addToQueue, czekajacaWersja, zCzekajacymi, zapiszEdycje, getQueuedOperations, processQueue, saDoWyslania, usunOperacjeUzytkownika, usunZmiane } from '../offlineQueue';
 import { processOfflineOperation } from '../api';
+import { wlaczBlokady } from '../../test/blokady';
+
+wlaczBlokady();
 
 describe('offlineQueue', () => {
   beforeEach(() => {
@@ -364,8 +367,61 @@ describe('offlineQueue', () => {
     });
   });
 
+  it('błąd samej wysyłki pod blokadą nie uruchamia jej drugi raz', async () => {
+    dodaj('1');
+    dodaj('2');
+    processOfflineOperation.mockResolvedValue({ success: true });
+    await expect(processQueue('A', { poKazdej: () => { throw new Error('x'); } })).rejects.toThrow('x');
+    expect(wyslane()).toHaveLength(1);
+  });
+
   describe('bez Web Locks: dwie karty na jednej kolejce (#250)', () => {
     const KLUCZ = 'budget_offline_queue_wysyla';
+    beforeEach(() => { delete navigator.locks; });
+    afterEach(() => {
+      wlaczBlokady();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    it('bez crypto.randomUUID (Safari sprzed 15.4): wysyłka i edycja działają', async () => {
+      vi.stubGlobal('crypto', {});
+      zmien('1');
+      const podstawa = czekajacaWersja('A', '1').wersja;
+      expect(await zapiszEdycje({ userId: 'A', id: '1', transakcja: { kwota: 3 }, podstawa })).toBe('zapisana');
+      expect(await processQueue('A')).toMatchObject({ succeeded: 1 });
+    });
+
+    it('wpis drugiej karty dociera z opóźnieniem: i tak wysyła tylko jedna', async () => {
+      const inna = await drugaKarta();
+      const atrapy = new Set([processOfflineOperation, inna.wysyla]);
+      for (const f of atrapy) f.mockResolvedValue({ success: true });
+      zmien('1');
+      const czytaj = Storage.prototype.getItem;
+      const od = performance.now();
+      vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function getItem(klucz) {
+        return klucz === KLUCZ && performance.now() - od < 200 ? null : czytaj.call(this, klucz);
+      });
+      const wyniki = await Promise.all([processQueue('A'), inna.processQueue('A')]);
+      expect(wyniki.map(w => w.zajeta).sort()).toEqual([false, true]);
+      expect([...atrapy].flatMap(f => f.mock.calls)).toHaveLength(1);
+    });
+
+    it('termin odnawia się przed każdą operacją', async () => {
+      zmien('1');
+      zmien('2');
+      let teraz = Date.now();
+      vi.spyOn(Date, 'now').mockImplementation(() => teraz);
+      const zostalo = [];
+      processOfflineOperation.mockImplementation(async () => {
+        zostalo.push(JSON.parse(localStorage.getItem(KLUCZ)).do - teraz);
+        teraz += 50_000;
+        return { success: true };
+      });
+      await processQueue('A');
+      expect(zostalo).toEqual([120_000, 120_000]);
+    });
+
     // Druga karta = osobna kopia modułu na tym samym localStorage.
     const drugaKarta = async () => {
       vi.resetModules();
