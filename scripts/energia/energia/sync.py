@@ -87,6 +87,7 @@ class Przebieg:
     starty: dict[str, tuple[date, str]] = field(default_factory=dict)
     luki_pogody: list[date] = field(default_factory=list)  # dni starsze niż zakładka, pobierane osobno (#212)
     start_pogody: date | None = None  # od tego dnia luki uzupełniają się same; None przy --od
+    samo_od: date | None = None  # to samo dla zwykłego przebiegu, znane także przy --od (#267)
     zapisane: dict[str, int] = field(default_factory=dict)
 
     # ── baza ──────────────────────────────────────────────────────────────
@@ -99,15 +100,17 @@ class Przebieg:
         """Od którego dnia pobierać i dlaczego. Liczone od ostatniego dnia Z DANYMI: wiersze
         NULL (brak odczytu) nie przesuwają zakresu, więc opóźnione odczyty się dociągną."""
         if self.od:
+            if zrodlo == "pogoda":
+                self.samo_od = self._poczatek_pogody()[0] or self.skrajny_dzien(POGODA, ostatni=False)
             return self.od, "podany w --od"
         ostatni = self.skrajny_dzien(TABELE[zrodlo])
         if zrodlo == "pogoda":
             start, powod = self._poczatek_pogody()
             if start and not ostatni:
-                self.start_pogody = start
+                self.start_pogody = self.samo_od = start
                 return start, powod
             pierwszy = self.skrajny_dzien(POGODA, ostatni=False)
-            self.start_pogody = start or pierwszy
+            self.start_pogody = self.samo_od = start or pierwszy
         if not ostatni:
             raise BladZrodla(IMPORT_NAJPIERW)
         zakladka = min(ostatni, self.do) - ZAKLADKI[zrodlo] * DZIEN
@@ -185,9 +188,9 @@ class Przebieg:
                 daty = raport._zakresy_dat([date.fromisoformat(k) for k in s.zachowane_klucze])
                 self.wy.pisz(f"  dni pompy, w których zera lub puste dane nie nadpisały wartości: {', '.join(daty)}")
 
-    def braki(self, zrodlo: str) -> None:
+    def braki(self, zrodlo: str, udane: bool) -> None:
         """Dni bez danych od początku okna (albo pobieranego zakresu, jeśli wcześniejszy)
-        do ostatniego dnia z danymi."""
+        do ostatniego dnia z danymi. `udane`: źródło odpowiedziało w tym przebiegu."""
         t = TABELE[zrodlo]
         start = self.starty[zrodlo][0] if zrodlo in self.starty else None
         if zrodlo == "pogoda" and self.luki_pogody:
@@ -210,9 +213,10 @@ class Przebieg:
                      f"dni bez danych {len(brak)}" + (f", dni niepełne {len(niepelne)}" if t is LICZNIK else "")
                      + (": " + raport._lista(raport._zakresy_dat(brak + niepelne)) if brak or niepelne else ""))
         do_ponowienia = brak + niepelne
-        if zrodlo == "pogoda" and (samo_od := self.start_pogody or self.od):
-            # późniejsze dni uzupełniają się same albo były właśnie pobierane
-            do_ponowienia = [d for d in brak if d < samo_od]
+        if zrodlo == "pogoda":
+            # późniejsze dni uzupełni zwykły przebieg albo były właśnie pobierane z --od
+            granice = [d for d in (self.samo_od, self.od if udane else None) if d]
+            do_ponowienia = [d for d in brak if not granice or d < min(granice)]
         if do_ponowienia:
             self.wy.pisz(f"  Ponowna próba: python -m energia sync --zrodlo {zrodlo} --od {min(do_ponowienia)}")
 
@@ -346,9 +350,13 @@ class Przebieg:
             wiersze += [w for w in p.dni if date.fromisoformat(w["data"]) in luki]
             bez_danych += [d for d in p.bez_danych if d in luki]
         self._opisz_stare(bez_danych)
-        self._zapisz_pogode(wiersze)
-        if bledy:
-            raise BladZrodla(f"nie pobrano części starszych luk: {'; '.join(dict.fromkeys(bledy))}")
+        powody = [f"nie pobrano części starszych luk: {'; '.join(dict.fromkeys(bledy))}"] if bledy else []
+        try:
+            self._zapisz_pogode(wiersze)
+        except BladSupabase as e:  # nie może zasłonić błędu dostawcy
+            powody.append(str(e))
+        if powody:
+            raise BladZrodla("; ".join(powody))
 
     def _opisz_stare(self, dni: list[date]) -> None:
         if not dni:
@@ -393,7 +401,7 @@ class Przebieg:
             if z != "csv":
                 self.wy.pisz(f"{NAZWY[z]}:")
                 try:
-                    self.braki(z)
+                    self.braki(z, z not in przyczyny)
                 except BladSupabase as e:
                     self.wy.pisz(f"nie sprawdzono: {e}", blad=True)
         self.wy.pisz("\n══ Podsumowanie ══")
