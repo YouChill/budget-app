@@ -151,6 +151,11 @@ class Przebieg:
             POGODA.nazwa, "data", [*POGODA.filtr(od, do), (POGODA.glowne, "not.is.null")], sortuj="data")}
         return [d for d in (od + i * DZIEN for i in range((do - od).days + 1)) if d not in sa]
 
+    def _samo_od(self) -> date | None:
+        """Skąd pobierałby zwykły przebieg, gdy ten ma --od. Liczone dopiero w raporcie: nie wstrzymuje
+        pobierania i zna dane, które ten przebieg właśnie zapisał (#267)."""
+        return self._poczatek_pogody()[0] or self.skrajny_dzien(POGODA, ostatni=False)
+
     def _poczatek_pogody(self) -> tuple[date | None, str]:
         inw = self.klient.pobierz("inwestycja", "data_uruchomienia", limit=1)
         if inw and inw[0]["data_uruchomienia"]:
@@ -185,9 +190,9 @@ class Przebieg:
                 daty = raport._zakresy_dat([date.fromisoformat(k) for k in s.zachowane_klucze])
                 self.wy.pisz(f"  dni pompy, w których zera lub puste dane nie nadpisały wartości: {', '.join(daty)}")
 
-    def braki(self, zrodlo: str) -> None:
+    def braki(self, zrodlo: str, udane: bool) -> None:
         """Dni bez danych od początku okna (albo pobieranego zakresu, jeśli wcześniejszy)
-        do ostatniego dnia z danymi."""
+        do ostatniego dnia z danymi. `udane`: ten przebieg pobrał i zapisał swój zakres."""
         t = TABELE[zrodlo]
         start = self.starty[zrodlo][0] if zrodlo in self.starty else None
         if zrodlo == "pogoda" and self.luki_pogody:
@@ -210,9 +215,10 @@ class Przebieg:
                      f"dni bez danych {len(brak)}" + (f", dni niepełne {len(niepelne)}" if t is LICZNIK else "")
                      + (": " + raport._lista(raport._zakresy_dat(brak + niepelne)) if brak or niepelne else ""))
         do_ponowienia = brak + niepelne
-        if zrodlo == "pogoda" and (samo_od := self.start_pogody or self.od):
-            # późniejsze dni uzupełniają się same albo były właśnie pobierane
-            do_ponowienia = [d for d in brak if d < samo_od]
+        if zrodlo == "pogoda":
+            # późniejsze dni uzupełni zwykły przebieg albo były właśnie pobierane z --od
+            granice = [d for d in (self.start_pogody or self._samo_od(), self.od if udane else None) if d]
+            do_ponowienia = [d for d in brak if not granice or d < min(granice)]
         if do_ponowienia:
             self.wy.pisz(f"  Ponowna próba: python -m energia sync --zrodlo {zrodlo} --od {min(do_ponowienia)}")
 
@@ -346,9 +352,13 @@ class Przebieg:
             wiersze += [w for w in p.dni if date.fromisoformat(w["data"]) in luki]
             bez_danych += [d for d in p.bez_danych if d in luki]
         self._opisz_stare(bez_danych)
-        self._zapisz_pogode(wiersze)
-        if bledy:
-            raise BladZrodla(f"nie pobrano części starszych luk: {'; '.join(dict.fromkeys(bledy))}")
+        powody = [f"nie pobrano części starszych luk: {'; '.join(dict.fromkeys(bledy))}"] if bledy else []
+        try:
+            self._zapisz_pogode(wiersze)
+        except BladSupabase as e:  # nie może zasłonić błędu dostawcy
+            powody.append(str(e))
+        if powody:
+            raise BladZrodla("; ".join(powody))
 
     def _opisz_stare(self, dni: list[date]) -> None:
         if not dni:
@@ -393,7 +403,7 @@ class Przebieg:
             if z != "csv":
                 self.wy.pisz(f"{NAZWY[z]}:")
                 try:
-                    self.braki(z)
+                    self.braki(z, z not in przyczyny and not self.dry_run)
                 except BladSupabase as e:
                     self.wy.pisz(f"nie sprawdzono: {e}", blad=True)
         self.wy.pisz("\n══ Podsumowanie ══")

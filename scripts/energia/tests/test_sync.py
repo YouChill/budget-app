@@ -753,6 +753,95 @@ def test_pogoda_luka_sprzed_startu_w_oknie_raportu(swiat):
     assert "dostawca nie ma: 1 (2029-11-05) — mogą nie pojawić się nigdy\n" in out and "Ponowna próba" not in out
 
 
+def test_pogoda_od_pozniejsze_niz_luka_bez_podpowiedzi(swiat):
+    """Lukę sprzed --od, ale od początku instalacji, pobierze sam zwykły przebieg (#267)."""
+    pogoda_od(swiat, date(2029, 1, 1), {date(2029, 12, 10)})
+    _, out = swiat.uruchom("--zrodlo", "pogoda", "--od", "2030-01-10")
+    assert "dni bez danych 1: 2029-12-10" in out and "Ponowna próba" not in out
+    _, out = swiat.uruchom("--zrodlo", "pogoda")
+    assert "2029-12-10" in swiat.baza.tabele["pogoda_dzienna"]
+
+
+def test_pogoda_od_pozniejsze_niz_luka_sprzed_startu(swiat):
+    pogoda_od(swiat, date(2029, 1, 1), {date(2029, 11, 5)})
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": "2030-01-02"})
+    _, out = swiat.uruchom("--zrodlo", "pogoda", "--od", "2030-01-10")
+    assert "Ponowna próba: python -m energia sync --zrodlo pogoda --od 2029-11-05" in out
+
+
+def test_pogoda_nieudane_od_podpowiada_od_razu(swiat):
+    """Luki sprzed startu nikt sam nie pobierze, więc po nieudanym --od polecenie jest już w tym raporcie (#267)."""
+    pogoda_od(swiat, date(2029, 1, 1), {date(2029, 11, 5), date(2030, 1, 3)})
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": "2030-01-02"})
+    swiat.meteo = lambda r: httpx.Response(500, json={})
+    kod, out = swiat.uruchom("--zrodlo", "pogoda", "--od", "2029-11-01")
+    assert kod == 1 and "Ponowna próba: python -m energia sync --zrodlo pogoda --od 2029-11-05" in out
+
+
+def test_pogoda_dry_run_z_od_nadal_podpowiada(swiat):
+    pogoda_od(swiat, date(2029, 1, 1), {date(2029, 11, 5)})
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": "2030-01-02"})
+    _, out = swiat.uruchom("--zrodlo", "pogoda", "--od", "2029-11-01", "--dry-run")
+    assert "Ponowna próba: python -m energia sync --zrodlo pogoda --od 2029-11-05" in out
+
+
+def test_pogoda_od_poczatek_po_pobraniu_licznika(swiat):
+    """Bez daty uruchomienia początek wynika z licznika, a ten sam przebieg dopiero go wypełnia."""
+    pogoda_od(swiat, date(2029, 1, 1), {date(2029, 11, 10)})
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": None})
+    swiat.baza.tabele["licznik_godzinowy"].clear()
+    _, out = swiat.uruchom("--zrodlo", "elicznik", "pogoda", "--od", "2029-12-01")
+    assert "Ponowna próba: python -m energia sync --zrodlo pogoda --od 2029-11-10" in out
+
+
+def test_pogoda_od_bez_licznika_i_daty(swiat):
+    """Początkiem jest wtedy pierwszy dzień pogody, więc luka po nim uzupełni się sama."""
+    pogoda_od(swiat, date(2029, 1, 1), {date(2029, 11, 10)})
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": None})
+    swiat.baza.tabele["licznik_godzinowy"].clear()
+    _, out = swiat.uruchom("--zrodlo", "pogoda", "--od", "2029-12-01")
+    assert "dni bez danych 1: 2029-11-10" in out and "Ponowna próba" not in out
+
+
+def test_pogoda_blad_dostawcy_i_bazy_w_jednym_raporcie(swiat):
+    luki = {date(2025, 1, 5), date(2026, 1, 5)}
+    pogoda_od(swiat, date(2025, 1, 1), luki)
+    for d in dni(date(2030, 1, 15), WCZORAJ):
+        swiat.meteo.nigdy.add(d)
+    dostawca = swiat.meteo
+    swiat.meteo = lambda r: httpx.Response(500, json={}) if r.url.params["start_date"] == "2025-01-05" else dostawca(r)
+    swiat.baza.zepsute = {"pogoda_dzienna"}
+    kod, out = swiat.uruchom("--zrodlo", "pogoda")
+    assert kod == 1 and "nie pobrano części starszych luk: Open-Meteo: HTTP 500" in out and "naruszony CHECK" in out
+
+
+def test_pogoda_blad_formatu_przy_jednej_luce(swiat):
+    luki = {date(2025, 1, 5), date(2026, 1, 5)}
+    pogoda_od(swiat, date(2025, 1, 1), luki)
+    dostawca = swiat.meteo
+    swiat.meteo = lambda r: httpx.Response(200, json={"daily": {}}) if r.url.params["start_date"] == "2025-01-05" else dostawca(r)
+    kod, out = swiat.uruchom("--zrodlo", "pogoda")
+    assert kod == 1 and "nie pobrano części starszych luk: Open-Meteo: nieznany format odpowiedzi" in out
+    assert "2026-01-05" in swiat.baza.tabele["pogoda_dzienna"] and "2025-01-05" not in swiat.baza.tabele["pogoda_dzienna"]
+
+
+def test_pogoda_stare_dni_tylko_z_luk(swiat):
+    """Jedno zapytanie obejmuje dwie luki; dzień między nimi jest w bazie, choć dostawca już go nie oddaje."""
+    swiat.meteo.nigdy = {date(2025, 5, 5), date(2025, 5, 7), date(2025, 5, 9)}
+    pogoda_od(swiat, date(2025, 1, 1), {date(2025, 5, 5), date(2025, 5, 9)})
+    _, out = swiat.uruchom("--zrodlo", "pogoda")
+    assert "Stare dni, których dostawca nie ma: 2 (2025-05-05, 2025-05-09)" in out
+
+
+def test_pogoda_pusta_baza_stare_dni_od_poczatku(swiat):
+    """Pierwszy przebieg: początek zakresu jest już znany, więc raport mówi, że następne będą pytać."""
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": "2029-06-15"})
+    swiat.meteo.nigdy = {date(2029, 3, 1)}
+    _, out = swiat.uruchom("--zrodlo", "pogoda")
+    assert "dostawca nie ma: 1 (2029-03-01) — mogą nie pojawić się nigdy; kolejne uruchomienia nadal będą o nie pytać" in out
+    assert "Ponowna próba" not in out
+
+
 def test_pogoda_wiele_luk_kilka_zapytan(swiat):
     """Co drugi dzień bez pogody i trwałe braki: najwyżej 5 zapytań, każda luka objęta, reszta nietknięta."""
     bez = set(dni(date(2024, 1, 1), date(2029, 12, 1))[::2])
