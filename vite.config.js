@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
-import { workbox } from './pwa.config.js'
+import { nadajWersje, workbox } from './pwa.config.js'
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -15,6 +15,7 @@ export default defineConfig({
       injectRegister: false, // rejestruje src/lib/nowaWersja.js
       manifest: false,
       workbox,
+      integration: { beforeBuildServiceWorker: ({ workbox: opcje }) => nadajWersje(opcje.globDirectory, opcje) },
     }),
   ],
   test: {
