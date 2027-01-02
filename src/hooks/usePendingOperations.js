@@ -7,6 +7,7 @@ import { logger } from '../utils/logger';
 // Odstępy ponowień po błędzie przejściowym: 15 s, 30 s, 1 min… najwyżej 5 min.
 const ODSTEP_MS = 15_000;
 const MAX_ODSTEP_MS = 5 * 60_000;
+const PO_INNEJ_KARCIE_MS = 1000; // jej kolejne operacje to jedno odświeżenie
 const odstepPo = (nieudane) => Math.min(ODSTEP_MS * 2 ** (nieudane - 1), MAX_ODSTEP_MS);
 
 const BRAK = [];
@@ -40,20 +41,19 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
   const odlozonaRef = useRef(null); // czeka, aż karta będzie widoczna
   const wyslijRef = useRef(null);
 
-  const refreshPendingCount = useCallback(() => {
-    setOperacje(getQueuedOperations(userId));
-  }, [userId]);
-
-  // W trakcie wysyłki nikt inny nie usuwa z kolejki, więc co zniknęło, to dotarło.
-  const wKolejceRef = useRef(BRAK);
-  const poOperacji = useCallback(() => {
+  // `dotarly`: to, co zniknęło z kolejki, wysłano, a nie usunięto.
+  const wKolejceRef = useRef(operacje);
+  const odczytaj = useCallback((dotarly) => {
     const teraz = getQueuedOperations(userId);
     const zostaly = new Set(teraz.map(op => op.id));
-    const dotarly = wKolejceRef.current.filter(op => !zostaly.has(op.id));
+    const znikly = wKolejceRef.current.filter(op => !zostaly.has(op.id));
     wKolejceRef.current = teraz;
     setOperacje(teraz);
-    if (dotarly.length > 0) setWyslane(w => [...w, ...dotarly]);
+    const czas = performance.now();
+    if (dotarly && znikly.length > 0) setWyslane(w => [...w, ...znikly.map(op => ({ op, czas }))]);
+    return znikly.length > 0;
   }, [userId]);
+  const refreshPendingCount = useCallback(() => { odczytaj(false); }, [odczytaj]);
 
   const zaplanuj = useCallback((ms) => {
     clearTimeout(zegarRef.current);
@@ -92,13 +92,13 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
     zegarRef.current = null;
     trwaRef.current = true;
     setIsSyncing(true);
-    wKolejceRef.current = getQueuedOperations(userId);
+    refreshPendingCount();
     let wynik;
     try {
       wynik = await processQueue(userId, {
         przerwij: () => odmontowanyRef.current,
         wszystkie: reczna,
-        poKazdej: () => { if (!odmontowanyRef.current) poOperacji(); },
+        poKazdej: () => { if (!odmontowanyRef.current) odczytaj(true); },
       });
     } catch (err) {
       // Bez tego kolejka stałaby do następnego otwarcia aplikacji.
@@ -127,7 +127,7 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
     else zaplanuj(wynik.zajeta ? ODSTEP_MS : 1000);
 
     if (wynik.succeeded > 0 || odswiez) await onSyncedRef.current?.();
-  }, [userId, refreshPendingCount, poOperacji, zaplanuj]);
+  }, [userId, refreshPendingCount, odczytaj, zaplanuj]);
   useEffect(() => { wyslijRef.current = wyslij; }, [wyslij]);
 
   useEffect(() => {
@@ -155,16 +155,22 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
     // Kolejkę zmieniła inna karta; mogła się też zamknąć przed ponowieniem.
     const poZmianieWInnejKarcie = (e) => {
       if (e.key !== null && e.key !== QUEUE_KEY) return;
-      refreshPendingCount();
+      // Przy sieci tamta karta zwykle wysyła: wpis zostaje na liście, aż przyjdzie nowa (#243).
+      if (odczytaj(!isOfflineRef.current) && !isOfflineRef.current) {
+        clearTimeout(pobranie);
+        pobranie = setTimeout(() => onSyncedRef.current?.(), PO_INNEJ_KARCIE_MS);
+      }
       if (!trwaRef.current && !zegarRef.current) zaplanuj(ODSTEP_MS);
     };
+    let pobranie;
     document.addEventListener('visibilitychange', poPowrocieDoKarty);
     window.addEventListener('storage', poZmianieWInnejKarcie);
     return () => {
       document.removeEventListener('visibilitychange', poPowrocieDoKarty);
       window.removeEventListener('storage', poZmianieWInnejKarcie);
+      clearTimeout(pobranie);
     };
-  }, [refreshPendingCount, zaplanuj]);
+  }, [odczytaj, zaplanuj]);
 
   /** Usuwa zmianę z listy; zwraca usunięte operacje (pusta tablica = nic nie usunięto). */
   const usun = useCallback(async (id) => {

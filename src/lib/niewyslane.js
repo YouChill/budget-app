@@ -22,7 +22,7 @@ export function nanies(lista, operacje, okres, { oznacz }) {
     const { transakcja } = op.payload;
     const wiersz = wiersze.get(id);
     if (op.action === 'addTransakcja') {
-      wstaw(id, tresc(transakcja), 'dodanie');
+      if (transakcja) wstaw(id, tresc(transakcja), 'dodanie');
     } else if (!wiersz && wOkresie(op.przed, okres)) {
       // Była w tym okresie, a serwer jej już nie ma: usunięto ją na innym urządzeniu.
     } else if (op.action === 'deleteTransakcja') {
@@ -35,6 +35,18 @@ export function nanies(lista, operacje, okres, { oznacz }) {
   }
   return [...wiersze.values()].filter(t => !ruszone.has(t.id) || wOkresie(t, okres));
 }
+
+// Kiedy wysłano pytanie o listę. Zmiana, która dotarła później, może w niej być albo nie;
+// naniesiona drugi raz niczego nie psuje, a pominięta zaniżyłaby sumę.
+const poczatki = new WeakMap();
+/** Zapamiętuje, że `lista` to odpowiedź na pytanie z chwili `od` (performance.now()). */
+export function pobranaOd(lista, od) {
+  if (lista) poczatki.set(lista, od);
+  return lista;
+}
+/** Zmiany z `wyslane` ([{ op, czas }]), których lista może jeszcze nie mieć. */
+export const mozeBrakowac = (lista, wyslane) =>
+  wyslane.filter(({ czas }) => czas >= (poczatki.get(lista) ?? Infinity)).map(({ op }) => op);
 
 /** Wiersze, które wchodzą do sum: bez tych, które czekają na usunięcie. */
 export const liczone = (lista) => lista.filter(t => t.niewyslana !== 'usuniecie');

@@ -4,6 +4,7 @@ import { jestPolaczenie } from '../lib/odswiezanieTokenu';
 import { brakPolaczenia, niePobrano, radaOLogowaniu, radaPoBledzie } from '../lib/bladPobrania';
 import { biezacyUzytkownik } from '../lib/wlasciciel';
 import { wczytajSlowniki, zapiszSlowniki } from '../lib/pamiecSlownikow';
+import { pobranaOd } from '../lib/niewyslane';
 import { useZmianaDanych } from './useZmianaDanych';
 import { logger } from '../utils/logger';
 
@@ -90,6 +91,7 @@ export function useMonthlyData({ month, year, enabled = true }) {
       return;
     }
 
+    const od = performance.now();
     try {
       const data = await (zamowione.length === CZESCI.length
         ? api.getAllData(okres.month, okres.year)
@@ -99,7 +101,7 @@ export function useMonthlyData({ month, year, enabled = true }) {
       const zamowiono = (czesc) => zamowione.includes(czesc);
       if (nr === nrRef.current) potrzebneRef.current.clear();
       if (zamowiono('transakcje')) {
-        const lista = Array.isArray(data.transakcje) ? data.transakcje : [];
+        const lista = pobranaOd(Array.isArray(data.transakcje) ? data.transakcje : [], od);
         setTransakcjeOkresow(p => ({ ...p, [kluczZadania]: { lista, wczytany: true } }));
       }
       // null = nie udało się pobrać: zostaje ostatnio wczytany słownik (#221),

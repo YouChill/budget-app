@@ -37,7 +37,9 @@ vi.mock('../services/api', () => ({
 const kolejka = vi.hoisted(() => ({ czySesjaTrwa: null }));
 // Widok kolejki ma własne testy — tu tylko jego wpięcie w App.
 vi.mock('../services/media', () => ({ getMedia: async () => { throw new Error('atrapa'); } }));
-vi.mock('../components/YearlySummary', () => ({ default: ({ year }) => <p>podsumowanie {year}</p> }));
+vi.mock('../components/YearlySummary', () => ({
+  default: ({ year, zmiany }) => <><p>podsumowanie {year}</p><p>niewysłanych w roku: {zmiany.operacje.length}</p></>,
+}));
 vi.mock('../components/prad/Prad', () => ({ default: ({ widok }) => <p>widok {widok}</p> }));
 vi.mock('../components/kolejka/Kolejka', () => ({
   default: ({ onDirtyChange, czySesjaTrwa }) => (
@@ -427,6 +429,13 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
       renderApp();
       expect(await screen.findByText('Transakcje (2)')).toBeInTheDocument();
       expect(wierszZ('usunięcie niewysłane').getByText(/40,00/)).toHaveClass('line-through');
+    });
+
+    it('Rok też je dostaje (sumy: useYearlyData.test.js)', async () => {
+      api.processOfflineOperation.mockRejectedValue(blad(503));
+      niewyslana('addTransakcja', { transakcja: nowa });
+      renderApp('/wydatki/rok/2026');
+      expect(await screen.findByText('niewysłanych w roku: 1')).toBeInTheDocument();
     });
 
     it('po wysłaniu wpis nie znika z listy, dopóki nie przyjdzie nowa z serwera', async () => {

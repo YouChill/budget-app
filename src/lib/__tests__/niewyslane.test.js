@@ -56,6 +56,10 @@ describe('nanies', () => {
     expect(naMiesiac([B], [zmien(A, { kwota: 11 }), usun(A)])).toEqual([B]);
   });
 
+  it('uszkodzony wpis bez treści jest pomijany', () => {
+    expect(naMiesiac([A], [op('addTransakcja', 'x')])).toEqual([A]);
+  });
+
   it('bez oznaczania (zmiany już wysłane): sam skutek', () => {
     expect(nanies([A, B], [zmien(A, { kwota: 11 }), usun(B)], GRUDZIEN, { oznacz: false })).toEqual([{ ...A, kwota: 11 }]);
   });
