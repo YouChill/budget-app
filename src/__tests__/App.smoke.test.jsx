@@ -64,6 +64,9 @@ import { RULES_STORAGE_KEY } from '../lib/lokalneReguly';
 import { trasy } from '../nawigacja/trasy';
 import { utworzRouter } from '../nawigacja/router';
 import { getCurrentMonth } from '../utils/calculations';
+import { wlaczBlokady } from '../test/blokady';
+
+wlaczBlokady();
 
 const { month, year } = getCurrentMonth();
 const d = (day) => `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;

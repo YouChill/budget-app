@@ -354,6 +354,80 @@ describe('offlineQueue', () => {
       expect(processOfflineOperation).not.toHaveBeenCalled();
       expect(stan()).toHaveLength(1);
     });
+
+    it('przeglądarka odmawia blokady: zmiany i tak wychodzą (#250)', async () => {
+      dodaj('1');
+      vi.stubGlobal('navigator', { locks: { request: async () => { throw new DOMException('nie', 'SecurityError'); } } });
+      expect(await processQueue('A')).toMatchObject({ succeeded: 1, zajeta: false });
+      vi.unstubAllGlobals();
+      expect(stan()).toEqual([]);
+    });
+  });
+
+  describe('bez Web Locks: dwie karty na jednej kolejce (#250)', () => {
+    const KLUCZ = 'budget_offline_queue_wysyla';
+    // Druga karta = osobna kopia modułu na tym samym localStorage.
+    const drugaKarta = async () => {
+      vi.resetModules();
+      const karta = await import('../offlineQueue');
+      return { ...karta, wysyla: (await import('../api')).processOfflineOperation };
+    };
+
+    it('obudzone naraz: wysyła jedna, każdą zmianę raz', async () => {
+      const inna = await drugaKarta();
+      const atrapy = new Set([processOfflineOperation, inna.wysyla]);
+      for (const f of atrapy) f.mockImplementation(() => new Promise(r => setTimeout(r, 5, { success: true })));
+      zmien('1');
+      zmien('1');
+      const wyniki = await Promise.all([processQueue('A'), inna.processQueue('A')]);
+      expect(wyniki.map(w => w.zajeta).sort()).toEqual([false, true]);
+      expect([...atrapy].flatMap(f => f.mock.calls)).toHaveLength(2);
+      expect(localStorage.getItem(KLUCZ)).toBeNull();
+    });
+
+    it('edycja w trakcie wysyłki z innej karty staje za wysyłaną, zamiast ją zastąpić', async () => {
+      zmien('1');
+      const podstawa = czekajacaWersja('A', '1').wersja;
+      let zwolnij;
+      processOfflineOperation.mockReturnValueOnce(new Promise(ok => { zwolnij = ok; }));
+      const wysylka = processQueue('A');
+      await vi.waitFor(() => expect(processOfflineOperation).toHaveBeenCalledTimes(1));
+      const inna = await drugaKarta();
+      expect(await inna.zapiszEdycje({ userId: 'A', id: '1', transakcja: { kwota: 3 }, podstawa })).toBe('zapisana');
+      expect(stan()).toHaveLength(2);
+      zwolnij();
+      await wysylka;
+      expect(getQueuedOperations('A').map(op => op.payload.transakcja.kwota)).toEqual([3]);
+    });
+
+    it.each([
+      ['zamknięta karta: termin minął', -1],
+      ['zegar cofnięty: termin niemożliwie daleki', 3600_000],
+    ])('%s, więc wysyła', async (_, za) => {
+      localStorage.setItem(KLUCZ, JSON.stringify({ id: 'inna', do: Date.now() + za }));
+      dodaj('1');
+      expect(await processQueue('A')).toMatchObject({ succeeded: 1, zajeta: false });
+    });
+
+    it('karta, której kolejkę przejęto w czasie uśpienia, nie wysyła dalej', async () => {
+      zmien('1');
+      zmien('2');
+      processOfflineOperation.mockImplementation(async () => {
+        localStorage.setItem(KLUCZ, JSON.stringify({ id: 'inna', do: Date.now() + 30_000 }));
+        return { success: true };
+      });
+      expect(await processQueue('A')).toMatchObject({ succeeded: 1, ponowic: true });
+      expect(JSON.parse(localStorage.getItem(KLUCZ)).id).toBe('inna');
+    });
+  });
+
+  it('wpisy bez id wysyłają się wszystkie, a nieudany zostaje (#250)', async () => {
+    const wpis = (id) => ({ action: 'updateTransakcja', userId: 'A', payload: { id, transakcja: { kwota: 2 } } });
+    localStorage.setItem('budget_offline_queue', JSON.stringify([wpis('1'), wpis('2'), wpis('3')]));
+    zawodzi({ 2: blad(400) });
+    await processQueue('A');
+    expect(wyslane()).toEqual(['upd 1', 'upd 2', 'upd 3']);
+    expect(stan().map(([id]) => id)).toEqual(['2']);
   });
 
   describe('zapiszEdycje — edycja transakcji z czekającą zmianą (#249)', () => {

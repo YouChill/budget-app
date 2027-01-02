@@ -7,6 +7,9 @@ vi.mock('../../services/api', () => ({ processOfflineOperation: vi.fn() }));
 import { processOfflineOperation } from '../../services/api';
 import { addToQueue, getQueuedOperations } from '../../services/offlineQueue';
 import { usePendingOperations } from '../usePendingOperations';
+import { wlaczBlokady } from '../../test/blokady';
+
+wlaczBlokady();
 
 const blad = (httpStatus) => Object.assign(new Error('x'), { httpStatus });
 const dodaj = (id, userId = 'u1') => addToQueue({ action: 'addTransakcja', userId, payload: { transakcja: { id } } });
