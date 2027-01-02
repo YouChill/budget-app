@@ -37,20 +37,24 @@ function wyczyscDaneKarty() {
   clearProfileCache();
 }
 
-// Czyje hasło jest właśnie zmieniane z linku. Przeładowanie karty (#230) gubi stan
-// i adres, a formularz ma do niej wrócić (#241).
+// Czyje hasło jest właśnie zmieniane z linku (#241). Formularz ma być w każdej karcie
+// tej osoby, także po przeładowaniu (#230), które gubi stan i adres. Wspólne dla kart,
+// więc znika we wszystkich, gdy któraś ustawi hasło albo zrezygnuje. Porzucone po
+// godzinie przestaje obowiązywać.
 const ZMIANA_HASLA = 'budzet_zmiana_hasla';
+const ZMIANA_HASLA_MS = 60 * 60_000;
 function zapamietajZmianeHasla(id) {
   try {
-    if (id) sessionStorage.setItem(ZMIANA_HASLA, id);
-    else sessionStorage.removeItem(ZMIANA_HASLA);
+    if (id) localStorage.setItem(ZMIANA_HASLA, JSON.stringify({ id, czas: Date.now() }));
+    else localStorage.removeItem(ZMIANA_HASLA);
   } catch {
-    // bez sessionStorage formularz zostaje tylko do przeładowania
+    // bez pamięci formularz zostaje tylko do przeładowania
   }
 }
 function czyZmieniaHaslo(id) {
   try {
-    return sessionStorage.getItem(ZMIANA_HASLA) === id;
+    const wpis = JSON.parse(localStorage.getItem(ZMIANA_HASLA));
+    return wpis?.id === id && Math.abs(Date.now() - wpis.czas) < ZMIANA_HASLA_MS;
   } catch {
     return false;
   }
@@ -138,13 +142,16 @@ export function AuthProvider({ children }) {
     };
 
     supabase.auth.getSession().then(({ data }) => {
+      // Udany link auth-js usuwa z adresu. Token, który został, nie zadziałał: sesja
+      // należy do kogoś, kto był tu wcześniej, i nowe hasło trafiłoby do niego.
+      if (window.location.hash.includes('access_token=')) setIsRecoveringPassword(false);
       przyjmij(data.session);
       setIsLoading(false);
     });
     const { data: sub } = supabase.auth.onAuthStateChange((event, newSession) => {
       przyjmij(newSession);
       if (event === 'PASSWORD_RECOVERY') {
-        zapamietajZmianeHasla(newSession?.user?.id); // po przyjmij(): zmiana osoby czyści sessionStorage
+        zapamietajZmianeHasla(newSession?.user?.id);
         setIsRecoveringPassword(true);
         setError(null);
         setSessionExpired(false);
@@ -154,6 +161,7 @@ export function AuthProvider({ children }) {
       } else if (event === 'SIGNED_OUT') {
         // Także wylogowanie w innej karcie.
         wyczyscDaneKarty();
+        zapamietajZmianeHasla(null);
         setIsRecoveringPassword(false);
       } else if (event === 'USER_UPDATED') {
         // PASSWORD_RECOVERY dociera do wszystkich kart, a hasło ustawia jedna.
@@ -245,6 +253,7 @@ export function AuthProvider({ children }) {
     const wygaslyToken = czyBezTokenu(); // serwer i tak by go nie przyjął
     zapomnijOdrzucenie();
     wyczyscDaneKarty();
+    zapamietajZmianeHasla(null);
     setSession(null);
     const lokalnie = usunSesjeZUrzadzenia();
     if (!wygaslyToken && token !== zawiadomionyRef.current) {

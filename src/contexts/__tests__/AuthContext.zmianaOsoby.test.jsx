@@ -104,7 +104,7 @@ it('bieżący token idzie za odświeżeniem i wylogowaniem (#222)', async () => 
 });
 
 describe('link do zmiany hasła otwarty w drugiej karcie (#241)', () => {
-  // Przeładowanie: nowa strona, ale sessionStorage karty zostaje.
+  // Przeładowanie: nowa strona, pamięć przeglądarki zostaje.
   const poPrzeladowaniu = async (osoba) => {
     cleanup();
     render(<AuthProvider><Sonda onAuth={(s) => { auth = s; }} /></AuthProvider>);
@@ -120,6 +120,33 @@ describe('link do zmiany hasła otwarty w drugiej karcie (#241)', () => {
     await zdarzenie('USER_UPDATED', sesja('B')); // hasło ustawiła druga karta
     expect(auth.isRecoveringPassword).toBe(false);
     await poPrzeladowaniu('B');
+    expect(auth.isRecoveringPassword).toBe(false);
+  });
+
+  it('zdarzenia nadchodzące przed końcem przeładowania nie gubią formularza', async () => {
+    await zdarzenie('PASSWORD_RECOVERY', sesja('B'));
+    await zdarzenie('SIGNED_IN', sesja('B'));
+    await poPrzeladowaniu('B');
+    expect(auth.isRecoveringPassword).toBe(true);
+  });
+
+  it('nowa karta w trakcie zmiany: też formularz, ale nie dla innej osoby i nie po godzinie', async () => {
+    const zmienia = (id, minut) => localStorage.setItem('budzet_zmiana_hasla', JSON.stringify({ id, czas: Date.now() - minut * 60_000 }));
+    for (const [id, minut, formularz] of [['A', 59, true], ['B', 1, false], ['A', 61, false]]) {
+      zmienia(id, minut);
+      await poPrzeladowaniu('A');
+      expect(auth.isRecoveringPassword).toBe(formularz);
+    }
+  });
+
+  it.each([
+    ['ustawiła hasło', () => auth.updatePassword('nowe-haslo')],
+    ['zrezygnowała', () => auth.cancelPasswordRecovery()],
+  ])('inna karta %s, gdy tej nie było: formularz nie wraca', async (_, koniec) => {
+    await zdarzenie('PASSWORD_RECOVERY', sesja('A'));
+    await act(koniec);
+    localStorage.setItem(KLUCZ, JSON.stringify(sesja('A')));
+    await poPrzeladowaniu('A');
     expect(auth.isRecoveringPassword).toBe(false);
   });
 

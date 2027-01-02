@@ -129,6 +129,32 @@ describe('otwarcie', () => {
   });
 });
 
+describe('link do zmiany hasła z ważną sesją innej osoby', () => {
+  const LINK = '/#access_token=x&refresh_token=y&expires_in=3600&token_type=bearer&type=recovery';
+  beforeEach(() => {
+    zapisz(sesja('A'));
+    window.history.replaceState(null, '', LINK);
+  });
+
+  it.each([['wygasł', async () => odp(403, { code: 'bad_jwt', message: 'x' })], ['serwer nie odpowiada', siecPada]])(
+    '%s: bez formularza, bo hasło dostałaby osoba zalogowana wcześniej', async (_, odpowiada) => {
+      serwer.mockImplementation(odpowiada);
+      await start();
+      await minie(40_000);
+      widac('A online');
+      expect(auth.isRecoveringPassword).toBe(false);
+    });
+
+  it('działa: formularz dla osoby z linku', async () => {
+    serwer.mockImplementation(async () => odp(200, sesja('B').user));
+    await start();
+    await minie(10);
+    widac('B online');
+    expect(auth.isRecoveringPassword).toBe(true);
+    expect(window.location.hash).toBe('');
+  });
+});
+
 describe('link z błędem w adresie (#272)', () => {
   const BLAD = 'error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid';
 
@@ -151,6 +177,21 @@ describe('link z błędem w adresie (#272)', () => {
     await minie(10);
     widac('logowanie');
     expect(auth.isRecoveringPassword).toBe(false);
+  });
+
+  it('token w adresie zostaje, choć obok jest błąd', async () => {
+    window.history.replaceState(null, '', `/#access_token=x&refresh_token=y&expires_in=3600&token_type=bearer&${BLAD}`);
+    serwer.mockImplementation(wisi);
+    await start();
+    expect(window.location.hash).toContain('access_token=x');
+  });
+
+  it('dwa ukośniki na początku ścieżki nie psują startu', async () => {
+    window.history.replaceState(null, '', `${window.location.origin}//prad#${BLAD}`);
+    onLine = false;
+    await start();
+    widac('A offline');
+    expect(window.location.href).toBe(`${window.location.origin}//prad`);
   });
 
   it('inny fragment adresu zostaje', async () => {

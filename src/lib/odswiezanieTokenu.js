@@ -62,7 +62,7 @@ export function usunBladZLinku() {
   if (!wFragmencie && wZapytaniu.length === 0) return;
   if (wFragmencie) url.hash = '';
   wZapytaniu.forEach(k => url.searchParams.delete(k));
-  window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  window.history.replaceState(window.history.state, '', url.href);
 }
 
 /** Zaraz po utworzeniu klienta, zanim auth-js zacznie odświeżać. */
