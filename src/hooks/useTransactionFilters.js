@@ -13,6 +13,7 @@ export function groupByDay(transakcje) {
       groups.push(current);
     }
     current.items.push(t);
+    if (t.niewyslana === 'usuniecie') return; // czeka na usunięcie, więc nie ma jej w sumach
     const kwota = Number(t.kwota) || 0;
     current.net += t.typ === 'Wydatek' ? -kwota : kwota;
   });

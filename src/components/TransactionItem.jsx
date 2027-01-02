@@ -2,11 +2,14 @@ import { formatCurrency } from '../utils/calculations';
 import { formatDate } from '../utils/format';
 import { Icons } from './Icons';
 
+const NIEWYSLANA = { dodanie: 'niewysłane', edycja: 'edycja niewysłana', usuniecie: 'usunięcie niewysłane' };
+
 // Komponent pojedynczej transakcji.
 // Edycja i usuwanie działają także offline — handlery w BudgetApp kolejkują
 // operacje do synchronizacji po odzyskaniu połączenia.
 export default function TransactionItem({ transaction, onDelete, onEdit }) {
   const isExpense = transaction.typ === 'Wydatek';
+  const usuwana = transaction.niewyslana === 'usuniecie';
 
   return (
     <div className="group flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 rounded-2xl bg-white p-3 sm:p-4 shadow-sm hover:bg-gray-50 transition-colors border border-gray-100">
@@ -17,9 +20,12 @@ export default function TransactionItem({ transaction, onDelete, onEdit }) {
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <p className="font-medium text-gray-800">{transaction.kategoria}</p>
+            <p className={`font-medium text-gray-800 ${usuwana ? 'line-through' : ''}`}>{transaction.kategoria}</p>
             {transaction.podkategoria && (
               <span className="text-sm text-gray-500 truncate">/ {transaction.podkategoria}</span>
+            )}
+            {transaction.niewyslana && (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">{NIEWYSLANA[transaction.niewyslana]}</span>
             )}
           </div>
           <div className="flex items-center gap-x-2 gap-y-0.5 mt-1 flex-wrap">
@@ -38,7 +44,7 @@ export default function TransactionItem({ transaction, onDelete, onEdit }) {
 
       {/* Amount + Action buttons */}
       <div className="flex items-center gap-2 sm:gap-3 justify-between sm:justify-end pl-[52px] sm:pl-0">
-        <p className={`text-base sm:text-lg font-semibold whitespace-nowrap ${isExpense ? 'text-rose-600' : 'text-emerald-600'}`}>
+        <p className={`text-base sm:text-lg font-semibold whitespace-nowrap ${usuwana ? 'line-through text-gray-500' : isExpense ? 'text-rose-600' : 'text-emerald-600'}`}>
           {isExpense ? '-' : '+'}{formatCurrency(transaction.kwota)}
         </p>
         <div className="flex items-center gap-1 sm:gap-2">

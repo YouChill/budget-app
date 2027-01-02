@@ -9,6 +9,8 @@ const ODSTEP_MS = 15_000;
 const MAX_ODSTEP_MS = 5 * 60_000;
 const odstepPo = (nieudane) => Math.min(ODSTEP_MS * 2 ** (nieudane - 1), MAX_ODSTEP_MS);
 
+const BRAK = [];
+
 const zmian = (n) => `${n} ${odmiana(n, 'zmianę', 'zmiany', 'zmian')}`;
 
 // Niewysłane zmiany użytkownika `userId`: lista, wysyłka i jej ponawianie.
@@ -19,6 +21,7 @@ const zmian = (n) => `${n} ${odmiana(n, 'zmianę', 'zmiany', 'zmian')}`;
 // trzymane w refach, więc zmiana ich tożsamości nie uruchamia wysyłki.
 export function usePendingOperations({ isOffline, userId, onSynced, addToast }) {
   const [operacje, setOperacje] = useState(() => getQueuedOperations(userId));
+  const [wyslane, setWyslane] = useState(BRAK); // wysłane w tej sesji strony, po kolei (useZNiewyslanymi)
   const [isSyncing, setIsSyncing] = useState(false);
   useNiezapisane(isSyncing);
   const wasOfflineRef = useRef(isOffline);
@@ -39,6 +42,17 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
 
   const refreshPendingCount = useCallback(() => {
     setOperacje(getQueuedOperations(userId));
+  }, [userId]);
+
+  // W trakcie wysyłki nikt inny nie usuwa z kolejki, więc co zniknęło, to dotarło.
+  const wKolejceRef = useRef(BRAK);
+  const poOperacji = useCallback(() => {
+    const teraz = getQueuedOperations(userId);
+    const zostaly = new Set(teraz.map(op => op.id));
+    const dotarly = wKolejceRef.current.filter(op => !zostaly.has(op.id));
+    wKolejceRef.current = teraz;
+    setOperacje(teraz);
+    if (dotarly.length > 0) setWyslane(w => [...w, ...dotarly]);
   }, [userId]);
 
   const zaplanuj = useCallback((ms) => {
@@ -78,12 +92,13 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
     zegarRef.current = null;
     trwaRef.current = true;
     setIsSyncing(true);
+    wKolejceRef.current = getQueuedOperations(userId);
     let wynik;
     try {
       wynik = await processQueue(userId, {
         przerwij: () => odmontowanyRef.current,
         wszystkie: reczna,
-        poKazdej: () => { if (!odmontowanyRef.current) refreshPendingCount(); },
+        poKazdej: () => { if (!odmontowanyRef.current) poOperacji(); },
       });
     } catch (err) {
       // Bez tego kolejka stałaby do następnego otwarcia aplikacji.
@@ -112,7 +127,7 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
     else zaplanuj(wynik.zajeta ? ODSTEP_MS : 1000);
 
     if (wynik.succeeded > 0 || odswiez) await onSyncedRef.current?.();
-  }, [userId, refreshPendingCount, zaplanuj]);
+  }, [userId, refreshPendingCount, poOperacji, zaplanuj]);
   useEffect(() => { wyslijRef.current = wyslij; }, [wyslij]);
 
   useEffect(() => {
@@ -175,5 +190,5 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
     return usuniete;
   }, [userId, refreshPendingCount, zaplanuj]);
 
-  return { operacje, pendingCount: operacje.length, isSyncing, refreshPendingCount, wyslij, usun };
+  return { operacje, wyslane, pendingCount: operacje.length, isSyncing, refreshPendingCount, wyslij, usun };
 }

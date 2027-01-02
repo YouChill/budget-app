@@ -25,6 +25,25 @@ describe('useYearlyData', () => {
     api.getAvailableYears.mockResolvedValue([2026, 2025, 2024]);
   });
 
+  it('niewysłane zmiany liczą się do sum roku, którego dotyczą (#243)', async () => {
+    api.getTransakcjeForYear.mockImplementation(async year => (year === 2026 ? [mkTx(1, 1, 'Wydatek', 100), mkTx(2, 2, 'Wydatek', 50)] : []));
+    const op = (action, payload) => ({ id: action, action, payload });
+    const zmiany = {
+      operacje: [
+        op('addTransakcja', { transakcja: mkTx('n', 3, 'Wydatek', 7) }),
+        op('addTransakcja', { transakcja: { ...mkTx('p', 3, 'Przychód', 30), data: '2025-03-15' } }),
+        op('updateTransakcja', { id: '1', transakcja: { ...mkTx(1, 1, 'Wydatek', 120), zmienione: ['kwota'] } }),
+        op('deleteTransakcja', { id: '2' }),
+      ],
+      wyslane: [],
+    };
+    const { result } = renderHook(() => useYearlyData(2026, zmiany));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.totalExpenses).toBe(127);
+    expect(result.current.totalIncome).toBe(0);
+    await waitFor(() => expect(result.current.prevYearData.map(t => t.id)).toEqual(['p']));
+  });
+
   it('ładuje dane bieżącego i poprzedniego roku oraz listę lat', async () => {
     api.getTransakcjeForYear.mockImplementation(year => {
       if (year === 2026) return Promise.resolve([mkTx(1, 1, 'Przychód', 1000)]);

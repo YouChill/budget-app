@@ -15,9 +15,9 @@ const TABS = [
   { id: 'persons', label: 'Osoby' },
 ];
 
-export default function YearlySummary({ year }) {
+export default function YearlySummary({ year, zmiany }) {
   const [activeTab, setActiveTab] = useState('overview');
-  const data = useYearlyData(year);
+  const data = useYearlyData(year, zmiany);
   const { isOffline } = useOffline();
   // Bez sieci ponowienie nic nie da. Gdy brakuje tylko tokenu, prosi o niego od
   // razu, a dane pobiorą się same, gdy przyjdzie.

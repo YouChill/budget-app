@@ -14,20 +14,16 @@ import * as api from '../../services/api';
 import { addToQueue, czekajacaWersja, zCzekajacymi, zapiszEdycje } from '../../services/offlineQueue';
 import { ustawBezTokenu } from '../../lib/odswiezanieTokenu';
 import { ustawBiezacego, zapiszWylogowanie } from '../../lib/wlasciciel';
-import { cofnijUsuniete, useTransactionActions } from '../useTransactionActions';
+import { useTransactionActions } from '../useTransactionActions';
 
 const base = [{ id: 'a', kwota: 10, kategoria: 'X' }];
 const otwarta = { ...base[0], podstawa: null, zListy: base[0] };
-
-// Lista po n-tej zmianie stanu, liczona od `lista`.
-const poZmianie = (deps, n = 0, lista = base) => deps.setTransakcje.mock.calls[n][0](lista);
 
 function setup(isOffline) {
   const deps = {
     isOffline,
     userId: 'u1',
     transakcje: base,
-    setTransakcje: vi.fn(),
     refresh: vi.fn().mockResolvedValue(),
     refreshPendingCount: vi.fn(),
     wyslijKolejke: vi.fn(),
@@ -235,7 +231,7 @@ describe('edycja zapisuje tylko zmienione pola (#255)', () => {
     const { result, deps } = setup(isOffline);
     expect(await zapisz(result, {})).toBe(true);
     expect(deps.addToast.mock.calls).toEqual([['Nic nie zmieniono', 'info']]);
-    for (const fn of [api.updateTransakcja, addToQueue, zapiszEdycje, deps.onZapis, deps.setTransakcje, deps.refresh]) expect(fn).not.toHaveBeenCalled();
+    for (const fn of [api.updateTransakcja, addToQueue, zapiszEdycje, deps.onZapis, deps.refresh]) expect(fn).not.toHaveBeenCalled();
   });
 
   it('po próbie o nieznanym wyniku pole przywrócone też się wysyła, a po odmowie nie', async () => {
@@ -252,11 +248,10 @@ describe('edycja zapisuje tylko zmienione pola (#255)', () => {
     expect(wyslane().slice(2)).toEqual([['kwota'], ['komentarz']]);
   });
 
-  it('offline: do kolejki z listą pól, a na liście miesiąca bez niej', async () => {
-    const { result, deps } = setup(true);
+  it('offline: do kolejki z listą pól', async () => {
+    const { result } = setup(true);
     await zapisz(result, { komentarz: 'x' });
     expect(addToQueue.mock.calls[0][0].payload).toEqual({ action: 'updateTransakcja', id: 'a', transakcja: { ...formularz({ komentarz: 'x' }), zmienione: ['komentarz'] } });
-    expect(poZmianie(deps)).toEqual([{ ...base[0], komentarz: 'x', _offline: true }]);
   });
 });
 
@@ -327,7 +322,6 @@ describe('dodanie ponowione z tego samego formularza (#248)', () => {
     const lista = [...base, { id: 'n', kwota: 5 }];
     const { result } = renderHook(() => useTransactionActions({ ...deps, transakcje: lista }));
     await dodaj(result, { id: 'n', kwota: 7 });
-    expect(poZmianie(deps, 0, lista)).toEqual([base[0], { id: 'n', kwota: 7, _offline: true }]);
   });
 });
 
@@ -344,51 +338,29 @@ it('edycja usuniętej na innym urządzeniu: mówi o tym, odświeża listę, form
 describe('useTransactionActions — offline', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('dodanie: UUID od razu, optymistycznie w stanie i w kolejce z userId', async () => {
+  it('dodanie: UUID od razu, w kolejce z userId', async () => {
     const { result, deps } = setup(true);
     await act(async () => { await result.current.addTransaction({ kwota: 7 }); });
 
-    const next = poZmianie(deps);
-    const added = next[1];
-    expect(added).toMatchObject({ kwota: 7, _offline: true });
-    expect(added.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(addToQueue).toHaveBeenCalledWith({
       action: 'addTransakcja',
       userId: 'u1',
-      payload: { action: 'addTransakcja', transakcja: { kwota: 7, id: added.id } },
+      payload: { action: 'addTransakcja', transakcja: { kwota: 7, id: expect.stringMatching(/^[0-9a-f-]{36}$/) } },
     });
     expect(deps.refreshPendingCount).toHaveBeenCalled();
     expect(api.addTransakcja).not.toHaveBeenCalled();
   });
 
   it('edycja i usunięcie trafiają do kolejki z id', async () => {
-    const { result, deps } = setup(true);
+    const { result } = setup(true);
     await act(async () => { await result.current.editTransaction(otwarta, { ...base[0], kwota: 11 }); });
     await act(async () => { await result.current.deleteTransaction('a'); });
 
-    expect(poZmianie(deps)).toEqual([{ id: 'a', kwota: 11, kategoria: 'X', _offline: true }]);
-    expect(poZmianie(deps, 1)).toEqual([]);
     expect(addToQueue.mock.calls.map(c => [c[0].action, c[0].payload.id])).toEqual([
       ['updateTransakcja', 'a'],
       ['deleteTransakcja', 'a'],
     ]);
   });
-});
-
-// Między kliknięciem a zapisem listę mogło zmienić odświeżenie z innego urządzenia (#280).
-it.each([
-  ['dodanie', (r) => r.addTransaction({ id: 'n', kwota: 5 }), ['b', 'a', 'n']],
-  ['edycja', (r) => r.editTransaction(otwarta, { ...base[0], kwota: 99 }), ['b', 'a']],
-  ['usunięcie', (r) => r.deleteTransaction('a'), ['b']],
-])('offline, %s: lista liczona od aktualnego stanu, nie z chwili kliknięcia', async (_, wykonaj, ids) => {
-  vi.clearAllMocks();
-  const { result, deps } = setup(true);
-  await act(async () => { await wykonaj(result.current); });
-  const obok = { id: 'b', kwota: 7 };
-  const lista = poZmianie(deps, 0, [obok, { ...base[0], komentarz: 'z innego urządzenia' }]);
-  expect(lista.map(t => t.id)).toEqual(ids);
-  expect(lista[0]).toBe(obok);
-  if (ids.length === 2) expect(lista[1]).toMatchObject({ kwota: 99, komentarz: 'z innego urządzenia' });
 });
 
 describe('useTransactionActions — gdy czeka wcześniejsza zmiana tej transakcji (#249)', () => {
@@ -429,7 +401,6 @@ describe('useTransactionActions — gdy czeka wcześniejsza zmiana tej transakcj
     const { result, deps } = setup(false);
     expect(await edytuj(result)).toBe(false);
     expect(api.updateTransakcja).not.toHaveBeenCalled();
-    expect(deps.setTransakcje).not.toHaveBeenCalled();
     if (tekst) expect(deps.addToast).toHaveBeenCalledWith(expect.stringContaining(tekst), 'error');
     else expect(deps.onUsuwana).toHaveBeenCalledWith('a');
   });
@@ -459,30 +430,5 @@ it('pełna pamięć przeglądarki: błąd, a formularz i lista zostają bez zmia
   let ok;
   await act(async () => { ok = await result.current.addTransaction({ kwota: 7 }); });
   expect(ok).toBe(false);
-  expect(deps.setTransakcje).not.toHaveBeenCalled();
   expect(deps.addToast).toHaveBeenCalledWith(expect.stringContaining('Nie udało się zapisać'), 'error');
-});
-
-describe('cofnijUsuniete — lista miesiąca po usunięciu zmian bez sieci', () => {
-  const okres = { month: 12, year: 2026 };
-  const przed = { id: 'a', data: '2026-12-02', kwota: 10 };
-  const op = (action, timestamp, payload = { id: 'a' }) => ({ action, timestamp, payload, przed });
-
-  it('dodanie znika z listy', () => {
-    const usuniete = [{ action: 'addTransakcja', payload: { transakcja: { id: 'n' } } }];
-    expect(cofnijUsuniete([przed, { id: 'n' }], usuniete, [], okres)).toEqual([przed]);
-  });
-
-  it('edycja wraca do stanu sprzed niej, chyba że czeka następna', () => {
-    const lista = [{ id: 'a', data: '2026-12-02', kwota: 99 }];
-    expect(cofnijUsuniete(lista, [op('updateTransakcja', 1)], [], okres)).toEqual([przed]);
-    const nastepna = op('updateTransakcja', 2, { id: 'a', transakcja: { kwota: 10, komentarz: 'b', zmienione: ['komentarz'] } });
-    expect(cofnijUsuniete(lista, [op('updateTransakcja', 1)], [nastepna], okres)).toEqual([{ id: 'a', data: '2026-12-02', kwota: 10, komentarz: 'b' }]);
-    expect(cofnijUsuniete([], [op('updateTransakcja', 1)], [nastepna, op('deleteTransakcja', 3)], okres)).toEqual([]);
-  });
-
-  it('usunięta transakcja wraca tylko na listę swojego miesiąca', () => {
-    expect(cofnijUsuniete([], [op('deleteTransakcja', 1)], [], okres)).toEqual([przed]);
-    expect(cofnijUsuniete([], [op('deleteTransakcja', 1)], [], { month: 11, year: 2026 })).toEqual([]);
-  });
 });

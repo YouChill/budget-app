@@ -96,7 +96,7 @@ describe('bez fałszywych alarmów', () => {
   it('czekająca edycja wysyła się przy otwartym formularzu', async () => {
     wKolejce('updateTransakcja', zFormularza(B), A);
     // Lista ma już wersję z kolejki, baza jeszcze starą.
-    const { zmieniona } = await otworz({ podstawa: zFormularza(B), zListy: { ...B, _offline: true } });
+    const { zmieniona } = await otworz({ podstawa: zFormularza(B), zListy: { ...B } });
     expect(zmieniona()).toBe(false);
     localStorage.clear();
     await zdarzenie(B);
@@ -193,7 +193,7 @@ describe('własny zapis bez odpowiedzi (#257)', () => {
     const { przerysuj, stan } = await poLimicie(B, C);
     wKolejce('updateTransakcja', zFormularza(C), A);
     baza = B;
-    await przerysuj({ ...ponownie({ ...C, _offline: true }), edytowana: otwarta({ podstawa: zFormularza(C), zListy: { ...C, _offline: true } }) });
+    await przerysuj({ ...ponownie(C), edytowana: otwarta({ podstawa: zFormularza(C), zListy: C }) });
     expect(stan().zmienionaObok).toBe(false);
   });
 });
@@ -217,7 +217,7 @@ describe('zapis samych zmienionych pól (#255): w bazie jest wynik scalenia', ()
     const po = { ...A, kwota: 50, komentarz: 'x' };
     wKolejce('updateTransakcja', zmiana({ kwota: 50 }), A);
     wKolejce('updateTransakcja', { ...zFormularza(po), komentarz: 'x', zmienione: ['komentarz'] }, B);
-    const { zmieniona } = await otworz({ podstawa: { ...zFormularza(po), komentarz: 'x', zmienione: ['komentarz'] }, zListy: { ...po, _offline: true } });
+    const { zmieniona } = await otworz({ podstawa: { ...zFormularza(po), komentarz: 'x', zmienione: ['komentarz'] }, zListy: { ...po } });
     for (const wBazie of [A, B, po]) {
       await zdarzenie(wBazie);
       expect(zmieniona()).toBe(false);

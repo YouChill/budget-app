@@ -3,7 +3,9 @@ import * as api from '../services/api';
 import { poUniewaznieniu, wczytaj } from '../lib/pamiecRoku';
 import { biezacyUzytkownik } from '../lib/wlasciciel';
 import { logger } from '../utils/logger';
+import { liczone } from '../lib/niewyslane';
 import { useDaneOkresu } from './useDaneOkresu';
+import { useZNiewyslanymi } from './useZNiewyslanymi';
 import {
   MONTHS_PL_SHORT,
   aggregateByMonth,
@@ -13,6 +15,13 @@ import {
 } from '../utils/calculations';
 
 const BRAK = [];
+const BEZ_ZMIAN = { operacje: BRAK, wyslane: BRAK };
+
+// Rok razem z niewysłanymi zmianami (#243): w sumach jak w Miesiącu.
+function useRok(dane, zmiany, year) {
+  const { lista } = useZNiewyslanymi(dane, zmiany, { year });
+  return useMemo(() => (lista ? liczone(lista) : BRAK), [lista]);
+}
 // Import albo zatwierdzenie kolejki to wiele zmian naraz — jedno odświeżenie.
 const ZWLOKA_ODSWIEZENIA_MS = 300;
 
@@ -24,7 +33,7 @@ const wczytywane = ({ dane, isLoading }) => dane === undefined && isLoading;
 // yearly summary view. Returning everything as a flat object keeps the
 // rendering component focused on layout and keeps recharts/jsx separate
 // from data logic.
-export function useYearlyData(year) {
+export function useYearlyData(year, zmiany = BEZ_ZMIAN) {
   const [wybor, setWybor] = useState(null); // { dla: rok bazowy, rok: porównywany }
   // Zmiana roku bazowego kasuje wybór roku do porównania.
   if (wybor && wybor.dla !== year) setWybor(null);
@@ -57,9 +66,9 @@ export function useYearlyData(year) {
   // na nią zasłaniałoby rok z pamięci. Rok z pamięci nie czeka na nic.
   const isLoading = wczytywane(bazowy) || (!bazowy.bylZPamieci && wczytywane(poprzedni) && !poprzedni.blad);
   const isLoadingCompare = compareYear !== null && wczytywane(porownywany);
-  const yearData = bazowy.dane ?? BRAK;
-  const prevYearData = poprzedni.dane ?? BRAK;
-  const compareData = (compareYear !== null && porownywany.dane) || BRAK;
+  const yearData = useRok(bazowy.dane, zmiany, year);
+  const prevYearData = useRok(poprzedni.dane, zmiany, year - 1);
+  const compareData = useRok(compareYear === null ? undefined : porownywany.dane, zmiany, compareYear);
   const availableYears = useMemo(() => lata.dane ?? [year], [lata.dane, year]);
 
   const odswiezBazowy = bazowy.refresh;

@@ -1,4 +1,5 @@
 import { formatCurrency } from '../utils/calculations';
+import { liczone } from '../lib/niewyslane';
 import { formatDayHeader } from '../utils/format';
 import { Icons } from './Icons';
 import TransactionItem from './TransactionItem';
@@ -23,7 +24,7 @@ export default function TransactionList({
     <div className="rounded-3xl bg-white/50 backdrop-blur border border-gray-100 shadow-sm overflow-hidden">
       <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
         <h2 className="text-lg font-semibold text-gray-800">
-          Transakcje ({(searchQuery || selectedCategory) ? `${filteredTransakcje.length} z ${totalCount}` : totalCount})
+          Transakcje ({(searchQuery || selectedCategory) ? `${liczone(filteredTransakcje).length} z ${totalCount}` : totalCount})
         </h2>
         <button
           onClick={onAdd}
