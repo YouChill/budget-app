@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { StrictMode } from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRoot } from 'react-dom/client';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import ModalShell from '../ModalShell';
 import ConfirmDialog from '../ConfirmDialog';
 import { poZamknieciuModali } from '../../lib/historiaModali';
@@ -9,6 +10,13 @@ let onClose;
 
 beforeEach(() => {
   onClose = vi.fn();
+});
+
+// popstate po sprzątaniu: następny test ma zacząć od spokojnej historii.
+const spokoj = () => new Promise(r => setTimeout(r, 20));
+afterEach(async () => {
+  cleanup();
+  await spokoj();
 });
 
 describe('ModalShell', () => {
@@ -56,17 +64,17 @@ describe('ModalShell', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('zamyka modal na popstate (przycisk wstecz)', () => {
+  it('zamyka modal na popstate (przycisk wstecz)', async () => {
     render(
       <ModalShell onClose={onClose} ariaLabel="Dialog">
         <button>OK</button>
       </ModalShell>
     );
-    fireEvent.popState(window);
-    expect(onClose).toHaveBeenCalledTimes(1);
+    window.history.back();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
-  it('na popstate zamyka tylko modal na szczycie stosu', () => {
+  it('na popstate zamyka tylko modal na szczycie stosu', async () => {
     const onCloseBottom = vi.fn();
     const onCloseTop = vi.fn();
     render(
@@ -79,9 +87,25 @@ describe('ModalShell', () => {
         </ModalShell>
       </>
     );
-    fireEvent.popState(window);
-    expect(onCloseTop).toHaveBeenCalledTimes(1);
+    window.history.back();
+    await waitFor(() => expect(onCloseTop).toHaveBeenCalledTimes(1));
     expect(onCloseBottom).not.toHaveBeenCalled();
+  });
+
+  // StrictMode w trybie deweloperskim montuje efekty dwa razy (#224).
+  it('StrictMode: okno zostaje otwarte, a „wstecz" zamyka je za pierwszym razem', async () => {
+    window.history.replaceState({ idx: 7 }, '');
+    render(
+      <StrictMode>
+        <ModalShell onClose={onClose} ariaLabel="Dialog"><button>OK</button></ModalShell>
+      </StrictMode>
+    );
+    await spokoj();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(window.history.state).toMatchObject({ modal: 1, idx: 8 });
+    window.history.back();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(window.history.state).toEqual({ idx: 7 });
   });
 });
 
@@ -91,7 +115,7 @@ describe('ModalShell — zmiana widoku z wnętrza modala', () => {
     const { unmount } = render(
       <ModalShell onClose={onClose} ariaLabel="Menu"><button>OK</button></ModalShell>
     );
-    expect(window.history.state).toMatchObject({ modal: true, idx: 4 });
+    expect(window.history.state).toMatchObject({ modal: 1, idx: 4 });
 
     const stanPrzyPrzejsciu = vi.fn();
     poZamknieciuModali(() => stanPrzyPrzejsciu(window.history.state));
@@ -150,7 +174,6 @@ describe('ConfirmDialog', () => {
 
   // Bez act(), które dokańcza efekty przed powrotem do testu i ukrywa odstęp.
   it('wpis historii jest gotowy, zanim okno pojawi się na ekranie', async () => {
-    await new Promise(r => setTimeout(r, 20)); // popstate po poprzednich testach
     window.history.replaceState(null, '');
     const act = globalThis.IS_REACT_ACT_ENVIRONMENT;
     globalThis.IS_REACT_ACT_ENVIRONMENT = false;
@@ -161,17 +184,16 @@ describe('ConfirmDialog', () => {
         new MutationObserver((_, o) => { o.disconnect(); ok(window.history.state?.modal); }).observe(div, { childList: true });
       });
       root.render(<ModalShell onClose={onClose} ariaLabel="Dialog"><button>OK</button></ModalShell>);
-      expect(await wpisPrzyPokazaniu).toBe(true);
+      expect(await wpisPrzyPokazaniu).toBe(1);
     } finally {
       root.unmount();
       div.remove();
-      await new Promise(r => setTimeout(r, 20)); // popstate po sprzątaniu
+      await spokoj();
       globalThis.IS_REACT_ACT_ENVIRONMENT = act;
     }
   });
 
   it('poZamknieciuModali: bezpiecznik poprzedniej akcji nie wymusza następnej', async () => {
-    await new Promise(r => setTimeout(r, 20)); // popstate po poprzednich testach
     window.history.replaceState(null, '');
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {

@@ -849,7 +849,7 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
       const skocz = async (user) => {
         await wyloguj(user);
         await waitFor(() => expect(pytanie()).toBeInTheDocument());
-        await waitFor(() => expect(window.history.state?.modal).toBe(true));
+        await waitFor(() => expect(window.history.state?.modal).toBe(1));
         const idxKolejki = window.history.state.idx - 1;
         window.history.go(-ile);
         // Skok dotarł, blokada go zatrzymała i router wrócił na wpis kolejki.
