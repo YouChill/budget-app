@@ -778,6 +778,31 @@ def test_pogoda_nieudane_od_podpowiada_od_razu(swiat):
     assert kod == 1 and "Ponowna próba: python -m energia sync --zrodlo pogoda --od 2029-11-05" in out
 
 
+def test_pogoda_dry_run_z_od_nadal_podpowiada(swiat):
+    pogoda_od(swiat, date(2029, 1, 1), {date(2029, 11, 5)})
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": "2030-01-02"})
+    _, out = swiat.uruchom("--zrodlo", "pogoda", "--od", "2029-11-01", "--dry-run")
+    assert "Ponowna próba: python -m energia sync --zrodlo pogoda --od 2029-11-05" in out
+
+
+def test_pogoda_od_poczatek_po_pobraniu_licznika(swiat):
+    """Bez daty uruchomienia początek wynika z licznika, a ten sam przebieg dopiero go wypełnia."""
+    pogoda_od(swiat, date(2029, 1, 1), {date(2029, 11, 10)})
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": None})
+    swiat.baza.tabele["licznik_godzinowy"].clear()
+    _, out = swiat.uruchom("--zrodlo", "elicznik", "pogoda", "--od", "2029-12-01")
+    assert "Ponowna próba: python -m energia sync --zrodlo pogoda --od 2029-11-10" in out
+
+
+def test_pogoda_od_bez_licznika_i_daty(swiat):
+    """Początkiem jest wtedy pierwszy dzień pogody, więc luka po nim uzupełni się sama."""
+    pogoda_od(swiat, date(2029, 1, 1), {date(2029, 11, 10)})
+    swiat.baza.wstaw("inwestycja", {"household_id": "hh-1", "data_uruchomienia": None})
+    swiat.baza.tabele["licznik_godzinowy"].clear()
+    _, out = swiat.uruchom("--zrodlo", "pogoda", "--od", "2029-12-01")
+    assert "dni bez danych 1: 2029-11-10" in out and "Ponowna próba" not in out
+
+
 def test_pogoda_blad_dostawcy_i_bazy_w_jednym_raporcie(swiat):
     luki = {date(2025, 1, 5), date(2026, 1, 5)}
     pogoda_od(swiat, date(2025, 1, 1), luki)
