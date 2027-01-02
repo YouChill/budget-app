@@ -12,6 +12,7 @@ vi.mock('../../utils/logger', () => ({
 
 import * as api from '../../services/api';
 import { odroczone } from '../../test/odroczone';
+import { kiedyPytano } from '../../lib/chwilaPytania';
 import { useMonthlyData } from '../useMonthlyData';
 
 // Odpowiedzi w odwróconej kolejności (#213): 12 = grudzień, 11 = listopad.
@@ -104,6 +105,15 @@ describe('useMonthlyData — kolejność odpowiedzi (#213)', () => {
     expect(ids(result)).toEqual([]);
     rerender(GRUDZIEN);
     expect(ids(result)).toEqual(['gru']);
+  });
+
+  it('lista pamięta, kiedy o nią zapytano, a nie kiedy przyszła (#243)', async () => {
+    const czas = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    const { result } = uruchom();
+    czas.mockReturnValue(5000);
+    await oddaj('12/2026', dane('gru'));
+    expect(kiedyPytano(result.current.transakcje)).toBe(1000);
+    czas.mockRestore();
   });
 
   it('żaden render nie łączy nowego miesiąca z danymi poprzedniego', async () => {

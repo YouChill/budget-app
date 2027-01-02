@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ustawBezTokenu } from '../odswiezanieTokenu';
+import { kiedyPytano, pobranaOd } from '../chwilaPytania';
 import { wczytaj, wersjaDanych, zapisz } from '../pamiecRoku';
 
 const MIN = 60_000;
@@ -38,4 +39,12 @@ it('wpis bez daty zapisu się nie liczy', () => {
   zapisz('u1', 2026, [], wersjaDanych());
   sessionStorage.removeItem('yearly_transakcje_u1_2026_ts');
   expect(wczytaj('u1', 2026)).toBeNull();
+});
+
+it('pamięta chwilę pytania, nie zapisu (#243)', () => {
+  const od = Date.now();
+  vi.advanceTimersByTime(800);
+  zapisz('u1', 2026, pobranaOd([{ id: 't' }], od), wersjaDanych());
+  vi.advanceTimersByTime(5 * MIN);
+  expect(kiedyPytano(wczytaj('u1', 2026))).toBe(od);
 });

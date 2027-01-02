@@ -49,7 +49,7 @@ export function usePendingOperations({ isOffline, userId, onSynced, addToast }) 
     const znikly = wKolejceRef.current.filter(op => !zostaly.has(op.id));
     wKolejceRef.current = teraz;
     setOperacje(teraz);
-    const czas = performance.now();
+    const czas = Date.now();
     if (dotarly && znikly.length > 0) setWyslane(w => [...w, ...znikly.map(op => ({ op, czas }))]);
     return znikly.length > 0;
   }, [userId]);

@@ -4,7 +4,7 @@ import { mozeBrakowac, nanies } from '../lib/niewyslane';
 /**
  * Lista okresu razem z niewysłanymi zmianami (#243). `zmiany` z usePendingOperations:
  * `operacje` czekają, a `wyslane` już dotarły, ale lista, o którą zapytano wcześniej
- * (pobranaOd), może ich nie mieć. Bez nich wpis znikałby na chwilę z listy i sum.
+ * (chwilaPytania.js), może ich nie mieć. Bez nich wpis znikałby na chwilę z listy i sum.
  *
  * `zSerwera`: wiersze tak, jak stoją w bazie; `lista`: do pokazania.
  */

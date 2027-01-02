@@ -7,6 +7,7 @@ import { bladBezTokenu, czyBezTokenu } from '../lib/odswiezanieTokenu';
 import { LIMIT_HMAC_MS, fetchZLimitem } from '../lib/limitCzasu';
 import { kanonicznyRachunek } from '../lib/odciski';
 import { polaZapisu } from '../lib/zmianyTransakcji';
+import { pobranaOd } from '../lib/chwilaPytania';
 import * as pamiecRoku from '../lib/pamiecRoku';
 
 // ═══════════════════════════════════════════
@@ -991,6 +992,7 @@ export async function getTransakcjeForYear(rok) {
   // Osoba z chwili wysłania: w trakcie zapytania karta może zmienić konto.
   const osoba = biezacyUzytkownik();
   const wersja = pamiecRoku.wersjaDanych();
+  const od = Date.now();
   const householdId = await getHouseholdId();
   const { userId } = profileCache;
   // Rok łatwo przekracza 1000 wierszy (limit PostgREST) — stronicujemy.
@@ -1004,6 +1006,7 @@ export async function getTransakcjeForYear(rok) {
     .order('id', { ascending: false }));
 
   if (error) handleAuthError(error);
+  pobranaOd(data, od);
 
   // Odpowiedź po wylogowaniu: danych poprzedniego użytkownika nie zapisujemy.
   if (profileCache.userId !== userId) return data;

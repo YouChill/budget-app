@@ -3,7 +3,7 @@ import * as api from '../services/api';
 import { poUniewaznieniu, wczytaj } from '../lib/pamiecRoku';
 import { biezacyUzytkownik } from '../lib/wlasciciel';
 import { logger } from '../utils/logger';
-import { liczone, pobranaOd } from '../lib/niewyslane';
+import { liczone } from '../lib/niewyslane';
 import { useDaneOkresu } from './useDaneOkresu';
 import { useZNiewyslanymi } from './useZNiewyslanymi';
 import {
@@ -26,12 +26,7 @@ function useRok(dane, zmiany, year) {
 const ZWLOKA_ODSWIEZENIA_MS = 300;
 
 const onError = (err) => logger.warn('useYearlyData', 'Nie udało się pobrać danych rocznych', err);
-// Rok z pamięci mógł powstać przed każdą z wysłanych zmian.
-const zapamietany = (rok) => () => pobranaOd(wczytaj(biezacyUzytkownik(), rok), 0);
-const pobierzRok = (rok) => async () => {
-  const od = performance.now();
-  return pobranaOd(await api.getTransakcjeForYear(rok), od);
-};
+const zapamietany = (rok) => () => wczytaj(biezacyUzytkownik(), rok);
 const wczytywane = ({ dane, isLoading }) => dane === undefined && isLoading;
 
 // Single hook that owns all data-fetching + derived computations for the
@@ -49,16 +44,16 @@ export function useYearlyData(year, zmiany = BEZ_ZMIAN) {
   // pokazuje się od razu, a serwer i tak jest pytany: gdy aplikacja była
   // zamknięta, nikt nie unieważnił pamięci (#245).
   const bazowy = useDaneOkresu({
-    klucz: year, pobierz: pobierzRok(year), zPamieci: zapamietany(year), onError,
+    klucz: year, pobierz: () => api.getTransakcjeForYear(year), zPamieci: zapamietany(year), onError,
   });
   const poprzedni = useDaneOkresu({
-    klucz: year - 1, pobierz: pobierzRok(year - 1), zPamieci: zapamietany(year - 1), onError,
+    klucz: year - 1, pobierz: () => api.getTransakcjeForYear(year - 1), zPamieci: zapamietany(year - 1), onError,
   });
   // Porównanie z rokiem poprzednim korzysta z tego, co już pobrano (#238).
   const zPoprzednim = compareYear === year - 1;
   const inny = useDaneOkresu({
     klucz: compareYear,
-    pobierz: pobierzRok(compareYear),
+    pobierz: () => api.getTransakcjeForYear(compareYear),
     zPamieci: zapamietany(compareYear),
     onError,
     enabled: compareYear !== null && !zPoprzednim,

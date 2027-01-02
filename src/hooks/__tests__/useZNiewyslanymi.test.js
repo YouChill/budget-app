@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import { pobranaOd } from '../../lib/niewyslane';
+import { pobranaOd } from '../../lib/chwilaPytania';
 import { useZNiewyslanymi } from '../useZNiewyslanymi';
 
 vi.mock('../../services/api', () => ({}));

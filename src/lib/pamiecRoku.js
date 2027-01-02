@@ -2,6 +2,7 @@
 // być aktualne (#220). Osobno od api.js, bo unieważnia je też aplikacja: po
 // zmianie z innego urządzenia i po powrocie sieci.
 
+import { kiedyPytano, pobranaOd } from './chwilaPytania';
 import { jestPolaczenie } from './odswiezanieTokenu';
 
 const PREFIKS = 'yearly_transakcje_';
@@ -21,7 +22,8 @@ export function wczytaj(osoba, rok) {
   const zapisano = sessionStorage.getItem(`${klucz(osoba, rok)}_ts`);
   if (!dane || !zapisano) return null;
   if (jestPolaczenie() && Date.now() - parseInt(zapisano, 10) >= WAZNOSC_MS) return null;
-  return JSON.parse(dane);
+  // Chwila pytania zostaje razem z rokiem: inaczej dawno wysłana zmiana przykryłaby nowsze dane (#243).
+  return pobranaOd(JSON.parse(dane), parseInt(zapisano.split('|').at(-1), 10));
 }
 
 /** `osoba` z chwili wysłania zapytania. Pomija odpowiedź sprzed ostatniej zmiany danych. */
@@ -29,7 +31,8 @@ export function zapisz(osoba, rok, dane, wersjaZapytania) {
   if (wersjaZapytania !== wersja) return;
   try {
     sessionStorage.setItem(klucz(osoba, rok), JSON.stringify(dane));
-    sessionStorage.setItem(`${klucz(osoba, rok)}_ts`, String(Date.now()));
+    const teraz = Date.now();
+    sessionStorage.setItem(`${klucz(osoba, rok)}_ts`, `${teraz}|${kiedyPytano(dane) ?? teraz}`); // zapis|pytanie
   } catch {
     // sessionStorage pełny — ignoruj
   }

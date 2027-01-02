@@ -4,7 +4,7 @@ import { jestPolaczenie } from '../lib/odswiezanieTokenu';
 import { brakPolaczenia, niePobrano, radaOLogowaniu, radaPoBledzie } from '../lib/bladPobrania';
 import { biezacyUzytkownik } from '../lib/wlasciciel';
 import { wczytajSlowniki, zapiszSlowniki } from '../lib/pamiecSlownikow';
-import { pobranaOd } from '../lib/niewyslane';
+import { pobranaOd } from '../lib/chwilaPytania';
 import { useZmianaDanych } from './useZmianaDanych';
 import { logger } from '../utils/logger';
 
@@ -91,7 +91,7 @@ export function useMonthlyData({ month, year, enabled = true }) {
       return;
     }
 
-    const od = performance.now();
+    const od = Date.now();
     try {
       const data = await (zamowione.length === CZESCI.length
         ? api.getAllData(okres.month, okres.year)
