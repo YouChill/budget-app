@@ -375,6 +375,22 @@ describe('useTransactionActions — offline', () => {
   });
 });
 
+// Między kliknięciem a zapisem listę mogło zmienić odświeżenie z innego urządzenia (#280).
+it.each([
+  ['dodanie', (r) => r.addTransaction({ id: 'n', kwota: 5 }), ['b', 'a', 'n']],
+  ['edycja', (r) => r.editTransaction(otwarta, { ...base[0], kwota: 99 }), ['b', 'a']],
+  ['usunięcie', (r) => r.deleteTransaction('a'), ['b']],
+])('offline, %s: lista liczona od aktualnego stanu, nie z chwili kliknięcia', async (_, wykonaj, ids) => {
+  vi.clearAllMocks();
+  const { result, deps } = setup(true);
+  await act(async () => { await wykonaj(result.current); });
+  const obok = { id: 'b', kwota: 7 };
+  const lista = poZmianie(deps, 0, [obok, { ...base[0], komentarz: 'z innego urządzenia' }]);
+  expect(lista.map(t => t.id)).toEqual(ids);
+  expect(lista[0]).toBe(obok);
+  if (ids.length === 2) expect(lista[1]).toMatchObject({ kwota: 99, komentarz: 'z innego urządzenia' });
+});
+
 describe('useTransactionActions — gdy czeka wcześniejsza zmiana tej transakcji (#249)', () => {
   const czekajaca = { kategoria: 'Dom', kwota: 10 };
   const edytuj = async (result, podstawa = czekajaca) => {

@@ -30,7 +30,7 @@ export default function PeopleTab({ osoby, transakcje, onOsobyChange, isProcessi
 
       if (result.success) {
         onOsobyChange([...osoby, nazwa]);
-        setNewOsoba('');
+        setNewOsoba(teraz => (teraz === newOsoba ? '' : teraz)); // dopisane w trakcie zapisu zostaje (#280)
         showSuccess(`Dodano osobę "${nazwa}"`);
       } else {
         showError(result.error || 'Nie udało się dodać osoby');

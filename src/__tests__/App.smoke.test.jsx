@@ -58,6 +58,7 @@ vi.mock('../components/CategoryCharts', () => ({
 
 import * as api from '../services/api';
 import { addToQueue, getQueuedOperations } from '../services/offlineQueue';
+import { naCzasZapisu } from '../lib/niezapisane';
 import { oglosZmiany } from '../lib/zmianyDanych';
 import { ToastProvider } from '../contexts/ToastContext';
 import { RULES_STORAGE_KEY } from '../lib/lokalneReguly';
@@ -990,6 +991,37 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
       expect(pytanie()).not.toBeInTheDocument();
       await user.click(within(zwykle).getByRole('button', { name: 'Wyloguj' }));
       expect(auth.logout).toHaveBeenCalledTimes(1);
+    });
+
+    it('trwa zapis budżetu albo ustawień: mówi o nim, a gdy się skończy, niczego nie straszy (#280)', async () => {
+      const user = userEvent.setup();
+      renderApp();
+      await screen.findByText('Transakcje (3)');
+      let zwolnij;
+      const zapis = naCzasZapisu(() => new Promise(ok => { zwolnij = ok; }), { zapis: true });
+      await wylogujZPaska(user);
+      const pytanieOZapis = screen.getByRole('dialog', { name: 'Wylogować się?' });
+      expect(pytanieOZapis).toHaveTextContent('Trwa zapis, który mógł jeszcze nie dotrzeć. Wylogowanie przerwie wysyłanie');
+      await act(async () => { zwolnij(); await zapis; });
+      expect(pytanieOZapis).toHaveTextContent('Nic nie przepadnie.');
+      expect(pytanieOZapis).not.toHaveTextContent('offline');
+      await user.click(within(pytanieOZapis).getByRole('button', { name: 'Wyloguj' }));
+      expect(auth.logout).toHaveBeenCalledTimes(1);
+    });
+
+    it('wysyłana zmiana nie jest opisana jako offline, a zapis obok jest wymieniony osobno (#280)', async () => {
+      const user = userEvent.setup();
+      api.processOfflineOperation.mockReturnValue(new Promise(() => {}));
+      niewyslana();
+      niewyslana();
+      renderApp();
+      await screen.findByText('Transakcje (3)');
+      let zwolnij;
+      const zapis = naCzasZapisu(() => new Promise(ok => { zwolnij = ok; }), { zapis: true });
+      await wylogujZPaska(user);
+      expect(okno()).toHaveTextContent('Zmiany transakcji (2) są właśnie wysyłane i mogły jeszcze nie dotrzeć. Trwa zapis, który mógł jeszcze nie dotrzeć.');
+      expect(okno()).not.toHaveTextContent('offline');
+      await act(async () => { zwolnij(); await zapis; });
     });
 
     it('zmiany innego konta nie wywołują pytania', async () => {
