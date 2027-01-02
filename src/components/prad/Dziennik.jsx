@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import * as api from '../../services/energia';
 import Button from '../Button';
 import FormularzWpisu, { PrzyciskEdycji } from './FormularzWpisu';
-import { chwilaZWarszawy, czasWarszawski } from './obliczenia';
+import { chwilaZWarszawy, czasWarszawski, zPoprawka } from './obliczenia';
 import { dataPl, liczba, zeZnakiem } from './format';
 import { useDanePradu } from './useDanePradu';
 import { Karta, Stan, Znacznik } from './wspolne';
@@ -94,7 +94,7 @@ export default function Dziennik() {
           {edytowany && (
             <FormularzWpisu tabela="zmiany" tytul={edytowany.id ? 'Zmiana ustawień' : 'Nowa zmiana ustawień'} id={edytowany.id}
               poczatkowe={edytowany.id ? doFormularza(edytowany) : NOWY()} pola={POLA} sprawdz={sprawdz} doBazy={doBazy} bledy={BLEDY}
-              onZamknij={() => setEdytowany(null)} onZmiana={zapytanie.refresh} fokusPoUsunieciu={dodajRef} />
+              onZamknij={() => setEdytowany(null)} onZmiana={(z) => (z ? zapytanie.popraw(lista => zPoprawka(lista, z)) : zapytanie.refresh())} fokusPoUsunieciu={dodajRef} />
           )}
         </>
       )}

@@ -54,7 +54,8 @@ const naWartosc = ({ typ, cena }, tekst) => (typ === 'liczba' ? liczbaZPola(teks
  * wymagane, pomoc, ujemna, cena }]; `sprawdz(wartosci)` zwraca komunikat błędu albo null;
  * `doBazy(wartosci)` zamienia wartości na kolumny o tych samych nazwach; `bledy`: kod błędu bazy → komunikat
  * albo funkcja wartości; `para`: dwa pola, których wspólnej reguły nie pilnuje
- * baza, więc zmiana jednego zapisze się tylko przy znanej wartości drugiego. `onZmiana` odświeża listę, `fokusPoUsunieciu` to ref przycisku.
+ * baza, więc zmiana jednego zapisze się tylko przy znanej wartości drugiego. `onZmiana(zapisane)` odświeża listę,
+ * a po udanej edycji dostaje też `{ id, zmiany }`, żeby od razu ją poprawić (#269), `fokusPoUsunieciu` to ref przycisku.
  */
 export default function FormularzWpisu({ tabela, tytul, id = null, poczatkowe, pola, sprawdz, doBazy = (w) => w, bledy = {}, para = [], onZamknij, onZmiana, fokusPoUsunieciu }) {
   const { addToast } = useToast();
@@ -104,12 +105,14 @@ export default function FormularzWpisu({ tabela, tytul, id = null, poczatkowe, p
     return `${opisBledu(err, wartosci)}${err.zapisanaWczesniejsza ? ' Zapisana jest wcześniejsza wersja tego wpisu, bez ostatnich poprawek.' : ''}`;
   };
 
+  // `operacja` zwraca to, co zapisała w istniejącym wpisie, albo nic.
   const wykonaj = async (operacja, potwierdzenie, wartosci) => {
     const autor = biezacyUzytkownik(); // przed pierwszym await — wpis jest jego
     setTrwa(true);
     setBlad(null);
+    let zapisane;
     try {
-      await operacja(autor);
+      zapisane = await operacja(autor);
     } catch (err) {
       logger.warn('Prad', `Nie udało się zapisać: ${tabela}`, err);
       if (wartosci && wynikNieznany(err)) mozliweRef.current.push(wartosci);
@@ -125,7 +128,7 @@ export default function FormularzWpisu({ tabela, tytul, id = null, poczatkowe, p
     }
     if (biezacyUzytkownik() !== autor) return;
     addToast(potwierdzenie);
-    onZmiana();
+    onZmiana(zapisane);
     // Okno zamknięte przyciskiem „wstecz": nie zamykamy tego, które otwarto po nim.
     if (otwartyRef.current) onZamknij();
   };
@@ -153,13 +156,15 @@ export default function FormularzWpisu({ tabela, tytul, id = null, poczatkowe, p
       return onZamknij();
     }
     const wybierz = (rekord, nazwy) => Object.fromEntries(nazwy.map(n => [n, rekord[n]]));
-    return wykonaj((autor) => {
+    return wykonaj(async (autor) => {
       const rekord = doBazy(wartosci);
       const zmiany = wybierz(rekord, zmienione);
       const warunki = wybierz(rekord, para.some(n => zmienione.includes(n)) ? para.filter(n => !zmienione.includes(n)) : []);
-      return id
-        ? api.zmienWpis(tabela, id, zmiany, { warunki, autor })
-        : api.dodajWpis(tabela, noweId, rekord, { poprawki: mozliweRef.current.length ? zmiany : null, warunki, autor });
+      if (id) {
+        await api.zmienWpis(tabela, id, zmiany, { warunki, autor });
+        return { id, zmiany };
+      }
+      await api.dodajWpis(tabela, noweId, rekord, { poprawki: mozliweRef.current.length ? zmiany : null, warunki, autor });
     }, id ? 'Zmiany zapisane' : 'Wpis dodany', wartosci);
   };
 
