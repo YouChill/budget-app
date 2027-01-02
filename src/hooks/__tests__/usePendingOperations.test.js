@@ -212,6 +212,44 @@ describe('ponawianie', () => {
   });
 });
 
+describe('co już dotarło, a lista może tego nie mieć (#243)', () => {
+  const zmianaObok = () => act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'budget_offline_queue' })); });
+  const wyslane = (stan) => stan().wyslane.map(({ op }) => op.payload.transakcja.id);
+
+  it('wysłane stąd, po kolei; odrzucone i usunięte przez użytkownika nie', async () => {
+    dodaj('1'); dodaj('2'); dodaj('3');
+    processOfflineOperation.mockResolvedValueOnce({ success: true }).mockRejectedValueOnce(blad(400)).mockResolvedValueOnce({ success: true });
+    const { stan } = await uruchom();
+    expect(wyslane(stan)).toEqual(['1', '3']);
+    await act(async () => { await stan().usun(stan().operacje[0].id); });
+    expect(wyslane(stan)).toEqual(['1', '3']);
+  });
+
+  it('wysłane przez inną kartę: zostają do pobrania nowej listy, jednego na całą serię', async () => {
+    const { stan, onSynced } = await uruchom();
+    dodaj('1'); dodaj('2');
+    zmianaObok();
+    for (const ile of [1, 0]) {
+      localStorage.setItem('budget_offline_queue', JSON.stringify(getQueuedOperations().slice(-ile || 2)));
+      zmianaObok();
+    }
+    expect(wyslane(stan)).toEqual(['1', '2']);
+    expect(onSynced).not.toHaveBeenCalled();
+    await mija(1000);
+    expect(onSynced).toHaveBeenCalledTimes(1);
+  });
+
+  it('bez sieci zmiana znikająca w innej karcie została usunięta, nie wysłana', async () => {
+    dodaj('1');
+    const { stan, onSynced } = await uruchom({ isOffline: true });
+    localStorage.clear();
+    zmianaObok();
+    await mija(5000);
+    expect(stan()).toMatchObject({ pendingCount: 0, wyslane: [] });
+    expect(onSynced).not.toHaveBeenCalled();
+  });
+});
+
 describe('usuwanie z listy', () => {
   it('usuwa, odświeża dane i wysyła to, co czekało za usuniętą', async () => {
     zmien('1');

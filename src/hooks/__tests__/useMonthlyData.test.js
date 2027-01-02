@@ -220,12 +220,10 @@ describe('useMonthlyData', () => {
       expect(result.current).toMatchObject({ zaladowane: true, kategorie: KATEGORIE, osoby: ['Osoba A'] });
     });
 
-    it('miesiąc bez danych jest niewczytany, także po dopisaniu transakcji offline', async () => {
+    it('miesiąc bez danych jest niewczytany', async () => {
       api.getAllData.mockRejectedValue(new Error('500'));
       const result = await uruchom();
       expect(result.current).toMatchObject({ wczytany: false, niepobrany: true });
-      act(() => result.current.setTransakcje(() => [{ id: 'offline' }]));
-      expect(result.current.wczytany).toBe(false);
       api.getAllData.mockResolvedValue(pelne);
       await act(() => result.current.refresh());
       expect(result.current).toMatchObject({ wczytany: true, niepobrany: false });
@@ -310,18 +308,6 @@ describe('useMonthlyData', () => {
       expect(listyFormularza).toMatchObject({ kategorie: { Wydatek: { Nowa: [] } }, osoby: ['Ala'], zPamieci: ['osób'] });
       expect(wczytajSlowniki('u1')).toEqual(LISTY);
     });
-  });
-
-  it('setTransakcje pozwala na optimistic update', async () => {
-    api.getAllData.mockResolvedValue({ transakcje: [], kategorie: {}, osoby: [] });
-    const { result } = renderHook(() => useMonthlyData({ month: 1, year: 2026 }));
-    await waitFor(() => {
-      expect(result.current.isLoading).toBe(false);
-    });
-    act(() => {
-      result.current.setTransakcje(() => [{ id: 'x', kwota: 99 }]);
-    });
-    expect(result.current.transakcje).toEqual([{ id: 'x', kwota: 99 }]);
   });
 
   it('refresh(false) nie pokazuje spinnera', async () => {

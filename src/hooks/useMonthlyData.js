@@ -4,6 +4,7 @@ import { jestPolaczenie } from '../lib/odswiezanieTokenu';
 import { brakPolaczenia, niePobrano, radaOLogowaniu, radaPoBledzie } from '../lib/bladPobrania';
 import { biezacyUzytkownik } from '../lib/wlasciciel';
 import { wczytajSlowniki, zapiszSlowniki } from '../lib/pamiecSlownikow';
+import { pobranaOd } from '../lib/chwilaPytania';
 import { useZmianaDanych } from './useZmianaDanych';
 import { logger } from '../utils/logger';
 
@@ -21,9 +22,9 @@ const CZESCI = ['transakcje', 'kategorie', 'osoby']; // nazwy jak tabele w bazie
 const kluczOkresu = (month, year) => `${year}-${month}`;
 
 // Owns state for transakcje + kategorie + osoby + isLoading + error and
-// fetches them for the given period. Setters are exposed so callers can
-// perform optimistic updates (CRUD) and settings panels can push changes
-// back into state without a round-trip.
+// fetches them for the given period. Setters are exposed so settings panels can
+// push changes back into state without a round-trip. Niewysłane zmiany nanosi
+// na tę listę dopiero useZNiewyslanymi.
 //
 // Kolejność odpowiedzi (#213): transakcje, ładowanie i błąd są przypisane do
 // miesiąca, którego dotyczą, a `refresh` zawsze pobiera miesiąc wybrany teraz
@@ -32,8 +33,7 @@ const kluczOkresu = (month, year) => `${year}-${month}`;
 export function useMonthlyData({ month, year, enabled = true }) {
   const klucz = kluczOkresu(month, year);
   // Transakcje miesięcy oglądanych w tej sesji. Przy zmianie miesiąca i tak są
-  // pobierane od nowa; zostają widoczne, gdy nie ma sieci. `wczytany` jest
-  // fałszem, gdy lista ma tylko transakcje dopisane offline.
+  // pobierane od nowa; zostają widoczne, gdy nie ma sieci.
   const [transakcjeOkresow, setTransakcjeOkresow] = useState({});
   const [kategorie, setKategorie] = useState({ Wydatek: {}, Przychód: {} });
   const [osoby, setOsoby] = useState([]);
@@ -91,6 +91,7 @@ export function useMonthlyData({ month, year, enabled = true }) {
       return;
     }
 
+    const od = Date.now();
     try {
       const data = await (zamowione.length === CZESCI.length
         ? api.getAllData(okres.month, okres.year)
@@ -100,7 +101,7 @@ export function useMonthlyData({ month, year, enabled = true }) {
       const zamowiono = (czesc) => zamowione.includes(czesc);
       if (nr === nrRef.current) potrzebneRef.current.clear();
       if (zamowiono('transakcje')) {
-        const lista = Array.isArray(data.transakcje) ? data.transakcje : [];
+        const lista = pobranaOd(Array.isArray(data.transakcje) ? data.transakcje : [], od);
         setTransakcjeOkresow(p => ({ ...p, [kluczZadania]: { lista, wczytany: true } }));
       }
       // null = nie udało się pobrać: zostaje ostatnio wczytany słownik (#221),
@@ -180,23 +181,6 @@ export function useMonthlyData({ month, year, enabled = true }) {
     if (zaladowane) zapiszSlowniki(biezacyUzytkownik(), { kategorie, osoby });
   }, [zaladowane, kategorie, osoby]);
 
-  // `zmien(lista)` dostaje aktualną listę tego miesiąca, dla którego powstał ten
-  // seter: wołany po `await` nie cofa innych zmian ani nie rusza miesiąca, na który
-  // w międzyczasie przeszedł użytkownik.
-  const setTransakcje = useCallback(
-    (zmien) => setTransakcjeOkresow(p => ({
-      ...p, [klucz]: { lista: zmien(p[klucz]?.lista ?? PUSTE), wczytany: !!p[klucz]?.wczytany },
-    })),
-    [klucz]
-  );
-  // Zmiana, która może dotyczyć dowolnego oglądanego miesiąca, nie tylko wybranego:
-  // `zmien(lista, { month, year })` dla każdego z nich.
-  const zmienOkresy = useCallback((zmien) => setTransakcjeOkresow(p => Object.fromEntries(
-    Object.entries(p).map(([k, wpis]) => {
-      const [rok, miesiac] = k.split('-').map(Number);
-      return [k, { ...wpis, lista: zmien(wpis.lista, { month: miesiac, year: rok }) }];
-    }),
-  )), []);
   const ukryjBlad = useCallback(() => setStan(s => ({ ...s, error: null, slowniki: BRAK })), []);
 
   // Stan innego miesiąca (pierwszy render po zmianie) = jeszcze ładujemy.
@@ -228,8 +212,6 @@ export function useMonthlyData({ month, year, enabled = true }) {
     // Słowniki, których nie udało się pobrać: 'kategorii', 'osób' (do `niePobrano`).
     niepobraneSlowniki: slowniki,
     error: (aktualny && stan.error) || (slowniki.length > 0 ? niePobrano(slowniki) : null),
-    setTransakcje,
-    zmienOkresy,
     setKategorie,
     setOsoby,
     ukryjBlad,

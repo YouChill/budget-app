@@ -26,7 +26,9 @@ import { useMonthlyData } from './hooks/useMonthlyData';
 import { useSynchronizacja } from './hooks/useSynchronizacja';
 import { useZmianaDanych } from './hooks/useZmianaDanych';
 import { useZmianaObok } from './hooks/useZmianaObok';
-import { ZAPISANO_WCZESNIEJSZA, ZMIENIONO_OBOK, cofnijUsuniete, useTransactionActions } from './hooks/useTransactionActions';
+import { useZNiewyslanymi } from './hooks/useZNiewyslanymi';
+import { liczone } from './lib/niewyslane';
+import { ZAPISANO_WCZESNIEJSZA, ZMIENIONO_OBOK, useTransactionActions } from './hooks/useTransactionActions';
 import { useTransactionFilters } from './hooks/useTransactionFilters';
 import { useKolejkaLicznik } from './hooks/useKolejkaLicznik';
 import {
@@ -166,7 +168,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   // Dane miesiąca — transakcje, kategorie, osoby + fetch z isLoading/error.
   // Setery zwracane do optymistycznych aktualizacji i callbacków ustawień.
   const {
-    transakcje,
+    transakcje: pobraneTransakcje,
     kategorie,
     osoby,
     isLoading,
@@ -177,8 +179,6 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     powod,
     niepobraneSlowniki,
     listyFormularza,
-    setTransakcje,
-    zmienOkresy,
     setKategorie,
     setOsoby,
     ukryjBlad,
@@ -231,7 +231,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   const [listaNiewyslanych, setListaNiewyslanych] = useState(null);
   const pokazNiewyslane = listaNiewyslanych !== null;
   const pokazUsuwana = (usuwanaId) => setListaNiewyslanych({ usuwanaId });
-  const { operacje: niewyslane, pendingCount, isSyncing, refreshPendingCount, wyslij, usun } = usePendingOperations({
+  const { operacje: niewyslane, wyslane, pendingCount, isSyncing, refreshPendingCount, wyslij, usun } = usePendingOperations({
     isOffline,
     userId: user?.id,
     onSynced: () => {
@@ -240,13 +240,10 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     },
     addToast,
   });
-  const usunNiewyslana = async (id) => {
-    const usuniete = await usun(id);
-    if (isOffline && usuniete.length > 0) {
-      const czekaja = getQueuedOperations(user?.id);
-      zmienOkresy((lista, okres) => cofnijUsuniete(lista, usuniete, czekaja, okres));
-    }
-  };
+  // Niewysłane zmiany stoją na liście i liczą się do sum miesiąca i roku (#243).
+  const zmiany = useMemo(() => ({ operacje: niewyslane, wyslane }), [niewyslane, wyslane]);
+  const { zSerwera, lista } = useZNiewyslanymi(pobraneTransakcje, zmiany, okresDanych);
+  const transakcje = useMemo(() => liczone(lista), [lista]);
 
   // Zmiany z innych urządzeń i powrót do aplikacji. Każdy widok sam odświeża
   // to, co pokazuje; unieważnienie lat odświeża otwarty Rok.
@@ -254,13 +251,12 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   useZmianaDanych(['transakcje'], uniewaznijLata);
 
   const { zmienionaObok, wlasna, zapisywana, niepewna } = useZmianaObok({
-    edytowana: editingTransaction, userId: user?.id, isOffline, transakcje,
+    edytowana: editingTransaction, userId: user?.id, isOffline, transakcje: zSerwera,
   });
   const { isSaving, wToku, addTransaction, editTransaction, deleteTransaction } = useTransactionActions({
     isOffline,
     userId: user?.id,
-    transakcje,
-    setTransakcje,
+    transakcje: zSerwera,
     refresh: fetchData,
     refreshPendingCount,
     wyslijKolejke: wyslij,
@@ -269,7 +265,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     addToast,
   });
 
-  const filters = useTransactionFilters(transakcje, { widoczne: widok?.id === 'miesiac' });
+  const filters = useTransactionFilters(lista, { widoczne: widok?.id === 'miesiac' });
   const { selectedCategory, toggleCategory, clearFilters } = filters;
 
   // Otwórz formularz edycji — razem z czekającymi zmianami, jeśli są (#249). Zapis
@@ -280,8 +276,10 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
       pokazUsuwana(transaction.id);
       return;
     }
+    const { niewyslana: _niewyslana, ...wiersz } = transaction;
     setEditingTransaction({
-      ...zCzekajacymi(user?.id, transaction), podstawa: czeka?.wersja ?? null, zListy: transaction,
+      ...zCzekajacymi(user?.id, wiersz), podstawa: czeka?.wersja ?? null,
+      zListy: zSerwera.find(t => t.id === wiersz.id) ?? wiersz,
     });
     setShowForm(true);
   };
@@ -570,7 +568,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
               <Route
                 path={`${ROK}/:okres?`}
                 element={rokZAdresu
-                  ? <YearlySummary year={selectedYear} />
+                  ? <YearlySummary year={selectedYear} zmiany={zmiany} />
                   : <Navigate to={adresPozycji(POZYCJA.rok, okresy)} replace />}
               />
               <Route
@@ -685,7 +683,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
           isOffline={isOffline}
           isSyncing={isSyncing}
           onWyslij={() => wyslij({ reczna: true })}
-          onUsun={usunNiewyslana}
+          onUsun={usun}
           onClose={() => setListaNiewyslanych(null)}
         />
       )}

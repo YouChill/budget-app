@@ -17,6 +17,11 @@ describe('groupByDay', () => {
       ['2026-03-01', 1, -20],
     ]);
   });
+
+  it('czekająca na usunięcie jest w swoim dniu, ale nie w jego saldzie (#243)', () => {
+    const [dzien] = groupByDay([tx[1], { ...tx[2], niewyslana: 'usuniecie' }]);
+    expect([dzien.items.length, dzien.net]).toEqual([2, 100]);
+  });
 });
 
 describe('useTransactionFilters', () => {

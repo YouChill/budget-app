@@ -37,7 +37,9 @@ vi.mock('../services/api', () => ({
 const kolejka = vi.hoisted(() => ({ czySesjaTrwa: null }));
 // Widok kolejki ma własne testy — tu tylko jego wpięcie w App.
 vi.mock('../services/media', () => ({ getMedia: async () => { throw new Error('atrapa'); } }));
-vi.mock('../components/YearlySummary', () => ({ default: ({ year }) => <p>podsumowanie {year}</p> }));
+vi.mock('../components/YearlySummary', () => ({
+  default: ({ year, zmiany }) => <><p>podsumowanie {year}</p><p>niewysłanych w roku: {zmiany.operacje.length}</p></>,
+}));
 vi.mock('../components/prad/Prad', () => ({ default: ({ widok }) => <p>widok {widok}</p> }));
 vi.mock('../components/kolejka/Kolejka', () => ({
   default: ({ onDirtyChange, czySesjaTrwa }) => (
@@ -352,6 +354,7 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
   const niewyslana = (action, payload, inne = {}) => addToQueue({ action, userId: 'u1', payload, ...inne });
   const nowa = { id: 'n1', data: d(3), typ: 'Wydatek', kwota: 25, kategoria: 'Jedzenie', osoba: 'Paweł', komentarz: 'Piekarnia' };
   const lista = () => screen.queryByRole('dialog', { name: /Niewysłane zmiany/ });
+  const wierszZ = (oznaczenie) => within(screen.getByText(oznaczenie).closest('.group'));
 
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -404,12 +407,62 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
     expect(screen.queryByRole('button', { name: /niewysłan/ })).not.toBeInTheDocument();
   });
 
+  describe('na liście miesiąca i w sumach (#243)', () => {
+    const suma = (tytul) => screen.getByText(tytul).closest('div').parentElement.textContent.replace(/\s/g, ' ');
+
+    it('dodanie, edycja i usunięcie są oznaczone i policzone także po ponownym otwarciu aplikacji', async () => {
+      api.processOfflineOperation.mockRejectedValue(blad(503));
+      renderApp();
+      await screen.findByText('Transakcje (3)');
+      const przed = suma('Wydatki');
+      cleanup();
+      niewyslana('addTransakcja', { transakcja: { ...nowa, kwota: 1000 } });
+      niewyslana('updateTransakcja', { id: 't1', transakcja: { ...dane().transakcje[0], kwota: 340 } });
+      renderApp();
+      expect(await screen.findByText('Transakcje (4)')).toBeInTheDocument();
+      expect(wierszZ('niewysłane').getByText(/1\s?000,00/)).toBeInTheDocument();
+      expect(wierszZ('edycja niewysłana').getByText(/340,00/)).toBeInTheDocument();
+      expect(suma('Wydatki')).not.toBe(przed);
+      cleanup();
+      localStorage.clear();
+      for (const id of ['t1']) niewyslana('deleteTransakcja', { id });
+      renderApp();
+      expect(await screen.findByText('Transakcje (2)')).toBeInTheDocument();
+      expect(wierszZ('usunięcie niewysłane').getByText(/40,00/)).toHaveClass('line-through');
+    });
+
+    it('Rok też je dostaje (sumy: useYearlyData.test.js)', async () => {
+      api.processOfflineOperation.mockRejectedValue(blad(503));
+      niewyslana('addTransakcja', { transakcja: nowa });
+      renderApp('/wydatki/rok/2026');
+      expect(await screen.findByText('niewysłanych w roku: 1')).toBeInTheDocument();
+    });
+
+    it('po wysłaniu wpis nie znika z listy, dopóki nie przyjdzie nowa z serwera', async () => {
+      api.processOfflineOperation.mockRejectedValueOnce(blad(503));
+      niewyslana('addTransakcja', { transakcja: nowa });
+      const user = userEvent.setup();
+      renderApp();
+      expect(await screen.findByText('niewysłane')).toBeInTheDocument();
+      await screen.findByRole('button', { name: 'Wyślij ponownie' });
+      let zwolnij;
+      api.getAllData.mockReturnValue(new Promise(ok => { zwolnij = ok; }));
+      api.processOfflineOperation.mockResolvedValue({ success: true });
+      await user.click(screen.getByRole('button', { name: 'Wyślij ponownie' }));
+      await screen.findByText('Wysłano 1 zmianę');
+      expect(screen.queryByText('niewysłane')).not.toBeInTheDocument();
+      expect(screen.getByText('Transakcje (4)')).toBeInTheDocument();
+      await act(async () => { zwolnij({ ...dane(), transakcje: [...dane().transakcje, nowa] }); });
+      expect(screen.getByText('Transakcje (4)')).toBeInTheDocument();
+    });
+  });
+
   it('„Wyślij ponownie" wysyła odrzuconą i odświeża miesiąc', async () => {
     api.processOfflineOperation.mockRejectedValueOnce(blad(403));
     niewyslana('deleteTransakcja', { id: 't1' });
     const user = userEvent.setup();
     renderApp();
-    await screen.findByText('Transakcje (3)');
+    await screen.findByText('Transakcje (2)');
     const pobran = api.getAllData.mock.calls.length;
     api.processOfflineOperation.mockResolvedValue({ success: true });
     await user.click(await screen.findByRole('button', { name: 'Wyślij ponownie' }));
@@ -440,7 +493,7 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
     renderApp();
     await screen.findByText('Transakcje (3)');
     await screen.findByRole('button', { name: 'Wyślij ponownie' });
-    await user.click(screen.getByRole('button', { name: /^Edytuj transakcję Jedzenie/ }));
+    await user.click(wierszZ('edycja niewysłana').getByRole('button', { name: /^Edytuj/ }));
     const dialog = within(screen.getByRole('dialog'));
     expect(dialog.getByLabelText('Kategoria')).toHaveValue('Transport');
     const informacja = () => dialog.queryByText(/Wcześniejsza zmiana tej transakcji nie jest jeszcze wysłana/);
@@ -491,7 +544,9 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
       const user = userEvent.setup();
       renderApp();
       await screen.findByText('Transakcje (3)');
-      await user.click(await screen.findByRole('button', { name: /^Edytuj transakcję Jedzenie/ }));
+      const zmieniona = screen.queryByText('edycja niewysłana');
+      await user.click(zmieniona ? wierszZ('edycja niewysłana').getByRole('button', { name: /^Edytuj/ })
+        : screen.getByRole('button', { name: /^Edytuj transakcję Jedzenie/ }));
       const dialog = within(screen.getByRole('dialog'));
       const zapisz = () => user.click(dialog.getByRole('button', { name: /Zapisz/ }));
       return { user, dialog, zapisz, poprawKomentarz: () => user.type(dialog.getByLabelText('Komentarz (opcjonalnie)'), '!') };
@@ -681,7 +736,7 @@ describe('App — niewysłane zmiany (#236, #240)', () => {
     niewyslana('deleteTransakcja', { id: 't1' });
     const user = userEvent.setup();
     renderApp();
-    await screen.findByText('Transakcje (3)');
+    await screen.findByText('Transakcje (2)');
     await screen.findByRole('button', { name: 'Wyślij ponownie' });
     await user.click(screen.getByRole('button', { name: new RegExp(`^${akcja} transakcję Jedzenie`) }));
     expect(within(lista()).getByRole('alert')).toHaveTextContent('Ta transakcja czeka na usunięcie');
@@ -1016,7 +1071,7 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
       niewyslana();
       niewyslana();
       renderApp();
-      await screen.findByText('Transakcje (3)');
+      await screen.findByText('Transakcje (2)');
       let zwolnij;
       const zapis = naCzasZapisu(() => new Promise(ok => { zwolnij = ok; }), { zapis: true });
       await wylogujZPaska(user);

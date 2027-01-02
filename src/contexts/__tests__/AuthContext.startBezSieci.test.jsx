@@ -476,7 +476,7 @@ describe('otwarta aplikacja', () => {
       const addToast = vi.fn();
       const nic = () => {};
       const { result } = renderHook(() => useTransactionActions({
-        isOffline: false, userId: 'A', transakcje: [pelna], setTransakcje: nic, refresh: async () => {},
+        isOffline: false, userId: 'A', transakcje: [pelna], refresh: async () => {},
         refreshPendingCount: nic, wyslijKolejke: nic, onUsuwana: nic, addToast,
       }));
       let wynik;

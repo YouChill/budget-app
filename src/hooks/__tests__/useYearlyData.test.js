@@ -7,7 +7,8 @@ vi.mock('../../services/api', () => ({
 }));
 
 import * as api from '../../services/api';
-import { uniewaznij } from '../../lib/pamiecRoku';
+import { pobranaOd } from '../../lib/chwilaPytania';
+import { uniewaznij, wersjaDanych, zapisz } from '../../lib/pamiecRoku';
 import { useYearlyData } from '../useYearlyData';
 
 const mkTx = (id, month, typ, kwota, kategoria = 'Jedzenie', osoba = 'Jan') => ({
@@ -23,6 +24,42 @@ describe('useYearlyData', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     api.getAvailableYears.mockResolvedValue([2026, 2025, 2024]);
+  });
+
+  it('niewysłane zmiany liczą się do sum roku, którego dotyczą (#243)', async () => {
+    api.getTransakcjeForYear.mockImplementation(async year => (year === 2026 ? [mkTx(1, 1, 'Wydatek', 100), mkTx(2, 2, 'Wydatek', 50)] : []));
+    const op = (action, payload) => ({ id: action, action, payload });
+    const zmiany = {
+      operacje: [
+        op('addTransakcja', { transakcja: mkTx('n', 3, 'Wydatek', 7) }),
+        op('addTransakcja', { transakcja: { ...mkTx('p', 3, 'Przychód', 30), data: '2025-03-15' } }),
+        op('updateTransakcja', { id: '1', transakcja: { ...mkTx(1, 1, 'Wydatek', 120), zmienione: ['kwota'] } }),
+        op('deleteTransakcja', { id: '2' }),
+      ],
+      wyslane: [],
+    };
+    const { result } = renderHook(() => useYearlyData(2026, zmiany));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.totalExpenses).toBe(127);
+    expect(result.current.totalIncome).toBe(0);
+    await waitFor(() => expect(result.current.prevYearData.map(t => t.id)).toEqual(['p']));
+  });
+
+  it('rok z pamięci nowszy niż wysłana zmiana nie wraca do starej kwoty, a starszy ją dostaje (#243)', () => {
+    api.getTransakcjeForYear.mockReturnValue(new Promise(() => {}));
+    const wyslana = { op: { id: 'o', action: 'updateTransakcja', payload: { id: '1', transakcja: { ...mkTx(1, 1, 'Wydatek', 110), zmienione: ['kwota'] } } }, czas: 2000 };
+    const suma = (kwota, od) => {
+      sessionStorage.clear();
+      zapisz(undefined, 2026, pobranaOd([mkTx(1, 1, 'Wydatek', kwota)], od), wersjaDanych());
+      const zmiany = { operacje: [], wyslane: [wyslana] };
+      const { result, unmount } = renderHook(() => useYearlyData(2026, zmiany));
+      const { totalExpenses } = result.current;
+      unmount();
+      return totalExpenses;
+    };
+    expect(suma(200, 3000)).toBe(200);
+    expect(suma(100, 1000)).toBe(110);
+    sessionStorage.clear();
   });
 
   it('ładuje dane bieżącego i poprzedniego roku oraz listę lat', async () => {

@@ -137,8 +137,8 @@ export function useZmianaObok({ edytowana, userId, isOffline, transakcje }) {
     const wlasne = wlasneRef.current;
     if (wlasne.size === 0) return;
     for (const t of transakcje) {
-      // Wersja z kolejki, nie z bazy, albo formularz otwarty jeszcze ze starszą.
-      if (t._offline || t.id === otwartaId || !wlasne.has(t.id)) continue;
+      // Formularz otwarty jeszcze ze starszą.
+      if (t.id === otwartaId || !wlasne.has(t.id)) continue;
       const czekajace = aktualneZapisy(wlasne.get(t.id), wartosciGrup(t), { bezWidocznych: true });
       if (czekajace.length > 0) wlasne.set(t.id, czekajace);
       else wlasne.delete(t.id);

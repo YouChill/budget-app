@@ -12,6 +12,7 @@ vi.mock('../../utils/logger', () => ({
 
 import * as api from '../../services/api';
 import { odroczone } from '../../test/odroczone';
+import { kiedyPytano } from '../../lib/chwilaPytania';
 import { useMonthlyData } from '../useMonthlyData';
 
 // Odpowiedzi w odwróconej kolejności (#213): 12 = grudzień, 11 = listopad.
@@ -102,26 +103,17 @@ describe('useMonthlyData — kolejność odpowiedzi (#213)', () => {
     rerender(LISTOPAD);
     expect(result.current.error).toMatch(/połączenia/);
     expect(ids(result)).toEqual([]);
-    // Dopisane offline trafia do oglądanego miesiąca, nie do grudnia.
-    act(() => result.current.setTransakcje(() => [{ id: 'offline' }]));
-    expect(ids(result)).toEqual(['offline']);
     rerender(GRUDZIEN);
     expect(ids(result)).toEqual(['gru']);
-    rerender(LISTOPAD);
-    expect(ids(result)).toEqual(['offline']);
   });
 
-  it('zapis czekający od poprzedniego miesiąca zmienia jego aktualną listę, a nie oglądany', async () => {
-    const { result, rerender } = uruchom();
+  it('lista pamięta, kiedy o nią zapytano, a nie kiedy przyszła (#243)', async () => {
+    const czas = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    const { result } = uruchom();
+    czas.mockReturnValue(5000);
     await oddaj('12/2026', dane('gru'));
-    const zGrudnia = result.current.setTransakcje;
-    act(() => result.current.setTransakcje(lista => [...lista, { id: 'nowsza' }]));
-    rerender(LISTOPAD);
-    await oddaj('11/2026', dane('lis'));
-    act(() => zGrudnia(lista => lista.filter(t => t.id !== 'gru')));
-    expect(ids(result)).toEqual(['lis']);
-    rerender(GRUDZIEN);
-    expect(ids(result)).toEqual(['nowsza']);
+    expect(kiedyPytano(result.current.transakcje)).toBe(1000);
+    czas.mockRestore();
   });
 
   it('żaden render nie łączy nowego miesiąca z danymi poprzedniego', async () => {
