@@ -526,7 +526,8 @@ npx supabase@2.120.0 migration new nazwa_zmiany   # → supabase/migrations/<tim
   Nowy schemat wymaga też `GRANT USAGE ON SCHEMA` i dopisania do Exposed schemas.
   `anon` tylko gdy tabela ma być czytelna bez logowania. Tabela celowo
   niewystawiona przez API: komentarz `-- BEZ_DATA_API: budzet.nowa_tabela` w migracji;
-  tylko do odczytu: `-- TYLKO_ODCZYT: …`; bez polityk (np. wspólny słownik): `-- BEZ_RLS: …`.
+  tylko do odczytu: `-- TYLKO_ODCZYT: …`; bez polityk (np. wspólny słownik): `-- BEZ_RLS: …`;
+  widok bez `security_invoker`, który celowo omija RLS: `-- OMIJA_RLS: …`.
   Tabela modułu w `public` zatrzymuje CI;
 - test: `supabase/tests/<timestamp>_nazwa_zmiany.test.sql` (asercje `DO $$ … ASSERT … $$`),
   opcjonalnie przygotowanie przed migracją (`….przed.sql`) i rollback: `supabase/rollbacks/<timestamp>_nazwa_zmiany.sql` — CI sprawdzi
@@ -600,8 +601,9 @@ Cofnięcie #164 (rollbacków `db push` nie czyta, uruchamia się je ręcznie):
 5. Uruchom ponownie dry-run w PR z revertem i scal go. **Między krokiem 4 a tym
    merge'em nie scalaj nic innego**: plik migracji jest jeszcze w `main`, więc
    każdy inny merge usunąłby widoki ponownie.
-6. Ponownie uruchomiony (*Re-run*) przebieg `main` sprzed revertu niczego już nie
-   wdroży: CI sprawdza, czy jego migracje są nadal w `main` (#282).
+6. Także później nie uruchamiaj ponownie (*Re-run*) przebiegów `main` sprzed
+   PR #323: *Re-run* używa ich starego `ci.yml` i mógłby wdrożyć migrację usuniętą
+   z `main`. Nowsze przebiegi sprawdzają to same (#282).
 
 **Krok ręczny na produkcji (CLI go nie robi):** Supabase → Project Settings →
 Data API → **Exposed schemas**. `public` musi na niej zostać, i to jako pierwszy:

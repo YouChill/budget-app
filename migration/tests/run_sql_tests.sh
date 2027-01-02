@@ -15,7 +15,7 @@
 #        supabase/tests/<nazwa>.rollback.test.sql — asercje po rollbacku (przed ponownym wdrożeniem).
 #      Po każdej migracji dostęp zalogowanych i RLS sprawdza dostep.sql (#282): Supabase
 #      nie nadaje uprawnień sam, a bez nich Data API zwraca „permission denied”. Tam też
-#      komentarze dla celowych wyjątków: BEZ_DATA_API, TYLKO_ODCZYT, BEZ_RLS.
+#      komentarze dla celowych wyjątków: BEZ_DATA_API, TYLKO_ODCZYT, BEZ_RLS, OMIJA_RLS.
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd ../.. && pwd)"
@@ -62,7 +62,9 @@ for f in "$ROOT"/supabase/migrations/*.sql; do
   sql "SELECT test_dostep.migawka()" >/dev/null
   run "$f"
   wPublic=f; [[ "${name%%_*}" > "$MODULY_W_PUBLIC_DO" ]] || wPublic=t
-  problemy="$(psql -qAt -v ON_ERROR_STOP=1 -v tresc="$(cat "$f")" -d "$DB" <<<"SELECT problem FROM test_dostep.problemy(:'tresc', '$wPublic')")"
+  # Treść przez \set, nie przez argument: ten ma limit 128 kB.
+  problemy="$(PLIK="$f" psql -qAt -v ON_ERROR_STOP=1 -d "$DB" <<<"\\set tresc \`cat \"\$PLIK\"\`
+SELECT problem FROM test_dostep.problemy(:'tresc', '$wPublic')")"
   if [ -n "$problemy" ]; then
     echo "BŁĄD: $name" >&2
     sed 's/^/  /' <<<"$problemy" >&2
