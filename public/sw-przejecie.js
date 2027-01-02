@@ -5,71 +5,68 @@ self.addEventListener('message', (e) => {
   if (e.data === 'przejmij') e.waitUntil(self.skipWaiting());
 });
 
-// Workbox przy aktywacji kasuje pliki poprzedniej wersji, a karta może mieć już jej
-// index.html i dopiero o nie prosić. Na serwerze też ich nie ma, więc strona
-// zostawała pusta (#264). Odkładamy je przed aktywacją, zawsze jedną wersję wstecz.
-const POPRZEDNIA = 'poprzednia-wersja';
+// Każda wersja trzyma pliki we własnej pamięci (`cacheId` z pwa.config.js). Workbox
+// domyślnie ma jedną wspólną i przy aktywacji kasuje z niej wszystko spoza swojej
+// wersji, także pliki następnej, która właśnie się instaluje (#274).
+//
+// Zostają dwie pamięci: działającej wersji i poprzedniej. Karta może mieć już stary
+// index.html i dopiero prosić o jego pliki, a na serwerze też ich nie ma (#264).
+// Resztę usuwamy sami, ale tylko to, co istniało na początku naszej instalacji:
+// nowsza pamięć należy do wersji, która dopiero przyjdzie.
+const MOJA = `budzet-__WERSJA__-precache-v2-${self.registration.scope}`;
+// Sprzed własnych pamięci: wspólna pamięć workboksa i kopia poprzedniej wersji.
+const WSPOLNA = `workbox-precache-v2-${self.registration.scope}`;
+const KOPIA = 'poprzednia-wersja';
+
+const czyWersji = (nazwa) => nazwa === KOPIA || nazwa.includes('-precache-');
+
+// Service worker bywa zatrzymywany między zdarzeniami, więc pamiętamy na dysku.
+// `dzialajace`: [działająca, poprzednia], zapisuje tylko aktywacja. Zastane
+// pamięci każda wersja zapisuje pod własnym adresem.
+const STAN = 'budzet-wersje';
+const DZIALAJACE = 'dzialajace';
+const ZASTANE = `zastane/${MOJA}`;
+const adresStanu = (klucz) => new URL(`/${STAN}/${encodeURIComponent(klucz)}`, self.location.origin).href;
+async function czytaj(klucz) {
+  const wpis = await (await caches.open(STAN)).match(adresStanu(klucz));
+  return wpis ? JSON.parse(await wpis.text()) : [];
+}
+const zapisz = async (klucz, nazwy) => (await caches.open(STAN)).put(adresStanu(klucz), new Response(JSON.stringify(nazwy)));
+
+async function przygotuj() {
+  const zastane = (await caches.keys()).filter(nazwa => czyWersji(nazwa) && nazwa !== MOJA);
+  // Od razu, żeby na urządzeniu nie leżały naraz trzy wersje (#275). Starszej niż
+  // poprzednia nikt już nie potrzebuje, chyba że właśnie do niej wracamy.
+  const [, poprzednia = KOPIA] = await czytaj(DZIALAJACE);
+  if (poprzednia !== MOJA) await caches.delete(poprzednia);
+  await zapisz(ZASTANE, zastane);
+}
+
+async function posprzataj() {
+  const zastane = await czytaj(ZASTANE);
+  const [dzialajaca = zastane.includes(WSPOLNA) ? WSPOLNA : undefined, starsza] = await czytaj(DZIALAJACE);
+  // Ponowna aktywacja tej samej wersji: poprzednia się nie zmienia.
+  const poprzednia = dzialajaca === MOJA ? starsza : dzialajaca;
+  await zapisz(DZIALAJACE, [MOJA, poprzednia].filter(Boolean));
+  const zbedne = [...zastane, starsza].filter(nazwa => nazwa && nazwa !== MOJA && nazwa !== poprzednia);
+  await Promise.all(zbedne.map(nazwa => caches.delete(nazwa)));
+  const stan = await caches.open(STAN);
+  await Promise.all([...zbedne, MOJA].map(nazwa => stan.delete(adresStanu(`zastane/${nazwa}`))));
+}
+
+// Błąd pamięci nie może zatrzymać instalacji ani aktywacji nowej wersji.
+self.addEventListener('install', (e) => { e.waitUntil(przygotuj().catch(() => {})); });
+self.addEventListener('activate', (e) => { e.waitUntil(posprzataj().catch(() => {})); });
+
 const plikAplikacji = (adres) => {
   const { origin, pathname } = new URL(adres);
   return origin === self.location.origin && pathname.startsWith('/assets/');
 };
 
-// Czy odłożone pliki należą jeszcze do działającej wersji: 'odlozona' od końca
-// kopiowania do aktywacji nowej, potem 'aktywna'.
-const STAN = new URL('/poprzednia-wersja/stan', self.location.origin).href;
-const zapiszStan = async (stan) => (await caches.open(POPRZEDNIA)).put(STAN, new Response(stan));
-
-async function* innePamieci() {
-  for (const nazwa of await caches.keys()) {
-    if (nazwa !== POPRZEDNIA) yield caches.open(nazwa);
-  }
-}
-
-// Bez czekania na cokolwiek poza kopiowaniem: przeciągnięta instalacja trafiłaby
-// w aktywację poprzedniej wersji, a workbox skasowałby wtedy także jej nowe pliki.
-async function odlozPoprzednia() {
-  // Od razu: workbox równolegle dokłada pliki nowej wersji.
-  const zastane = [];
-  for await (const pamiec of innePamieci()) {
-    for (const plik of await pamiec.keys()) {
-      if (plikAplikacji(plik.url)) zastane.push([pamiec, plik]);
-    }
-  }
-  const cel = await caches.open(POPRZEDNIA);
-  // Poprzednia instalacja nie doszła do aktywacji (przerwana albo zaraz potem
-  // następne wdrożenie): działa nadal ta wersja, którą wtedy odłożono, a w pamięci
-  // workboksa leżą też pliki tamtej.
-  if (await (await cel.match(STAN))?.text() === 'odlozona') return;
-  await cel.delete(STAN);
-  const odlozone = new Set();
-  for (const [pamiec, plik] of zastane) {
-    const tresc = await pamiec.match(plik);
-    if (!tresc) continue;
-    await cel.put(plik, tresc);
-    odlozone.add(plik.url);
-  }
-  for (const plik of await cel.keys()) {
-    if (!odlozone.has(plik.url)) await cel.delete(plik);
-  }
-  await zapiszStan('odlozona');
-}
-
-self.addEventListener('install', (e) => {
-  // Brak miejsca ani uszkodzona pamięć nie mogą zatrzymać instalacji nowej wersji.
-  e.waitUntil(odlozPoprzednia().catch(() => caches.delete(POPRZEDNIA)).catch(() => {}));
-});
-self.addEventListener('activate', (e) => {
-  e.waitUntil(zapiszStan('aktywna').catch(() => {}));
-});
-
-// Najpierw bieżąca wersja, odłożona tylko na dokładny adres, którego w niej nie ma.
+// Nazwa pliku z /assets/ wynika z jego treści, więc w której pamięci leży, nie ma znaczenia.
 async function podaj(zadanie) {
   try {
-    for await (const pamiec of innePamieci()) {
-      const plik = await pamiec.match(zadanie, { ignoreVary: true });
-      if (plik) return plik;
-    }
-    const plik = await (await caches.open(POPRZEDNIA)).match(zadanie, { ignoreVary: true });
+    const plik = await caches.match(zadanie, { ignoreVary: true });
     if (plik) return plik;
   } catch {
     // pamięć niedostępna: zostaje serwer

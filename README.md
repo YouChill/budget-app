@@ -462,8 +462,10 @@ kiedy przeładować stronę (#196):
   w widocznej karcie;
 - leniwe widoki wczytuje `leniwy()` (`src/nawigacja/leniwy.jsx`): brak pliku to
   jedno przeładowanie, a potem ekran z wyjaśnieniem;
-- pliki poprzedniej wersji service worker odkłada przed aktywacją nowej
-  (`public/sw-przejecie.js`), więc karta ze starym `index.html` ma z czego ruszyć;
+- każda wersja trzyma pliki we własnej pamięci, nazwanej od treści plików
+  (`nadajWersje()` w `pwa.config.js`). `public/sw-przejecie.js` zostawia działającą
+  i poprzednią, więc karta ze starym `index.html` ma z czego ruszyć, a dwa wdrożenia
+  naraz nie kasują sobie plików (#274);
 - gdy mimo to główny plik JS albo arkusz stylów się nie wczyta, `public/ratunek.js`
   raz przeładowuje stronę, a potem pokazuje „Odśwież” (#264). Limit 5 minut dzieli
   z samym przejściem. Gdy nie
