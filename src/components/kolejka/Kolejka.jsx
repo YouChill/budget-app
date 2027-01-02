@@ -503,6 +503,11 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
     // Od tego miejsca tylko w tej samej sesji: następna osoba nie może zobaczyć
     // powiadomień poprzedniej ani zapisać jej opisów u siebie.
     if (!czySesjaTrwa()) return;
+    // Od razu po zatwierdzeniu, bez odczytu po drodze: „Wyloguj” ma o tym wiedzieć (#321).
+    if (aiEnabled) {
+      categoryAI.saveCategoryRulesBatch(doZatwierdzenia.filter(tx => tx._dedup?.akcja !== 'dolacz'), autor)
+        .catch(err => logger.error('Kolejka', 'saveCategoryRulesBatch failed:', err));
+    }
     const zapisane = wynik.zatwierdzone + wynik.dolaczone;
     if (zapisane > 0) addToast(`Zatwierdzono ${zapisane} ${odmiana(zapisane, 'operację', 'operacje', 'operacji')}`);
     if (wynik.pominiete > 0) {
@@ -515,10 +520,6 @@ export default function Kolejka({ kategorie = {}, osoby = [], bezSesji = false, 
       if (inaczej > 0) {
         addToast(`${inaczej} ${odmiana(inaczej, 'operacja zapisała się', 'operacje zapisały się', 'operacji zapisało się')} wcześniej, bez Twoich ostatnich poprawek. Popraw ${odmiana(inaczej, 'ją', 'je', 'je')} na liście transakcji miesiąca.`, 'error');
       }
-    }
-    if (aiEnabled) {
-      categoryAI.saveCategoryRulesBatch(doZatwierdzenia.filter(tx => tx._dedup?.akcja !== 'dolacz'), autor)
-        .catch(err => logger.error('Kolejka', 'saveCategoryRulesBatch failed:', err));
     }
     await odswiez();
     if (czySesjaTrwa()) onZmiana?.();

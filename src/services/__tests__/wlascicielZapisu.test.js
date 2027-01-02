@@ -16,6 +16,7 @@ vi.mock('../../lib/supabase', async () => {
 import * as api from '../api';
 import { dodajWpis, usunWpis, zmienWpis } from '../energia';
 import { saveCategoryRule, saveCategoryRulesBatch } from '../categoryAI';
+import { zapiszSalda } from '../oszczednosci';
 import { addToQueue, getQueuedOperations, processQueue } from '../offlineQueue';
 import { fetchSupabase } from '../../lib/fetchSupabase';
 import { trwaInnyZapis } from '../../lib/niezapisane';
@@ -533,6 +534,21 @@ it('budżet czekający na token: „Wyloguj” o nim wie, zanim wyjdzie żądani
   await vi.waitFor(() => expect(dokonczOdswiezenie).toBeTypeOf('function'));
   expect([zapisy.length, trwaInnyZapis()]).toEqual([0, true]);
   dokonczOdswiezenie();
+  await zapis;
+  expect([zapisy.length, trwaInnyZapis()]).toEqual([1, false]);
+});
+
+it('salda: zgłoszenie trwa też w trakcie odczytu przed zapisem (#321)', async () => {
+  zaloguj('A');
+  const zwykly = globalThis.fetch.getMockImplementation();
+  let oddaj;
+  globalThis.fetch.mockImplementation((url, opcje) => (String(url).includes('/konta_oszczednosci')
+    ? new Promise(ok => { oddaj = () => ok(json([{ id: 'k', zamkniete_od: null }])); })
+    : String(url).includes('/salda_oszczednosci') && opcje.method === 'GET' ? Promise.resolve(json([])) : zwykly(url, opcje)));
+  const zapis = zapiszSalda([{ konto_id: 'k', miesiac: '2026-12-01', saldo: 5, mozliwe: [null] }], 'A');
+  await vi.waitFor(() => expect(oddaj).toBeTypeOf('function'));
+  expect([zapisy.length, trwaInnyZapis()]).toEqual([0, true]);
+  oddaj();
   await zapis;
   expect([zapisy.length, trwaInnyZapis()]).toEqual([1, false]);
 });
