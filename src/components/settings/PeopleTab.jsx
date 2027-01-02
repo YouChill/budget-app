@@ -14,6 +14,7 @@ export default function PeopleTab({ osoby, transakcje, onOsobyChange, isProcessi
   const countForOsoba = (osoba) => countTransactionsForOsoba(transakcje, osoba);
 
   const handleAddOsoba = async () => {
+    if (isProcessing) return; // Enter działa mimo zablokowanego przycisku
     const nazwa = newOsoba.trim();
     if (!nazwa) {
       showError('Wpisz nazwę osoby');
@@ -30,7 +31,7 @@ export default function PeopleTab({ osoby, transakcje, onOsobyChange, isProcessi
 
       if (result.success) {
         onOsobyChange([...osoby, nazwa]);
-        setNewOsoba('');
+        setNewOsoba(teraz => (teraz === newOsoba ? '' : teraz)); // dopisane w trakcie zapisu zostaje (#280)
         showSuccess(`Dodano osobę "${nazwa}"`);
       } else {
         showError(result.error || 'Nie udało się dodać osoby');

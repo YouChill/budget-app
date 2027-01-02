@@ -4,9 +4,12 @@ import { czyWymieniony, odswiezToken, wymienWygasly, zWaznosciaUrzadzenia } from
 import { biezacyToken, biezacyUzytkownik } from './wlasciciel';
 
 // Funkcje bazy, które tylko czytają, choć są wołane metodą POST.
-const ODCZYTY = /\/rpc\/(match_category_rules|istniejace_odciski|model_zwrotu)/;
+const ODCZYTY = /\/rpc\/(match_category_rules|istniejace_odciski|model_zwrotu|kandydaci_wydatku)/;
 const czyZapis = (adres, { method = 'GET' } = {}) =>
   method !== 'GET' && method !== 'HEAD' && !ODCZYTY.test(String(adres));
+
+// O transakcjach „Wyloguj” mówi osobno, a zapis logowania niczego nie gubi.
+const BEZ_PYTANIA = /\/auth\/v1\/|\/rest\/v1\/transakcje(\?|$)/;
 
 const tokenZadania = (opcje) =>
   new Headers(opcje?.headers).get('authorization')?.replace(/^Bearer /i, '');
@@ -42,7 +45,8 @@ const trescBledu = async (odpowiedz) => {
  */
 export const fetchSupabase = (adres, opcje) => {
   if (String(adres).includes('/auth/v1/token?grant_type=refresh_token')) return odswiezToken(adres, opcje);
-  return czyZapis(adres, opcje) ? naCzasZapisu(() => wykonaj(adres, opcje)) : wykonaj(adres, opcje);
+  return czyZapis(adres, opcje) ? naCzasZapisu(() => wykonaj(adres, opcje), { zapis: !BEZ_PYTANIA.test(String(adres)) })
+    : wykonaj(adres, opcje);
 };
 
 const zNowymTokenem = (opcje, token) => {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import * as api from '../../services/api';
 import { czyStala } from '../../data/stalePodkategorie';
 import { useNiezapisane } from '../../hooks/useNiezapisane';
@@ -17,6 +17,8 @@ export default function CategoriesTab({ kategorie, transakcje, onKategorieChange
   const [newKatNazwa, setNewKatNazwa] = useState('');
   const [newPodkatNazwa, setNewPodkatNazwa] = useState('');
   useNiezapisane(newKatNazwa.trim() || newPodkatNazwa.trim());
+  const wpisaneRef = useRef(null);
+  useLayoutEffect(() => { wpisaneRef.current = { kat: newKatNazwa, podkat: newPodkatNazwa }; });
 
   // Stan rozwijanych kategorii
   const [expandedKat, setExpandedKat] = useState({});
@@ -30,6 +32,7 @@ export default function CategoriesTab({ kategorie, transakcje, onKategorieChange
   };
 
   const handleAddKategoria = async () => {
+    if (isProcessing) return; // Enter działa mimo zablokowanego przycisku
     const nazwa = newKatNazwa.trim();
     const podkat = newPodkatNazwa.trim();
     
@@ -60,8 +63,12 @@ export default function CategoriesTab({ kategorie, transakcje, onKategorieChange
         }
         onKategorieChange(updated);
         
-        setNewKatNazwa('');
-        setNewPodkatNazwa('');
+        // Zmienione w trakcie zapisu zostaje, razem z drugim polem: to już następna para (#280).
+        const { kat, podkat: wpisanaPodkat } = wpisaneRef.current;
+        if (kat === newKatNazwa && wpisanaPodkat === newPodkatNazwa) {
+          setNewKatNazwa('');
+          setNewPodkatNazwa('');
+        }
         showSuccess(podkat ? `Dodano podkategorię "${podkat}" do "${nazwa}"` : `Dodano kategorię "${nazwa}"`);
       } else {
         showError(result.error || 'Nie udało się dodać kategorii');

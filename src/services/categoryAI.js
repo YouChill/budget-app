@@ -48,7 +48,7 @@ async function generateEmbedding(text) {
  * Zapisuje pojedynczą regułę kategorii z embeddingiem do Supabase.
  */
 export const saveCategoryRule = (description, kategoria, podkategoria, source = 'manual', autor = biezacyUzytkownik()) =>
-  naCzasZapisu(() => zapiszRegule(description, kategoria, podkategoria, source, autor));
+  naCzasZapisu(() => zapiszRegule(description, kategoria, podkategoria, source, autor), { zapis: true });
 
 async function zapiszRegule(description, kategoria, podkategoria, source, autor) {
   if (!isAIEnabled() || !description?.trim() || !kategoria) return null;
@@ -83,7 +83,7 @@ async function zapiszRegule(description, kategoria, podkategoria, source, autor)
  * Batch-zapis reguł po imporcie. Pomija nieprzypisane transakcje.
  */
 export const saveCategoryRulesBatch = (transactions, autor = biezacyUzytkownik()) =>
-  naCzasZapisu(() => zapiszReguly(transactions, autor));
+  naCzasZapisu(() => zapiszReguly(transactions, autor), { zapis: true });
 
 async function zapiszReguly(transactions, autor) {
   if (!isAIEnabled()) return;

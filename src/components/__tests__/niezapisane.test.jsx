@@ -18,7 +18,7 @@ import * as api from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { fetchSupabase } from '../../lib/fetchSupabase';
-import { saNiezapisane, wolnoPrzeladowac } from '../../lib/niezapisane';
+import { saNiezapisane, trwaInnyZapis, wolnoPrzeladowac } from '../../lib/niezapisane';
 import { przeladujMimoZmian } from '../../lib/przeladowanie';
 import { usePendingOperations } from '../../hooks/usePendingOperations';
 import { useTransactionFilters } from '../../hooks/useTransactionFilters';
@@ -192,6 +192,20 @@ it.each([
   odpowiedz(new Response('{}'));
   await zadanie;
   expect(saNiezapisane()).toBe(false);
+});
+
+it.each([
+  ['/rest/v1/budzety', 'POST', true], ['/rest/v1/kategorie?id=eq.1', 'DELETE', true], ['/rest/v1/transakcje_dowody', 'POST', true],
+  ['/rest/v1/transakcje', 'POST', false], ['/rest/v1/transakcje?id=eq.1', 'PATCH', false], ['/auth/v1/user', 'PUT', false], ['/rest/v1/budzety', 'GET', false],
+  ['/rest/v1/rpc/zapisz_fakture', 'POST', true], ['/rest/v1/rpc/kandydaci_wydatku', 'POST', false],
+])('„Wyloguj” uprzedza o zapisie innym niż transakcja: %s %s', async (sciezka, method, uprzedza) => {
+  let odpowiedz;
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(r => { odpowiedz = r; })));
+  const zadanie = fetchSupabase(`https://x.supabase.co${sciezka}`, { method });
+  expect(trwaInnyZapis()).toBe(uprzedza);
+  odpowiedz(new Response('{}'));
+  await zadanie;
+  expect(trwaInnyZapis()).toBe(false);
 });
 
 it('po zgodzie na utratę zmian przeglądarka nie pyta drugi raz', () => {

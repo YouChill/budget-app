@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense } from 'react';
+import { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, Suspense } from 'react';
 import { Navigate, Route, Routes, useBlocker, useLocation, useMatch, useNavigate, useNavigationType } from 'react-router';
 import ConfirmDialog from './components/ConfirmDialog';
 import OfflineBanner from './components/OfflineBanner';
@@ -13,6 +13,7 @@ import { NieWczytano, Nieaktualne, Ostrzezenie } from './components/BladPobrania
 import { Icons } from './components/Icons';
 import { useToast } from './contexts/ToastContext';
 import { brakPolaczenia, niePobrano } from './lib/bladPobrania';
+import { poZmianieNiezapisanych, trwaInnyZapis } from './lib/niezapisane';
 import { sprawdzOdswiezanie } from './lib/odswiezanieTokenu';
 import { ileLokalnychRegul } from './lib/lokalneReguly';
 import { czekajacaWersja, getQueuedOperations, kluczTransakcji, zCzekajacymi } from './services/offlineQueue';
@@ -77,31 +78,35 @@ const ROK = POZYCJA.rok.sciezka;
 // urządzenia nieprzeniesione do bazy (#215), a także zapisy, które właśnie trwają
 // albo czekają na token (`wToku`, #278). Liczone na bieżąco: przy otwartym
 // pytaniu może wrócić sieć i zmiany zostaną wysłane.
-const ileDoUtraty = (user, wToku) => ({ niewyslane: getQueuedOperations(user?.id).length + wToku, reguly: ileLokalnychRegul() });
+const ileDoUtraty = (user, wToku) => ({
+  niewyslane: getQueuedOperations(user?.id).length + wToku, reguly: ileLokalnychRegul(), innyZapis: trwaInnyZapis(),
+});
 
-const pytanieOWylogowanie = ({ niewyslane, reguly, wysylanie, kolejkaDirty }) => {
-  if (niewyslane + reguly === 0) {
+const pytanieOWylogowanie = ({ niewyslane, reguly, innyZapis, bylInnyZapis, wysylanie, kolejkaDirty }) => {
+  if (niewyslane + reguly === 0 && !innyZapis) {
     return kolejkaDirty ? {} : {
       title: 'Wylogować się?',
-      message: 'Zmiany zapisane offline nie czekają już na wysłanie. Nic nie przepadnie.',
+      // Inny zapis skończył się, ale nie wiadomo jak: niczego nie obiecujemy.
+      message: bylInnyZapis ? null : 'Zmiany zapisane offline nie czekają już na wysłanie. Nic nie przepadnie.',
       confirmLabel: 'Wyloguj',
     };
   }
   const jedna = niewyslane === 1;
-  const zmiany = jedna ? 'Zmiana transakcji zapisana offline' : `Zmiany transakcji zapisane offline (${niewyslane})`;
   const przepadnie = [
     niewyslane > 0 && (wysylanie
-      ? `${zmiany} ${jedna ? 'jest właśnie wysyłana i mogła' : 'są właśnie wysyłane i mogły'} jeszcze nie dotrzeć.`
-      : `${zmiany} ${jedna ? 'nie została jeszcze wysłana' : 'nie zostały jeszcze wysłane'}.`),
+      ? `${jedna ? 'Zmiana transakcji jest właśnie wysyłana i mogła' : `Zmiany transakcji (${niewyslane}) są właśnie wysyłane i mogły`} jeszcze nie dotrzeć.`
+      : `${jedna ? 'Zmiana transakcji zapisana offline nie została jeszcze wysłana' : `Zmiany transakcji zapisane offline (${niewyslane}) nie zostały jeszcze wysłane`}.`),
+    innyZapis && 'Trwa zapis, który mógł jeszcze nie dotrzeć.',
     reguly > 0 && `Reguły rozpoznawania z tego urządzenia (${reguly}) nie zostały przeniesione do bazy — możesz to zrobić w „Do rozliczenia”.`,
     kolejkaDirty && 'W kolejce „Do rozliczenia” są niezatwierdzone zmiany.',
   ].filter(Boolean);
+  const usuwa = niewyslane + reguly > 0;
   return {
-    title: reguly > 0 ? 'Wylogować się i usunąć dane z tego urządzenia?' : 'Wylogować się i usunąć niewysłane zmiany?',
-    message: `${przepadnie.join(' ')} ${wysylanie && niewyslane > 0
+    title: !usuwa && !kolejkaDirty ? 'Wylogować się?' : reguly > 0 ? 'Wylogować się i usunąć dane z tego urządzenia?' : 'Wylogować się i usunąć niewysłane zmiany?',
+    message: `${przepadnie.join(' ')} ${innyZapis || (wysylanie && niewyslane > 0)
       ? 'Wylogowanie przerwie wysyłanie, a tego, co nie dotarło, nie da się odzyskać.'
       : 'Wylogowanie usunie to bezpowrotnie.'}`,
-    confirmLabel: 'Wyloguj i usuń',
+    confirmLabel: usuwa || kolejkaDirty ? 'Wyloguj i usuń' : 'Wyloguj',
   };
 };
 
@@ -196,10 +201,11 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
     kolejkaDirty && currentLocation.pathname !== nextLocation.pathname);
   // Wylogowanie nie zmienia adresu, więc blokada routera go nie widzi (#193).
   // Usuwa też zmiany offline i stare reguły z tego urządzenia (#200, #215).
-  const [pytaOWylogowanie, setPytaOWylogowanie] = useState(false);
+  const [pytaOWylogowanie, setPytaOWylogowanie] = useState(false); // false, 'zapis' (trwa tylko inny zapis) albo 'zmiany'
+  useSyncExternalStore(poZmianieNiezapisanych, trwaInnyZapis); // otwarte pytanie ma wiedzieć, że zapis się skończył
   const wyloguj = () => {
-    const { niewyslane, reguly } = ileDoUtraty(user, wToku);
-    if (kolejkaDirty || niewyslane + reguly > 0) setPytaOWylogowanie(true);
+    const { niewyslane, reguly, innyZapis } = ileDoUtraty(user, wToku);
+    if (kolejkaDirty || innyZapis || niewyslane + reguly > 0) setPytaOWylogowanie(innyZapis && niewyslane === 0 ? 'zapis' : 'zmiany');
     else onLogout();
   };
 
@@ -479,7 +485,7 @@ export default function Aplikacja({ user, onLogout, zablokowana: bezSesji = fals
   const zablokowana = blokada.state === 'blocked';
   const porzucenie = (zablokowana || pytaOWylogowanie) && {
     historia: !zablokowana,
-    ...(!zablokowana && pytanieOWylogowanie({ ...ileDoUtraty(user, wToku), wysylanie: isSyncing || wToku > 0, kolejkaDirty })),
+    ...(!zablokowana && pytanieOWylogowanie({ ...ileDoUtraty(user, wToku), bylInnyZapis: pytaOWylogowanie === 'zapis', wysylanie: isSyncing || wToku > 0, kolejkaDirty })),
     onConfirm: () => {
       setPytaOWylogowanie(false);
       if (zablokowana) blokada.proceed();

@@ -130,7 +130,12 @@ export default function Budgets({ kategorie = {}, month, year, onSaved, osoby = 
       if (data.success) {
         await fetchAllBudgets();
         if (onSaved) onSaved();
-        setForm(prev => ({ ...prev, limit: '', notatki: '' }));
+        // To, co zmieniono w trakcie zapisu, zostaje (#280).
+        setForm(prev => ({
+          ...prev,
+          limit: prev.limit === form.limit ? '' : prev.limit,
+          notatki: prev.notatki === form.notatki ? '' : prev.notatki,
+        }));
         setZapisany({ ...form, limit: '', notatki: '' });
         addToast(`Zapisano budżet dla "${budgetData.kategoria}"`);
       }
