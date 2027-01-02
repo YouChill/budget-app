@@ -494,7 +494,7 @@ się z **produkcyjną bazą z prawdziwymi finansami**. Zalecane:
 
 `.github/workflows/ci.yml` na każdym PR: lint, testy, build,
 `sprawdz_przed_merge.sh`, `npm audit` (prod) i testy migracji SQL na
-Postgresie 16. W ustawieniach repo warto włączyć **branch protection** dla
+Postgresie 17, tak jak na produkcji. W ustawieniach repo warto włączyć **branch protection** dla
 `main` z wymaganymi checkami CI.
 
 ### Migracje bazy (Supabase CLI)
@@ -503,8 +503,8 @@ Darmowa automatyzacja: job `migrations` w `ci.yml`.
 
 | Zdarzenie | Co się dzieje |
 |---|---|
-| PR | testy SQL na Postgresie 16, potem `supabase db push --dry-run` — w logu lista migracji, które wejdą na produkcję |
-| merge do `main` | po zielonych testach `supabase db push` na projekt produkcyjny |
+| PR | testy SQL na Postgresie 17, potem `supabase db push --dry-run` — w logu lista migracji, które wejdą na produkcję |
+| merge do `main` | po zielonych testach `supabase db push` na projekt produkcyjny, o ile migracje z tego commita są nadal w `main` (inaczej ostrzeżenie i nic nie wdraża) |
 
 **Nowa migracja:**
 
@@ -518,14 +518,17 @@ npx supabase@2.120.0 migration new nazwa_zmiany   # → supabase/migrations/<tim
 - **nowa tabela albo widok = jawny `GRANT` w tej samej migracji, w każdym
   schemacie**. Supabase nie nadaje rolom API dostępu sam (w `public` od
   2026-10-30, w pozostałych schematach nigdy), a bez niego supabase-js dostaje
-  „permission denied”. CI sprawdza to w `public`, `budzet`, `energia` i każdym
-  nowym schemacie:
+  „permission denied”. CI sprawdza to w każdym schemacie (`migration/tests/dostep.sql`),
+  także dla widoku usuniętego i utworzonego na nowo oraz dostępu, który migracja odebrała:
   ```sql
   GRANT SELECT, INSERT, UPDATE, DELETE ON budzet.nowa_tabela TO authenticated, service_role;
   ```
   Nowy schemat wymaga też `GRANT USAGE ON SCHEMA` i dopisania do Exposed schemas.
   `anon` tylko gdy tabela ma być czytelna bez logowania. Tabela celowo
   niewystawiona przez API: komentarz `-- BEZ_DATA_API: budzet.nowa_tabela` w migracji;
+  tylko do odczytu: `-- TYLKO_ODCZYT: …`; bez polityk (np. wspólny słownik): `-- BEZ_RLS: …`;
+  widok bez `security_invoker`, który celowo omija RLS: `-- OMIJA_RLS: …`.
+  Tabela modułu w `public` zatrzymuje CI;
 - test: `supabase/tests/<timestamp>_nazwa_zmiany.test.sql` (asercje `DO $$ … ASSERT … $$`),
   opcjonalnie przygotowanie przed migracją (`….przed.sql`) i rollback: `supabase/rollbacks/<timestamp>_nazwa_zmiany.sql` — CI sprawdzi
   migracja → rollback → migracja (`migration/tests/run_sql_tests.sh`);
@@ -599,7 +602,8 @@ Cofnięcie #164 (rollbacków `db push` nie czyta, uruchamia się je ręcznie):
    merge'em nie scalaj nic innego**: plik migracji jest jeszcze w `main`, więc
    każdy inny merge usunąłby widoki ponownie.
 6. Także później nie uruchamiaj ponownie (*Re-run*) przebiegów `main` sprzed
-   revertu: stary commit wdrożyłby usuniętą z `main` migrację.
+   PR #323: *Re-run* używa ich starego `ci.yml` i mógłby wdrożyć migrację usuniętą
+   z `main`. Nowsze przebiegi sprawdzają to same (#282).
 
 **Krok ręczny na produkcji (CLI go nie robi):** Supabase → Project Settings →
 Data API → **Exposed schemas**. `public` musi na niej zostać, i to jako pierwszy:

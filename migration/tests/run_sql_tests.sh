@@ -13,11 +13,9 @@
 #        supabase/tests/<nazwa>.test.sql     — asercje po migracji,
 #        supabase/rollbacks/<nazwa>.sql      — sprawdzane: rollback → ponowne wdrożenie.
 #        supabase/tests/<nazwa>.rollback.test.sql — asercje po rollbacku (przed ponownym wdrożeniem).
-#      Każda nowa tabela i widok, w każdym schemacie aplikacji (public, budzet,
-#      energia i przyszłe), musi mieć GRANT dla authenticated, a schemat USAGE —
-#      Supabase nie nadaje ich sam, a bez nich Data API zwraca „permission denied”.
-#      Celowo niewystawiona: komentarz `-- BEZ_DATA_API: schemat.nazwa` w migracji
-#      (dla public wystarczy sama nazwa).
+#      Po każdej migracji dostęp zalogowanych i RLS sprawdza dostep.sql (#282): Supabase
+#      nie nadaje uprawnień sam, a bez nich Data API zwraca „permission denied”. Tam też
+#      komentarze dla celowych wyjątków: BEZ_DATA_API, TYLKO_ODCZYT, BEZ_RLS, OMIJA_RLS.
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd ../.. && pwd)"
@@ -25,13 +23,7 @@ DB=budget_test_014
 psql -q -v ON_ERROR_STOP=1 -d postgres -c "DROP DATABASE IF EXISTS $DB" -c "CREATE DATABASE $DB"
 trap 'psql -q -d postgres -c "DROP DATABASE IF EXISTS $DB"' EXIT
 run() { PGOPTIONS='-c client_min_messages=warning' psql -q -v ON_ERROR_STOP=1 -d "$DB" -f "$1"; }
-# schemat.nazwa tabel i widoków aplikacji; auth i extensions należą do Supabase.
-relacje() { psql -qAt -v ON_ERROR_STOP=1 -d "$DB" -c "SELECT n.nspname || '.' || c.relname FROM pg_class c
-  JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
-  AND n.nspname !~ '^(pg_|information_schema|auth$|extensions$|test_)'" | LC_ALL=C sort; }
-# Dostęp zalogowanych do relacji $1 (schemat.nazwa): USAGE na schemacie i SELECT.
-dostep() { psql -qAt -v ON_ERROR_STOP=1 -d "$DB" -c "SELECT has_schema_privilege('authenticated', '${1%%.*}', 'USAGE')
-  AND has_table_privilege('authenticated', '\"${1%%.*}\".\"${1#*.}\"', 'SELECT')"; }
+sql() { psql -qAt -v ON_ERROR_STOP=1 -d "$DB" -c "$1"; }
 run supabase_stub.sql
 run 014_seed.sql
 run ../014_dowody_i_zobowiazania.sql
@@ -50,6 +42,11 @@ run 016_revoke.test.sql
 # od 2026-10-30 Supabase tego nie robi, więc nowe migracje sprawdzamy bez tego.
 psql -q -v ON_ERROR_STOP=1 -d "$DB" -c "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM authenticated"
 
+run dostep.sql
+run dostep.test.sql
+
+# Do tej migracji włącznie (#164) public miało widoki zgodności modułu wydatków.
+MODULY_W_PUBLIC_DO=20261230120000
 shopt -s nullglob
 for f in "$ROOT"/supabase/migrations/*.sql; do
   grep -q '^-- BASELINE:' "$f" && continue
@@ -62,19 +59,17 @@ for f in "$ROOT"/supabase/migrations/*.sql; do
   fi
   echo "→ $name"
   [ -f "$ROOT/supabase/tests/$name.przed.sql" ] && run "$ROOT/supabase/tests/$name.przed.sql"
-  before="$(relacje)"
+  sql "SELECT test_dostep.migawka()" >/dev/null
   run "$f"
-  for t in $(LC_ALL=C comm -13 <(echo "$before") <(relacje)); do
-    grep -qE "^--[[:space:]]*BEZ_DATA_API:[[:space:]]*(${t//./\\.}|${t#public.})[[:space:]]*$" "$f" && continue
-    if [ "$(dostep "$t")" != t ]; then
-      echo "BŁĄD: $name tworzy $t bez dostępu dla authenticated — Data API zwróci" >&2
-      echo "  „permission denied”. Dodaj w tej migracji, np.:" >&2
-      echo "    GRANT USAGE ON SCHEMA ${t%%.*} TO authenticated, service_role;  -- nowy schemat" >&2
-      echo "    GRANT SELECT, INSERT, UPDATE, DELETE ON $t TO authenticated, service_role;" >&2
-      echo "  albo, jeśli ma być niewidoczna dla API: -- BEZ_DATA_API: $t" >&2
-      exit 1
-    fi
-  done
+  wPublic=f; [[ "${name%%_*}" > "$MODULY_W_PUBLIC_DO" ]] || wPublic=t
+  # Treść przez \set, nie przez argument: ten ma limit 128 kB.
+  problemy="$(PLIK="$f" psql -qAt -v ON_ERROR_STOP=1 -d "$DB" <<<"\\set tresc \`cat \"\$PLIK\"\`
+SELECT problem FROM test_dostep.problemy(:'tresc', '$wPublic')")"
+  if [ -n "$problemy" ]; then
+    echo "BŁĄD: $name" >&2
+    sed 's/^/  /' <<<"$problemy" >&2
+    exit 1
+  fi
   [ -f "$ROOT/supabase/tests/$name.test.sql" ] && run "$ROOT/supabase/tests/$name.test.sql"
   if [ -f "$ROOT/supabase/rollbacks/$name.sql" ]; then
     run "$ROOT/supabase/rollbacks/$name.sql"
@@ -91,7 +86,6 @@ odmowa() {
     echo "BŁĄD: zasiew nie odmówił ($1): $wynik" >&2; exit 1
   fi
 }
-sql() { psql -qAt -v ON_ERROR_STOP=1 -d "$DB" -c "$1"; }
 odmowa 'nic nie zapisano'                    # nie ma gospodarstwa demo
 run "$DEMO/zasiej.przed.sql"
 sql "CREATE TABLE test_demo.start AS SELECT * FROM test_demo.skroty() WHERE demo"
