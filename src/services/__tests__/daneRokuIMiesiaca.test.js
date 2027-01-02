@@ -29,6 +29,7 @@ import {
   addTransakcja, addTransakcjeBatch, deleteTransakcja, getAllData, getTransakcjeForYear,
   importujTransakcje, updateTransakcja, zatwierdzKolejke,
 } from '../api';
+import { kiedyPytano } from '../../lib/chwilaPytania';
 import { poUniewaznieniu, wczytaj } from '../../lib/pamiecRoku';
 import { ustawBiezacego } from '../../lib/wlasciciel';
 
@@ -52,6 +53,18 @@ describe('getTransakcjeForYear (#220)', () => {
     stan.czytanie();
     expect(await rok).toEqual([{ id: 't' }]);
     expect(sessionStorage.length).toBe(0);
+  });
+
+  it('rok pamięta, kiedy o niego zapytano, a nie kiedy przyszedł (#243)', async () => {
+    const czas = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    const pierwsza = () => {};
+    stan.czytanie = pierwsza;
+    const rok = getTransakcjeForYear(2026);
+    await vi.waitFor(() => expect(stan.czytanie).not.toBe(pierwsza));
+    czas.mockReturnValue(5000);
+    stan.czytanie();
+    expect(kiedyPytano(await rok)).toBe(1000);
+    czas.mockRestore();
   });
 
   const tx = { data: '2026-01-02', typ: 'Wydatek', kwota: 1, kategoria: 'Jedzenie', osoba: 'Osoba A' };
