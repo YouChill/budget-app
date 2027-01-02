@@ -103,6 +103,69 @@ it('bieżący token idzie za odświeżeniem i wylogowaniem (#222)', async () => 
   expect(biezacyToken()).toBeNull();
 });
 
+describe('link do zmiany hasła otwarty w drugiej karcie (#241)', () => {
+  // Przeładowanie: nowa strona, pamięć przeglądarki zostaje.
+  const poPrzeladowaniu = async (osoba) => {
+    cleanup();
+    render(<AuthProvider><Sonda onAuth={(s) => { auth = s; }} /></AuthProvider>);
+    await screen.findByText(osoba);
+  };
+
+  it('karta innej osoby po przeładowaniu też pokazuje formularz, do ustawienia hasła', async () => {
+    await zdarzenie('PASSWORD_RECOVERY', sesja('B'));
+    expect(przeladowan()).toBe(1);
+    await poPrzeladowaniu('B');
+    expect(auth.isRecoveringPassword).toBe(true);
+
+    await zdarzenie('USER_UPDATED', sesja('B')); // hasło ustawiła druga karta
+    expect(auth.isRecoveringPassword).toBe(false);
+    await poPrzeladowaniu('B');
+    expect(auth.isRecoveringPassword).toBe(false);
+  });
+
+  it('zdarzenia nadchodzące przed końcem przeładowania nie gubią formularza', async () => {
+    await zdarzenie('PASSWORD_RECOVERY', sesja('B'));
+    await zdarzenie('SIGNED_IN', sesja('B'));
+    await poPrzeladowaniu('B');
+    expect(auth.isRecoveringPassword).toBe(true);
+  });
+
+  it('nowa karta w trakcie zmiany: też formularz, ale nie dla innej osoby i nie po godzinie', async () => {
+    const zmienia = (id, minut) => localStorage.setItem('budzet_zmiana_hasla', JSON.stringify({ id, czas: Date.now() - minut * 60_000 }));
+    for (const [id, minut, formularz] of [['A', 59, true], ['B', 1, false], ['A', 61, false]]) {
+      zmienia(id, minut);
+      await poPrzeladowaniu('A');
+      expect(auth.isRecoveringPassword).toBe(formularz);
+    }
+  });
+
+  it.each([
+    ['ustawiła hasło', () => auth.updatePassword('nowe-haslo')],
+    ['zrezygnowała', () => auth.cancelPasswordRecovery()],
+  ])('inna karta %s, gdy tej nie było: formularz nie wraca', async (_, koniec) => {
+    await zdarzenie('PASSWORD_RECOVERY', sesja('A'));
+    await act(koniec);
+    localStorage.setItem(KLUCZ, JSON.stringify(sesja('A')));
+    await poPrzeladowaniu('A');
+    expect(auth.isRecoveringPassword).toBe(false);
+  });
+
+  it('hasło ustawione w tej karcie: formularz nie wraca', async () => {
+    await zdarzenie('PASSWORD_RECOVERY', sesja('A'));
+    await act(() => auth.updatePassword('nowe-haslo'));
+    localStorage.setItem(KLUCZ, JSON.stringify(sesja('A'))); // atrapa /user nie oddaje osoby
+    await poPrzeladowaniu('A');
+    expect(auth.isRecoveringPassword).toBe(false);
+  });
+
+  it('rezygnacja: po zalogowaniu formularz nie wraca', async () => {
+    await zdarzenie('PASSWORD_RECOVERY', sesja('A'));
+    await act(() => auth.cancelPasswordRecovery());
+    await zdarzenie('SIGNED_IN', sesja('A'));
+    expect(auth.isRecoveringPassword).toBe(false);
+  });
+});
+
 describe('kategorie i osoby zapamiętane na urządzeniu (#237)', () => {
   const LISTY = { kategorie: { Wydatek: { Dom: [] } }, osoby: ['Ala'] };
   const naUrzadzeniu = () => localStorage.getItem('budzet_slowniki');

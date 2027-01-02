@@ -37,6 +37,29 @@ function wyczyscDaneKarty() {
   clearProfileCache();
 }
 
+// Czyje hasło jest właśnie zmieniane z linku (#241). Formularz ma być w każdej karcie
+// tej osoby, także po przeładowaniu (#230), które gubi stan i adres. Wspólne dla kart,
+// więc znika we wszystkich, gdy któraś ustawi hasło albo zrezygnuje. Porzucone po
+// godzinie przestaje obowiązywać.
+const ZMIANA_HASLA = 'budzet_zmiana_hasla';
+const ZMIANA_HASLA_MS = 60 * 60_000;
+function zapamietajZmianeHasla(id) {
+  try {
+    if (id) localStorage.setItem(ZMIANA_HASLA, JSON.stringify({ id, czas: Date.now() }));
+    else localStorage.removeItem(ZMIANA_HASLA);
+  } catch {
+    // bez pamięci formularz zostaje tylko do przeładowania
+  }
+}
+function czyZmieniaHaslo(id) {
+  try {
+    const wpis = JSON.parse(localStorage.getItem(ZMIANA_HASLA));
+    return wpis?.id === id && Math.abs(Date.now() - wpis.czas) < ZMIANA_HASLA_MS;
+  } catch {
+    return false;
+  }
+}
+
 function normalizeUser(supabaseUser) {
   if (!supabaseUser) return null;
   const meta = supabaseUser.user_metadata || {};
@@ -49,6 +72,7 @@ function normalizeUser(supabaseUser) {
 
 export function AuthProvider({ children }) {
   const [session, ustawSesje] = useState(null);
+  const [isRecoveringPassword, setIsRecoveringPassword] = useState(false);
   // Zapisy w toku muszą wiedzieć o zmianie konta od razu, nie po renderze.
   // Inna osoba niż poprzednio w tej karcie (także po zalogowaniu w innej):
   // przeładowujemy stronę (#230). To przerywa cały kod poprzedniej sesji,
@@ -68,6 +92,7 @@ export function AuthProvider({ children }) {
     if (id) {
       ostatniRef.current = id;
       usunCudzeSlowniki(id);
+      if (czyZmieniaHaslo(id)) setIsRecoveringPassword(true);
     }
     ustawBezTokenu(Boolean(id) && bezTokenu);
     ustawBiezacego(id, bezTokenu ? null : nowa?.access_token ?? null);
@@ -82,7 +107,6 @@ export function AuthProvider({ children }) {
   const [error, setError] = useState(null);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [infoMessage, setInfoMessage] = useState(null);
-  const [isRecoveringPassword, setIsRecoveringPassword] = useState(false);
 
   useEffect(() => {
     // Supabase puts the recovery token in the URL hash; detect it before the
@@ -118,12 +142,16 @@ export function AuthProvider({ children }) {
     };
 
     supabase.auth.getSession().then(({ data }) => {
+      // Udany link auth-js usuwa z adresu. Token, który został, nie zadziałał: sesja
+      // należy do kogoś, kto był tu wcześniej, i nowe hasło trafiłoby do niego.
+      if (window.location.hash.includes('access_token=')) setIsRecoveringPassword(false);
       przyjmij(data.session);
       setIsLoading(false);
     });
     const { data: sub } = supabase.auth.onAuthStateChange((event, newSession) => {
       przyjmij(newSession);
       if (event === 'PASSWORD_RECOVERY') {
+        zapamietajZmianeHasla(newSession?.user?.id);
         setIsRecoveringPassword(true);
         setError(null);
         setSessionExpired(false);
@@ -133,9 +161,11 @@ export function AuthProvider({ children }) {
       } else if (event === 'SIGNED_OUT') {
         // Także wylogowanie w innej karcie.
         wyczyscDaneKarty();
+        zapamietajZmianeHasla(null);
         setIsRecoveringPassword(false);
       } else if (event === 'USER_UPDATED') {
         // PASSWORD_RECOVERY dociera do wszystkich kart, a hasło ustawia jedna.
+        zapamietajZmianeHasla(null);
         setIsRecoveringPassword(false);
       }
     });
@@ -204,6 +234,7 @@ export function AuthProvider({ children }) {
       setError(translateAuthError(err, 'Nie udało się zmienić hasła. Spróbuj ponownie.'));
       return false;
     }
+    zapamietajZmianeHasla(null);
     setIsRecoveringPassword(false);
     if (typeof window !== 'undefined' && window.location.hash) {
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
@@ -222,6 +253,7 @@ export function AuthProvider({ children }) {
     const wygaslyToken = czyBezTokenu(); // serwer i tak by go nie przyjął
     zapomnijOdrzucenie();
     wyczyscDaneKarty();
+    zapamietajZmianeHasla(null);
     setSession(null);
     const lokalnie = usunSesjeZUrzadzenia();
     if (!wygaslyToken && token !== zawiadomionyRef.current) {

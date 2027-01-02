@@ -129,6 +129,78 @@ describe('otwarcie', () => {
   });
 });
 
+describe('link do zmiany hasła z ważną sesją innej osoby', () => {
+  const LINK = '/#access_token=x&refresh_token=y&expires_in=3600&token_type=bearer&type=recovery';
+  beforeEach(() => {
+    zapisz(sesja('A'));
+    window.history.replaceState(null, '', LINK);
+  });
+
+  it.each([['wygasł', async () => odp(403, { code: 'bad_jwt', message: 'x' })], ['serwer nie odpowiada', siecPada]])(
+    '%s: bez formularza, bo hasło dostałaby osoba zalogowana wcześniej', async (_, odpowiada) => {
+      serwer.mockImplementation(odpowiada);
+      await start();
+      await minie(40_000);
+      widac('A online');
+      expect(auth.isRecoveringPassword).toBe(false);
+    });
+
+  it('działa: formularz dla osoby z linku', async () => {
+    serwer.mockImplementation(async () => odp(200, sesja('B').user));
+    await start();
+    await minie(10);
+    widac('B online');
+    expect(auth.isRecoveringPassword).toBe(true);
+    expect(window.location.hash).toBe('');
+  });
+});
+
+describe('link z błędem w adresie (#272)', () => {
+  const BLAD = 'error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid';
+
+  it.each([['fragment', `/prad?rok=2026#${BLAD}`], ['zapytanie', `/prad?rok=2026&${BLAD}`]])(
+    'bez sieci, %s: od razu zapisana osoba, a adres zostaje bez błędu', async (_, adres) => {
+      window.history.replaceState({ idx: 3 }, '', adres);
+      onLine = false;
+      await start();
+      widac('A offline');
+      await minie(60_000);
+      widac('A offline');
+      expect(window.location.pathname + window.location.search + window.location.hash).toBe('/prad?rok=2026');
+      expect(window.history.state).toEqual({ idx: 3 });
+    });
+
+  it('bez zapisanej sesji: logowanie, bez formularza nowego hasła', async () => {
+    window.history.replaceState(null, '', `/#${BLAD}&type=recovery`);
+    localStorage.clear();
+    await start();
+    await minie(10);
+    widac('logowanie');
+    expect(auth.isRecoveringPassword).toBe(false);
+  });
+
+  it('token w adresie zostaje, choć obok jest błąd', async () => {
+    window.history.replaceState(null, '', `/#access_token=x&refresh_token=y&expires_in=3600&token_type=bearer&${BLAD}`);
+    serwer.mockImplementation(wisi);
+    await start();
+    expect(window.location.hash).toContain('access_token=x');
+  });
+
+  it('dwa ukośniki na początku ścieżki nie psują startu', async () => {
+    window.history.replaceState(null, '', `${window.location.origin}//prad#${BLAD}`);
+    onLine = false;
+    await start();
+    widac('A offline');
+    expect(window.location.href).toBe(`${window.location.origin}//prad`);
+  });
+
+  it('inny fragment adresu zostaje', async () => {
+    window.history.replaceState(null, '', '/prad#errorbar');
+    await start();
+    expect(window.location.hash).toBe('#errorbar');
+  });
+});
+
 describe('bez tokenu nic nie wychodzi', () => {
   it('odczyt i zapis kończą się od razu, bez żądania', async () => {
     onLine = false;

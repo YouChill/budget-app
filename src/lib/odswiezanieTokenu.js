@@ -44,8 +44,26 @@ function zapisanaSesja() {
 }
 
 // Link z e-maila zakłada własną sesję: zapisana nie może się pokazać przed nią.
-const linkZMaila = () => /[#?&](access_token|error|error_code|error_description)=/
-  .test(window.location.hash + window.location.search);
+const linkZMaila = () => /[#&]access_token=/.test(window.location.hash);
+
+const BLAD_W_LINKU = ['error', 'error_code', 'error_description'];
+
+/**
+ * Przed utworzeniem klienta. Link z błędem (np. wygasły) nie zakłada sesji, ale
+ * auth-js, widząc go w adresie, pomija start z zapisanej (#272). Bez tych
+ * parametrów, także po odświeżeniu strony, startuje jak zwykle.
+ */
+export function usunBladZLinku() {
+  const url = new URL(window.location.href);
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  if (fragment.has('access_token')) return;
+  const wFragmencie = BLAD_W_LINKU.some(k => fragment.has(k));
+  const wZapytaniu = BLAD_W_LINKU.filter(k => url.searchParams.has(k));
+  if (!wFragmencie && wZapytaniu.length === 0) return;
+  if (wFragmencie) url.hash = '';
+  wZapytaniu.forEach(k => url.searchParams.delete(k));
+  window.history.replaceState(window.history.state, '', url.href);
+}
 
 /** Zaraz po utworzeniu klienta, zanim auth-js zacznie odświeżać. */
 export function przygotujStart(klientAuth) {
