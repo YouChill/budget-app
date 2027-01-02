@@ -20,6 +20,10 @@ function getQueue() {
   } catch {
     return [];
   }
+  // Wpis bez id dostaje je z miejsca w kolejce: do pierwszego zapisu, który je
+  // utrwali, każdy odczyt daje to samo. Inaczej wysłanie jednego takiego wpisu
+  // usuwałoby wszystkie (#250).
+  queue = queue.map((op, i) => (op.id ? op : { ...op, id: `bez_id_${i}` }));
   if (wyslane.size === 0 && poprawki.size === 0) return queue;
   return queue
     .filter(op => !wyslane.has(op.id))
@@ -55,6 +59,8 @@ function saveQueue(queue) {
   }
 }
 
+const nowyId = () => `offline_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+
 export function addToQueue(operation) {
   if (!operation?.action || !VALID_ACTIONS.includes(operation.action)) {
     throw new Error(`Nieznana operacja offline: ${operation?.action}`);
@@ -65,7 +71,7 @@ export function addToQueue(operation) {
   const queue = getQueue();
   queue.push({
     ...operation,
-    id: `offline_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+    id: nowyId(),
     timestamp: Date.now(),
   });
   saveQueue(queue);
@@ -140,10 +146,72 @@ async function zBlokada(fn) {
   if (wToku) return ZAJETA;
   wToku = true;
   try {
-    if (!navigator.locks) return await fn();
-    return await navigator.locks.request(QUEUE_KEY, { ifAvailable: true }, blokada => (blokada ? fn() : ZAJETA));
+    let maBlokade = false;
+    try {
+      if (navigator.locks) {
+        return await navigator.locks.request(QUEUE_KEY, { ifAvailable: true }, (blokada) => {
+          maBlokade = true; // odpowiedź jest, nawet jeśli brzmi „zajęta”
+          return blokada ? fn() : ZAJETA;
+        });
+      }
+    } catch (err) {
+      if (maBlokade) throw err;
+      // Przeglądarka odmawia blokad (np. SecurityError): zmiany i tak mają wyjść.
+    }
+    return await zDzierzawa(fn);
   } finally {
     wToku = false;
+  }
+}
+
+// Zastępstwo bez Web Locks (#250): wpis w localStorage z terminem. Dwie karty
+// wysyłające naraz odwracały kolejność edycji i starsza nadpisywała nowszą.
+// Termin, odnawiany przed każdą operacją, zwalnia kolejkę po zamkniętej karcie.
+const DZIERZAWA_KEY = `${QUEUE_KEY}_wysyla`;
+// Dłużej niż jedna operacja: profil, zapis i powtórka po wymianie tokenu, każde z własnym limitem czasu.
+const DZIERZAWA_MS = 120_000;
+// Tyle wpis innej karty może iść do tej. 50 ms na wolnym telefonie nie wystarczało.
+const ROZSTRZYGNIECIE_MS = 400;
+let dzierzawa = null; // id, pod którym ta karta trzyma kolejkę
+
+function czytajDzierzawe() {
+  try {
+    const wpis = JSON.parse(localStorage.getItem(DZIERZAWA_KEY));
+    // Termin dalszy niż najdłuższy możliwy: cofnięto zegar, więc nic nie znaczy.
+    const zostalo = wpis?.do - Date.now();
+    return zostalo > 0 && zostalo <= DZIERZAWA_MS ? wpis.id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** false, gdy kolejkę przejęła inna karta, bo ta zasnęła dłużej niż termin. */
+function odnowDzierzawe() {
+  if (!dzierzawa) return true;
+  const czyja = czytajDzierzawe();
+  if (czyja && czyja !== dzierzawa) return false;
+  try {
+    localStorage.setItem(DZIERZAWA_KEY, JSON.stringify({ id: dzierzawa, do: Date.now() + DZIERZAWA_MS }));
+  } catch {
+    // pełna pamięć: wysyłka ważniejsza niż zabezpieczenie przed drugą kartą
+  }
+  return true;
+}
+
+async function zDzierzawa(fn) {
+  if (czytajDzierzawe()) return ZAJETA;
+  const id = nowyId(); // bez crypto.randomUUID: nie ma go tam, gdzie nie ma Web Locks
+  dzierzawa = id;
+  try {
+    odnowDzierzawe();
+    // Powrót sieci budzi wszystkie karty naraz; zostaje ta, która wpisała się ostatnia.
+    await new Promise(r => setTimeout(r, ROZSTRZYGNIECIE_MS));
+    const teraz = czytajDzierzawe();
+    if (teraz && teraz !== id) return ZAJETA;
+    return await fn();
+  } finally {
+    dzierzawa = null;
+    if (czytajDzierzawe() === id) localStorage.removeItem(DZIERZAWA_KEY);
   }
 }
 
@@ -289,6 +357,10 @@ export async function processQueue(userId, { przerwij = () => false, wszystkie =
       // Świeży odczyt: wpis mógł w międzyczasie zniknąć (wylogowanie, inna karta).
       let op = getQueue().find(o => o.id === id);
       if (!op) continue;
+      if (!odnowDzierzawe()) {
+        wynik.ponowic = true;
+        return 'koniec';
+      }
       // Stare dodanie bez id: nadane przed wysłaniem, żeby ponowienie po
       // zgubionej odpowiedzi nie dodało transakcji drugi raz.
       if (op.action === 'addTransakcja' && op.payload.transakcja && !op.payload.transakcja.id) {

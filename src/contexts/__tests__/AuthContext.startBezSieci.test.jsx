@@ -488,7 +488,7 @@ describe('otwarta aplikacja', () => {
     it.each(akcje.flatMap(([n, a, r]) => [[n, 'profil w pamięci', a, r, true], [n, 'bez profilu', a, r, false]]))('%s (%s): do niewysłanych tej osoby, bez żądania do danych', async (_, _p, akcja, rodzaj, profil) => {
       const { wynik, addToast, odpowiedz } = await kliknijZWygaslym(akcja, { profil });
       odpowiedz(ODMOWA());
-      await minie(100);
+      await minie(500); // edycja czeka też na kolejkę: jsdom nie ma Web Locks
       expect(await wynik).toBe(true);
       widac('logowanie');
       expect(doDanych()).toBe(0);

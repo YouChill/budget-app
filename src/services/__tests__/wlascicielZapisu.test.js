@@ -19,6 +19,9 @@ import { saveCategoryRule, saveCategoryRulesBatch } from '../categoryAI';
 import { addToQueue, getQueuedOperations, processQueue } from '../offlineQueue';
 import { fetchSupabase } from '../../lib/fetchSupabase';
 import { ustawBiezacego } from '../../lib/wlasciciel';
+import { wlaczBlokady } from '../../test/blokady';
+
+wlaczBlokady();
 
 const KLUCZ = 'sb-atrapa-auth-token';
 const b64 = (o) => btoa(JSON.stringify(o)).replace(/=+$/, '');

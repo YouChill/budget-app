@@ -7,6 +7,9 @@ vi.mock('../../services/api', () => ({ processOfflineOperation: vi.fn() }));
 import { processOfflineOperation } from '../../services/api';
 import { addToQueue, getQueuedOperations } from '../../services/offlineQueue';
 import { usePendingOperations } from '../usePendingOperations';
+import { wlaczBlokady } from '../../test/blokady';
+
+wlaczBlokady();
 
 const blad = (httpStatus) => Object.assign(new Error('x'), { httpStatus });
 const dodaj = (id, userId = 'u1') => addToQueue({ action: 'addTransakcja', userId, payload: { transakcja: { id } } });
@@ -121,6 +124,18 @@ describe('ponawianie', () => {
     await mija(300_000);
     expect(stan().pendingCount).toBe(0);
     expect(onSynced).toHaveBeenCalledTimes(1);
+  });
+
+  it('wyjątek z samej kolejki też się ponawia i nie zostawia „Wysyłanie…”', async () => {
+    dodaj('1');
+    const request = vi.spyOn(navigator.locks, 'request').mockImplementationOnce(async (_n, _o, fn) => { fn(null); throw new Error('x'); });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { stan } = await uruchom();
+    expect(proby()).toBe(0);
+    expect(stan().isSyncing).toBe(false);
+    await mija(15_000);
+    expect(proby()).toBe(1);
+    request.mockRestore();
   });
 
   it('po sukcesie odstęp liczy się od nowa', async () => {
