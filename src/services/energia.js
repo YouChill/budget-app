@@ -1,6 +1,7 @@
 import { db } from '../lib/supabase';
 import { fetchAll } from '../lib/fetchAll';
 import { wynikNieznany } from '../lib/limitCzasu';
+import { jakoZapis } from '../lib/niezapisane';
 import { getHouseholdId, getUserProfile, handleAuthError } from './api';
 
 // Dane modułu Prąd: widoki z #168, funkcje modelu z #169 i tabele schematu
@@ -151,9 +152,9 @@ async function zmien(tabela, id, zmiany, warunki, household_id) {
  * których zależy poprawność zmiany; gdy mają w bazie inną wartość, nic się nie
  * zapisuje i leci ZMIENIONY_OBOK.
  */
-export async function zmienWpis(tabela, id, zmiany, { warunki = {}, autor } = {}) {
+export const zmienWpis = jakoZapis(async (tabela, id, zmiany, { warunki = {}, autor } = {}) => {
   await zmien(tabela, id, zmiany, warunki, await getHouseholdId(autor));
-}
+});
 
 /**
  * Dodaje wpis pod `id` nadanym przez formularz. `poprawki` podaje się, gdy wynik
@@ -163,7 +164,7 @@ export async function zmienWpis(tabela, id, zmiany, { warunki = {}, autor } = {}
  * faktury, a przy złej wartości baza w ogóle nie dochodzi do sprawdzenia `id`.
  * `zapisanaWczesniejsza` w błędzie: w bazie na pewno jest wpis bez tych poprawek.
  */
-export async function dodajWpis(tabela, id, pola, { poprawki = null, warunki = {}, autor } = {}) {
+export const dodajWpis = jakoZapis(async (tabela, id, pola, { poprawki = null, warunki = {}, autor } = {}) => {
   const household_id = await getHouseholdId(autor);
   const { error } = await TABELE[tabela]().insert({ ...pola, id, household_id }).select('id');
   if (!error) return;
@@ -178,9 +179,9 @@ export async function dodajWpis(tabela, id, pola, { poprawki = null, warunki = {
   } catch (err) {
     throw err.code === 'BRAK_WPISU' || wynikNieznany(err) ? err : Object.assign(err, { zapisanaWczesniejsza: true });
   }
-}
+});
 
-export async function usunWpis(tabela, id, autor = undefined) {
+export const usunWpis = jakoZapis(async (tabela, id, autor = undefined) => {
   const household_id = await getHouseholdId(autor);
   wynik(await TABELE[tabela]().delete().eq('id', id).eq('household_id', household_id).select('id'));
-}
+});

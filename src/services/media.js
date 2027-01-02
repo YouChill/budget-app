@@ -1,4 +1,5 @@
 import { db } from '../lib/supabase';
+import { jakoZapis } from '../lib/niezapisane';
 import { fetchAll } from '../lib/fetchAll';
 import { getAliasyKontrahentow, getHouseholdId, getOsoby, getUserProfile, handleAuthError } from './api';
 
@@ -56,10 +57,10 @@ export async function getWydatek(id) {
 const zapisz = async (id, pola, wydatek) => wynik(await db.media.rpc('zapisz_fakture', { p: { ...pola, id, wydatek } }));
 
 /** Nowa faktura pod `id` z formularza. `wydatek`: opis i wybór { tryb, id } albo null (samo zużycie). */
-export async function dodajFakture(id, pola, wydatek, autor) {
+export const dodajFakture = jakoZapis(async (id, pola, wydatek, autor) => {
   await getHouseholdId(autor);
   return zapisz(id, pola, wydatek);
-}
+});
 
 const POLA = ['rodzaj', 'numer', 'okres_od', 'okres_do', 'typ', 'zuzycie_m3', 'zuzycie_kwh', 'wspolczynnik', 'uwagi'];
 const OPIS_WYDATKU = ['kwota_pelna', 'udzial', 'osoba', 'termin', 'data_wystawienia', 'kontrahent'];
@@ -71,7 +72,7 @@ const wybierz = (rekord, pola) => Object.fromEntries(pola.map(p => [p, rekord[p]
  * ze świeżego odczytu: poprawka innego pola z drugiego urządzenia zostaje.
  * `zmianyWydatku`: pola OPIS_WYDATKU i `bez_banku`; `wybor`: { tryb, id }, gdy faktura dostaje wydatek.
  */
-export async function zmienFakture(id, zmiany, { zmianyWydatku = {}, wybor = null } = {}, autor = undefined) {
+export const zmienFakture = jakoZapis(async (id, zmiany, { zmianyWydatku = {}, wybor = null } = {}, autor = undefined) => {
   const household_id = await getHouseholdId(autor);
   const [teraz] = wynik(await db.media.from('v_faktury').select(FAKTURA).eq('id', id).eq('household_id', household_id)).map(bezCofnietego);
   if (!teraz) throw blad('BRAK_WPISU', 'Faktura już nie istnieje'); // zapis utworzyłby ją od nowa
@@ -94,30 +95,30 @@ export async function zmienFakture(id, zmiany, { zmianyWydatku = {}, wybor = nul
     // „istniejacy” poprawia dokument i sprzedawcę, a kwotę i datę wydatku zostawia.
     tryb: kwotowe ? 'nowy' : 'istniejacy', id: teraz.transakcja_id,
   });
-}
+});
 
 /** Wydatek zostaje i nadal czeka na bank, jeśli czekał. */
-export async function rozlaczFakture(id, autor) {
+export const rozlaczFakture = jakoZapis(async (id, autor) => {
   await getHouseholdId(autor);
   wynik(await db.media.rpc('rozlacz_fakture', { p_faktura_id: id }));
-}
+});
 /** Wydatku potwierdzonego przez bank nie usuwa (MD003). */
-export async function usunFakture(id, zWydatkiem, autor) {
+export const usunFakture = jakoZapis(async (id, zWydatkiem, autor) => {
   await getHouseholdId(autor);
   wynik(await db.media.rpc('usun_fakture', { p_faktura_id: id, p_usun_wydatek: zWydatkiem }));
-}
+});
 
 /** Nowy odczyt pod `id` nadanym przez formularz. Druga data tego samego licznika daje 23505. */
-export async function dodajOdczyt(id, odczyt, autor) {
+export const dodajOdczyt = jakoZapis(async (id, odczyt, autor) => {
   const household_id = await getHouseholdId(autor);
   wynik(await db.media.from('odczyty').upsert({ ...odczyt, id, household_id }, { onConflict: 'id' }).select('id'));
-}
-export async function zmienOdczyt(id, zmiany, autor) {
+});
+export const zmienOdczyt = jakoZapis(async (id, zmiany, autor) => {
   const household_id = await getHouseholdId(autor);
   const zmienione = wynik(await db.media.from('odczyty').update(zmiany).eq('id', id).eq('household_id', household_id).select('id'));
   if (!zmienione.length) throw blad('BRAK_WPISU', 'Odczyt już nie istnieje');
-}
-export async function usunOdczyt(id, autor) {
+});
+export const usunOdczyt = jakoZapis(async (id, autor) => {
   const household_id = await getHouseholdId(autor);
   wynik(await db.media.from('odczyty').delete().eq('id', id).eq('household_id', household_id).select('id'));
-}
+});

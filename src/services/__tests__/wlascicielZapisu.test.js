@@ -16,8 +16,10 @@ vi.mock('../../lib/supabase', async () => {
 import * as api from '../api';
 import { dodajWpis, usunWpis, zmienWpis } from '../energia';
 import { saveCategoryRule, saveCategoryRulesBatch } from '../categoryAI';
+import { zapiszSalda } from '../oszczednosci';
 import { addToQueue, getQueuedOperations, processQueue } from '../offlineQueue';
 import { fetchSupabase } from '../../lib/fetchSupabase';
+import { trwaInnyZapis } from '../../lib/niezapisane';
 import { ustawBiezacego } from '../../lib/wlasciciel';
 import { wlaczBlokady } from '../../test/blokady';
 
@@ -526,6 +528,32 @@ it('bez zmiany konta zapis idzie do gospodarstwa autora', async () => {
   expect(zapisy).toEqual([expect.objectContaining({ sciezka: 'transakcje', tresc: expect.objectContaining({ household_id: 'dom-A' }) })]);
 });
 
+it('budżet czekający na token: „Wyloguj” o nim wie, zanim wyjdzie żądanie (#321)', async () => {
+  zaloguj('A', -10);
+  const zapis = api.setBudget({ kategoria: 'Dom', limit: 5, rok: 2026, zakres: 'yearly' });
+  await vi.waitFor(() => expect(dokonczOdswiezenie).toBeTypeOf('function'));
+  expect([zapisy.length, trwaInnyZapis()]).toEqual([0, true]);
+  dokonczOdswiezenie();
+  await zapis;
+  expect([zapisy.length, trwaInnyZapis()]).toEqual([1, false]);
+});
+
+it('salda: zgłoszenie trwa też w trakcie odczytu przed zapisem (#321)', async () => {
+  zaloguj('A');
+  const zwykly = globalThis.fetch.getMockImplementation();
+  let oddaj;
+  globalThis.fetch.mockImplementation((url, opcje) => (String(url).includes('/konta_oszczednosci')
+    ? new Promise(ok => { oddaj = () => ok(json([{ id: 'k', zamkniete_od: null }])); })
+    : String(url).includes('/salda_oszczednosci') && opcje.method === 'GET' ? Promise.resolve(json([])) : zwykly(url, opcje)));
+  const zapis = zapiszSalda([{ konto_id: 'k', miesiac: '2026-12-01', saldo: 5, mozliwe: [null] }], 'A');
+  await vi.waitFor(() => expect(oddaj).toBeTypeOf('function'));
+  expect([zapisy.length, trwaInnyZapis()]).toEqual([0, true]);
+  oddaj();
+  await zapis;
+  expect([zapisy.length, trwaInnyZapis()]).toEqual([1, false]);
+});
+
+// Ostatni: tworzy drugiego klienta z tą samą sesją.
 it('klient aplikacji wysyła /logout z keepalive', async () => {
   vi.stubEnv('VITE_SUPABASE_URL', 'https://atrapa.supabase.co');
   vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'atrapa');

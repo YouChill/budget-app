@@ -9,6 +9,7 @@ const czyZapis = (adres, { method = 'GET' } = {}) =>
   method !== 'GET' && method !== 'HEAD' && !ODCZYTY.test(String(adres));
 
 // O transakcjach „Wyloguj” mówi osobno, a zapis logowania niczego nie gubi.
+// Cały zapis, od kliknięcia, zgłaszają same funkcje zapisujące (`jakoZapis`, #321).
 const BEZ_PYTANIA = /\/auth\/v1\/|\/rest\/v1\/transakcje(\?|$)/;
 
 const tokenZadania = (opcje) =>

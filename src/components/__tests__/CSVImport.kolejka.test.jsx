@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
 vi.mock('../../services/api', () => api);
 
 import CSVImport from '../CSVImport';
+import { trwaInnyZapis } from '../../lib/niezapisane';
 import { zrodloMillennium } from '../../lib/csvImport/banki';
 import { rozroznijPowtorzenia, sha256Hex } from '../../lib/odciski';
 import { usunStaryPostepImportu, STARY_KLUCZ_IMPORTU } from '../../lib/staryImport';
@@ -48,6 +49,17 @@ async function importuj(plik, { onSaved = vi.fn(), onOpenKolejka, mapuj } = {}) 
 }
 
 describe('CSVImport → kolejka', () => {
+  it('„Wyloguj” wie o zapisie już w trakcie przygotowań (#321)', async () => {
+    let oddaj;
+    api.getAliasyKontrahentow.mockReturnValue(new Promise(ok => { oddaj = ok; }));
+    await importuj(millennium);
+    expect(trwaInnyZapis()).toBe(true);
+    expect(api.dodajDoKolejki).not.toHaveBeenCalled();
+    oddaj([]);
+    await screen.findByText('Wyciąg w kolejce');
+    expect(trwaInnyZapis()).toBe(false);
+  });
+
   it('Millennium: kolejka_dodaj dostaje pozycje z odciskami jak przed zmianą', async () => {
     const onSaved = vi.fn();
     await importuj(millennium, { onSaved });

@@ -8,6 +8,7 @@ import { LIMIT_HMAC_MS, fetchZLimitem } from '../lib/limitCzasu';
 import { kanonicznyRachunek } from '../lib/odciski';
 import { polaZapisu } from '../lib/zmianyTransakcji';
 import { pobranaOd } from '../lib/chwilaPytania';
+import { jakoZapis } from '../lib/niezapisane';
 import * as pamiecRoku from '../lib/pamiecRoku';
 
 // ═══════════════════════════════════════════
@@ -259,7 +260,7 @@ export async function deleteTransakcja(id, autor) {
   return { success: true };
 }
 
-export async function addTransakcjeBatch(transakcje) {
+export const addTransakcjeBatch = jakoZapis(async (transakcje) => {
   const householdId = await getHouseholdId();
   const records = transakcje.map(t => {
     const rawKwota = typeof t.kwota === 'number' ? t.kwota : parseFloat(t.kwota);
@@ -286,7 +287,7 @@ export async function addTransakcjeBatch(transakcje) {
     handleAuthError(error);
   }
   return { success: true, count: data.length, ids: data.map(d => d.id) };
-}
+});
 
 // ═══════════════════════════════════════════
 // IMPORT Z ODCISKAMI (migracja 014)
@@ -304,7 +305,7 @@ const ODCISKI_CHUNK = 500;
  * Zwraca { success, dodane, pominiete, polaczone, dolaczone, do_weryfikacji, wyniki }.
  * Błąd z kodem brakującej funkcji/tabeli ma ustawione `brakMigracji = true`.
  */
-export async function importujTransakcje(rekordy, autor = biezacyUzytkownik()) {
+export const importujTransakcje = jakoZapis(async (rekordy, autor = biezacyUzytkownik()) => {
   const suma = { dodane: 0, pominiete: 0, polaczone: 0, dolaczone: 0, do_weryfikacji: 0, wyniki: [] };
   for (let i = 0; i < rekordy.length; i += IMPORT_CHUNK) {
     const pozycje = rekordy.slice(i, i + IMPORT_CHUNK).map(pozycjaZRekordu);
@@ -323,7 +324,7 @@ export async function importujTransakcje(rekordy, autor = biezacyUzytkownik()) {
     suma.wyniki.push(...(data.wyniki || []));
   }
   return { success: true, ...suma };
-}
+});
 
 /**
  * Które odciski danego źródła są już w bazie.
@@ -431,7 +432,7 @@ function bladKolejki(error, nazwa) {
  * Zwraca { dodane, pominiete } — pominięte = już w kolejce, zaksięgowane
  * albo wykluczone. Bez migracji: błąd z `brakMigracji = true`, bez fallbacku.
  */
-export async function dodajDoKolejki(pozycje, autor = biezacyUzytkownik()) {
+export const dodajDoKolejki = jakoZapis(async (pozycje, autor = biezacyUzytkownik()) => {
   const suma = { dodane: 0, pominiete: 0 };
   for (let i = 0; i < pozycje.length; i += KOLEJKA_CHUNK) {
     const token = await potwierdzAutora(autor);
@@ -441,7 +442,7 @@ export async function dodajDoKolejki(pozycje, autor = biezacyUzytkownik()) {
     suma.pominiete += data.pominiete || 0;
   }
   return suma;
-}
+});
 
 const KOLEJKA_KOLUMNY = 'id, zrodlo, data, kwota_pelna, opis, osoba, kontrahent, dokument, rachunek_hmac, status';
 
@@ -509,7 +510,7 @@ export async function getLicznikKolejki({ od, do: doDaty } = {}) {
  * Zatwierdzenie pozycji kolejki (RPC kolejka_zatwierdz), partiami po 1000.
  * Zwraca { zatwierdzone, dolaczone, pominiete, polaczone, wyniki }.
  */
-export async function zatwierdzKolejke(pozycje, autor = biezacyUzytkownik()) {
+export const zatwierdzKolejke = jakoZapis(async (pozycje, autor = biezacyUzytkownik()) => {
   const suma = { zatwierdzone: 0, dolaczone: 0, pominiete: 0, polaczone: 0, wyniki: [] };
   for (let i = 0; i < pozycje.length; i += KOLEJKA_CHUNK) {
     const token = await potwierdzAutora(autor);
@@ -520,7 +521,7 @@ export async function zatwierdzKolejke(pozycje, autor = biezacyUzytkownik()) {
     suma.wyniki.push(...(data.wyniki || []));
   }
   return suma;
-}
+});
 
 /**
  * Wykluczenie ('wykluczony') albo przywrócenie ('nowy') operacji kolejki.
@@ -528,7 +529,7 @@ export async function zatwierdzKolejke(pozycje, autor = biezacyUzytkownik()) {
  * po statusie źródłowym pomija wiersze zmienione w międzyczasie na innym
  * urządzeniu. Zwraca liczbę zmienionych wierszy.
  */
-export async function ustawStatusKolejki(ids, status) {
+export const ustawStatusKolejki = jakoZapis(async (ids, status) => {
   if (!['nowy', 'wykluczony'].includes(status)) throw new Error(`Nieobsługiwany status: ${status}`);
   const householdId = await getHouseholdId();
   const zrodlowy = status === 'nowy' ? 'wykluczony' : 'nowy';
@@ -540,7 +541,7 @@ export async function ustawStatusKolejki(ids, status) {
     .select('id');
   if (error) bladKolejki(error, 'transakcje_dowody');
   return data.length;
-}
+});
 
 /** Aliasy kontrahentów gospodarstwa; [] gdy baza nie ma migracji 014. */
 export async function getAliasyKontrahentow() {
@@ -639,7 +640,7 @@ export async function getReguly() {
  * Dodaje regułę. Ta sama fraza (bez względu na wielkość liter) dla tego
  * samego typu już istnieje → { duplikat: true } zamiast błędu.
  */
-export async function addRegula({ keyword, typ, kategoria, podkategoria }, autor) {
+export const addRegula = jakoZapis(async ({ keyword, typ, kategoria, podkategoria }, autor) => {
   const householdId = await getHouseholdId(autor);
   const { data, error } = await db.budzet
     .from('reguly_rozpoznawania')
@@ -657,9 +658,9 @@ export async function addRegula({ keyword, typ, kategoria, podkategoria }, autor
     handleAuthError(error);
   }
   return { regula: data };
-}
+});
 
-export async function deleteRegula(id) {
+export const deleteRegula = jakoZapis(async (id) => {
   const householdId = await getHouseholdId();
   const { error } = await db.budzet
     .from('reguly_rozpoznawania')
@@ -668,7 +669,7 @@ export async function deleteRegula(id) {
     .eq('household_id', householdId);
   if (error) handleAuthError(error);
   return { success: true };
-}
+});
 
 // ═══════════════════════════════════════════
 // KATEGORIE
@@ -742,7 +743,7 @@ export async function seedDefaultKategorie(autor = biezacyUzytkownik()) {
   return { success: true, seeded: rows.length };
 }
 
-export async function addKategoria(typ, kategoria, podkategoria) {
+export const addKategoria = jakoZapis(async (typ, kategoria, podkategoria) => {
   if (!typ || typeof typ !== 'string' || !typ.trim()) throw new Error('Nieprawidłowy typ kategorii');
   if (!kategoria || typeof kategoria !== 'string' || !kategoria.trim()) throw new Error('Nieprawidłowa nazwa kategorii');
   const householdId = await getHouseholdId();
@@ -759,9 +760,9 @@ export async function addKategoria(typ, kategoria, podkategoria) {
     handleAuthError(error);
   }
   return { success: true };
-}
+});
 
-export async function deleteKategoria(typ, kategoria, podkategoria) {
+export const deleteKategoria = jakoZapis(async (typ, kategoria, podkategoria) => {
   const householdId = await getHouseholdId();
   let query = db.budzet
     .from('kategorie')
@@ -779,7 +780,7 @@ export async function deleteKategoria(typ, kategoria, podkategoria) {
     handleAuthError(error);
   }
   return { success: true };
-}
+});
 
 // ═══════════════════════════════════════════
 // OSOBY
@@ -799,7 +800,7 @@ export async function getOsoby() {
   return data.map(o => o.nazwa);
 }
 
-export async function addOsoba(osoba) {
+export const addOsoba = jakoZapis(async (osoba) => {
   const householdId = await getHouseholdId();
   const { error } = await db.budzet
     .from('osoby')
@@ -812,9 +813,9 @@ export async function addOsoba(osoba) {
     handleAuthError(error);
   }
   return { success: true };
-}
+});
 
-export async function deleteOsoba(osoba) {
+export const deleteOsoba = jakoZapis(async (osoba) => {
   const householdId = await getHouseholdId();
   const { error } = await db.budzet
     .from('osoby')
@@ -826,7 +827,7 @@ export async function deleteOsoba(osoba) {
     handleAuthError(error);
   }
   return { success: true };
-}
+});
 
 // ═══════════════════════════════════════════
 // BUDŻETY
@@ -929,7 +930,7 @@ export async function getAllBudgetsForYear(rok) {
   }));
 }
 
-export async function setBudget(budget) {
+export const setBudget = jakoZapis(async (budget) => {
   const householdId = await getHouseholdId();
   const record = {
     household_id: householdId,
@@ -952,9 +953,9 @@ export async function setBudget(budget) {
     handleAuthError(error);
   }
   return { success: true };
-}
+});
 
-export async function deleteBudget(budget) {
+export const deleteBudget = jakoZapis(async (budget) => {
   const householdId = await getHouseholdId();
   let query = db.budzet
     .from('budzety')
@@ -981,7 +982,7 @@ export async function deleteBudget(budget) {
     handleAuthError(error);
   }
   return { success: true };
-}
+});
 
 // ═══════════════════════════════════════════
 // YEARLY SUMMARY FUNCTIONS
