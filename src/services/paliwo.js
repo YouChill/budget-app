@@ -1,5 +1,6 @@
 import { db } from '../lib/supabase';
 import { fetchAll } from '../lib/fetchAll';
+import { jakoZapis } from '../lib/niezapisane';
 import { addTransakcja, deleteTransakcja, getHouseholdId, getOsoby, getUserProfile, handleAuthError, updateTransakcja } from './api';
 
 // Auta i tankowania (#288, #289). Koszty pochodzą z budzet.transakcje, więc nic stąd
@@ -57,13 +58,13 @@ const auta = () => db.pojazdy.from('auta');
 const tankowania = () => db.pojazdy.from('tankowania');
 
 /** Nowe auto pod `id` nadanym przez formularz. */
-export async function dodajAuto(id, auto, autor) {
+export const dodajAuto = jakoZapis(async (id, auto, autor) => {
   const household_id = await getHouseholdId(autor);
   wynik(await auta().upsert({ ...auto, id, household_id }, { onConflict: 'id' }).select('id'));
-}
-export const zmienAuto = (id, zmiany, autor) => zmien(auta, id, zmiany, autor);
+});
+export const zmienAuto = jakoZapis((id, zmiany, autor) => zmien(auta, id, zmiany, autor));
 /** Tylko auto bez tankowań; przy tankowaniach baza odmawia (23503). */
-export const usunAuto = (id, autor) => usun(auta, id, autor);
+export const usunAuto = jakoZapis((id, autor) => usun(auta, id, autor));
 
 /** Ponowiony zapis mógł zastać wydatek z poprzedniej próby, z inną kwotą lub datą. */
 async function zapiszWydatek(wydatek, autor) {
@@ -76,7 +77,7 @@ async function zapiszWydatek(wydatek, autor) {
  * zapisuje się pierwszy, bo tankowanie na niego wskazuje; `czesciowo` w błędzie znaczy, że
  * wydatek już jest. `cofnijWydatek`: id wydatku z poprzedniej próby, z którego zrezygnowano.
  */
-export async function dodajTankowanie(id, pola, { wydatek = null, cofnijWydatek = null } = {}, autor = undefined) {
+export const dodajTankowanie = jakoZapis(async (id, pola, { wydatek = null, cofnijWydatek = null } = {}, autor = undefined) => {
   if (wydatek) await zapiszWydatek(wydatek, autor);
   try {
     const household_id = await getHouseholdId(autor);
@@ -87,10 +88,10 @@ export async function dodajTankowanie(id, pola, { wydatek = null, cofnijWydatek 
     throw wydatek ? Object.assign(err, { czesciowo: true }) : err;
   }
   if (!wydatek && cofnijWydatek) await deleteTransakcja(cofnijWydatek, autor);
-}
-export const zmienTankowanie = (id, zmiany, autor) => zmien(tankowania, id, zmiany, autor);
+});
+export const zmienTankowanie = jakoZapis((id, zmiany, autor) => zmien(tankowania, id, zmiany, autor));
 /** Połączony wydatek zostaje. */
-export const usunTankowanie = (id, autor) => usun(tankowania, id, autor);
+export const usunTankowanie = jakoZapis((id, autor) => usun(tankowania, id, autor));
 
 /**
  * Zmienia samo połączenie, i tylko gdy tankowanie ma jeszcze wydatek `bylo` (null = żadnego).
@@ -106,5 +107,5 @@ async function zmienPolaczenie(id, bylo, bedzie, autor) {
   if (!wpis) throw Object.assign(new Error('Wpis już nie istnieje'), { code: 'BRAK_WPISU' });
   if (wpis.transakcja_id !== bedzie) throw Object.assign(new Error('Połączenie zmieniono obok'), { code: 'ZMIENIONY_OBOK' });
 }
-export const polaczZWydatkiem = (id, wydatekId, autor) => zmienPolaczenie(id, null, wydatekId, autor);
-export const rozlaczWydatek = (id, wydatekId, autor) => zmienPolaczenie(id, wydatekId, null, autor);
+export const polaczZWydatkiem = jakoZapis((id, wydatekId, autor) => zmienPolaczenie(id, null, wydatekId, autor));
+export const rozlaczWydatek = jakoZapis((id, wydatekId, autor) => zmienPolaczenie(id, wydatekId, null, autor));

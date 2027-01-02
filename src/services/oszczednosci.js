@@ -1,5 +1,6 @@
 import { db } from '../lib/supabase';
 import { fetchAll } from '../lib/fetchAll';
+import { jakoZapis } from '../lib/niezapisane';
 import { getHouseholdId, getUserProfile, handleAuthError } from './api';
 
 // Konta oszczędnościowe i salda na koniec miesiąca (#291, #292). To stan kont, więc
@@ -58,7 +59,7 @@ async function wyslijSalda(zmiany, household_id) {
  * Inne saldo w bazie wpisał ktoś obok: leci ZMIENIONY_OBOK i nic się nie zapisuje. Konto usunięte
  * albo zamknięte w międzyczasie daje KONTO_NIEDOSTEPNE, bo widoki takiego salda nie liczą.
  */
-export async function zapiszSalda(zmiany, autor) {
+export const zapiszSalda = jakoZapis(async (zmiany, autor) => {
   const household_id = await getHouseholdId(autor);
   const ids = [...new Set(zmiany.map(z => z.konto_id))];
   const [konta, salda] = await Promise.all([
@@ -74,30 +75,30 @@ export async function zapiszSalda(zmiany, autor) {
   }
   await getHouseholdId(autor); // odczyt trwał, konto mogło się zmienić
   await wyslijSalda(zmiany, household_id);
-}
+});
 
 /**
  * Nowe konto pod `id` nadanym przez formularz, razem z pierwszym saldem: bez niego byłoby
  * niewidoczne w sumach. `salda`: [{ miesiac, saldo }]; `null` usuwa saldo z wcześniejszej próby.
  */
-export async function dodajKonto(id, konto, salda, autor) {
+export const dodajKonto = jakoZapis(async (id, konto, salda, autor) => {
   const household_id = await getHouseholdId(autor);
   wynik(await db.budzet.from('konta_oszczednosci').upsert({ ...konto, id, household_id }, { onConflict: 'id' }).select('id'));
   await poZapisie(async () => {
     await getHouseholdId(autor);
     await wyslijSalda(salda.map(s => ({ ...s, konto_id: id })), household_id);
   });
-}
+});
 
 /** Zmienia podane pola. Konto usunięte na innym urządzeniu nie jest w bazie błędem, więc sprawdzamy sami. */
-export async function zmienKonto(id, zmiany, autor) {
+export const zmienKonto = jakoZapis(async (id, zmiany, autor) => {
   const household_id = await getHouseholdId(autor);
   const zmienione = wynik(await db.budzet.from('konta_oszczednosci').update(zmiany).eq('id', id).eq('household_id', household_id).select('id'));
   if (!zmienione.length) throw odmowa('BRAK_WPISU', 'Konto już nie istnieje');
-}
+});
 
 /** Tylko konto bez sald; przy saldach baza odmawia (23503). */
-export async function usunKonto(id, autor) {
+export const usunKonto = jakoZapis(async (id, autor) => {
   const household_id = await getHouseholdId(autor);
   wynik(await db.budzet.from('konta_oszczednosci').delete().eq('id', id).eq('household_id', household_id).select('id'));
-}
+});

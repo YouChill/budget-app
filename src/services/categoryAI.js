@@ -2,7 +2,7 @@ import { supabase, db } from '../lib/supabase';
 import { getUserProfile, potwierdzAutora } from './api';
 import { biezacyUzytkownik, sprawdzAutora } from '../lib/wlasciciel';
 import { LIMIT_AI_MS, fetchZLimitem } from '../lib/limitCzasu';
-import { naCzasZapisu } from '../lib/niezapisane';
+import { jakoZapis } from '../lib/niezapisane';
 import { logger } from '../utils/logger';
 
 // VITE_AI_ENABLED to tylko flaga (true/false) — klucz OpenAI pozostaje
@@ -47,8 +47,8 @@ async function generateEmbedding(text) {
 /**
  * Zapisuje pojedynczą regułę kategorii z embeddingiem do Supabase.
  */
-export const saveCategoryRule = (description, kategoria, podkategoria, source = 'manual', autor = biezacyUzytkownik()) =>
-  naCzasZapisu(() => zapiszRegule(description, kategoria, podkategoria, source, autor), { zapis: true });
+export const saveCategoryRule = jakoZapis((description, kategoria, podkategoria, source = 'manual', autor = biezacyUzytkownik()) =>
+  zapiszRegule(description, kategoria, podkategoria, source, autor));
 
 async function zapiszRegule(description, kategoria, podkategoria, source, autor) {
   if (!isAIEnabled() || !description?.trim() || !kategoria) return null;
@@ -82,8 +82,8 @@ async function zapiszRegule(description, kategoria, podkategoria, source, autor)
 /**
  * Batch-zapis reguł po imporcie. Pomija nieprzypisane transakcje.
  */
-export const saveCategoryRulesBatch = (transactions, autor = biezacyUzytkownik()) =>
-  naCzasZapisu(() => zapiszReguly(transactions, autor), { zapis: true });
+export const saveCategoryRulesBatch = jakoZapis((transactions, autor = biezacyUzytkownik()) =>
+  zapiszReguly(transactions, autor));
 
 async function zapiszReguly(transactions, autor) {
   if (!isAIEnabled()) return;

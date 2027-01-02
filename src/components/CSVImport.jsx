@@ -4,6 +4,7 @@ import * as api from '../services/api';
 import { useNiezapisane } from '../hooks/useNiezapisane';
 import { biezacyUzytkownik } from '../lib/wlasciciel';
 import { czyLimitCzasu } from '../lib/limitCzasu';
+import { naCzasZapisu } from '../lib/niezapisane';
 import { logger } from '../utils/logger';
 import { wczytajWiersze } from '../lib/csvImport/banki';
 import { przygotujTransakcje } from '../lib/csvImport/przygotowanie';
@@ -91,13 +92,16 @@ export default function CSVImport({ osoby = [], onSaved, onOpenKolejka }) {
     const autor = biezacyUzytkownik(); // przed pierwszym await — wyciąg jest jego
     setIsLoading(true);
     try {
-      const aliasy = await api.getAliasyKontrahentow();
-      const pozycje = await pozycjeKolejki(transakcje, {
-        osoba: selectedOsoba,
-        aliasy,
-        hmacRachunkow: api.hmacRachunkow,
-      });
-      const wynik = await api.dodajDoKolejki(pozycje, autor);
+      // Od kliknięcia: „Wyloguj” ma uprzedzić także w trakcie przygotowań (#321).
+      const wynik = await naCzasZapisu(async () => {
+        const aliasy = await api.getAliasyKontrahentow();
+        const pozycje = await pozycjeKolejki(transakcje, {
+          osoba: selectedOsoba,
+          aliasy,
+          hmacRachunkow: api.hmacRachunkow,
+        });
+        return api.dodajDoKolejki(pozycje, autor);
+      }, { zapis: true });
       setRaport({ ...wynik, bledneDaty: pominiete });
       setCsvData(null);
       setStep(3);

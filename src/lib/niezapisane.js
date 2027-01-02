@@ -37,6 +37,13 @@ export async function naCzasZapisu(zapis, opcje) {
   }
 }
 
+/**
+ * Funkcja zapisująca coś innego niż transakcje: zgłoszona od wywołania do końca, a nie
+ * dopiero od wysłania żądania. Obejmuje czekanie na token, odczyty przed zapisem
+ * i przerwy między partiami (#321).
+ */
+export const jakoZapis = (fn) => (...argumenty) => naCzasZapisu(() => fn(...argumenty), { zapis: true });
+
 export function poZmianieNiezapisanych(fn) {
   sluchacze.add(fn);
   return () => sluchacze.delete(fn);
