@@ -217,6 +217,18 @@ describe('zasiew tylko w pustym gospodarstwie (#237)', () => {
     expect(zapisy).toHaveLength(ile);
   });
 
+  it('drugie urządzenie założyło je w tej samej chwili: to nie błąd (#262)', async () => {
+    policz(0, 0);
+    const zwykly = globalThis.fetch;
+    const odpowiedz = (code) => vi.stubGlobal('fetch', vi.fn(async (url, o) => (o?.method === 'POST'
+      ? new Response(JSON.stringify({ code, message: 'x' }), { status: 409, headers: { 'content-type': 'application/json' } })
+      : zwykly(url, o))));
+    odpowiedz('23505');
+    expect(await api.seedDefaultKategorie()).toEqual({ success: true, seeded: 0 });
+    odpowiedz('23503');
+    await expect(api.seedDefaultKategorie()).rejects.toMatchObject({ code: '23503' });
+  });
+
   it.each([[null, 0], [0, null], ['*', 0], [0, '*'], [500, 0], [0, 500]])('nieznana liczba to nie zero (kategorie: %s, transakcje: %s)', async (...ile) => {
     policz(...ile);
     await expect(api.seedDefaultKategorie()).rejects.toBeDefined();

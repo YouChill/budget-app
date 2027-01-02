@@ -38,13 +38,12 @@ export default function CategoriesTab({ kategorie, transakcje, onKategorieChange
       return;
     }
     
+    const juzIstnieje = podkat
+      ? `Podkategoria "${podkat}" już istnieje w "${nazwa}"`
+      : `Kategoria "${nazwa}" już istnieje dla typu ${newKatTyp}`;
     const istniejaceKategorie = kategorie[newKatTyp] || {};
-    if (!podkat && istniejaceKategorie[nazwa]) {
-      showError(`Kategoria "${nazwa}" już istnieje dla typu ${newKatTyp}`);
-      return;
-    }
-    if (podkat && istniejaceKategorie[nazwa] && istniejaceKategorie[nazwa].includes(podkat)) {
-      showError(`Podkategoria "${podkat}" już istnieje w "${nazwa}"`);
+    if (podkat ? istniejaceKategorie[nazwa]?.includes(podkat) : istniejaceKategorie[nazwa]) {
+      showError(juzIstnieje);
       return;
     }
     
@@ -68,7 +67,8 @@ export default function CategoriesTab({ kategorie, transakcje, onKategorieChange
         showError(result.error || 'Nie udało się dodać kategorii');
       }
     } catch (err) {
-      showError('Błąd połączenia z serwerem');
+      // 23505: dodało ją przed chwilą inne urządzenie (#262).
+      showError(err.code === '23505' ? juzIstnieje : 'Błąd połączenia z serwerem');
       logger.error('App', err);
     } finally {
       setIsProcessing(false);

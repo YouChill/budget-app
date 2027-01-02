@@ -61,6 +61,15 @@ describe('SettingsPanel', () => {
     expect(await screen.findByText('Dodano kategorię "Zdrowie"')).toBeInTheDocument();
   });
 
+  it('kategorię dodało przed chwilą inne urządzenie: mówi, że już istnieje (#262)', async () => {
+    api.addKategoria.mockRejectedValue(Object.assign(new Error('duplicate key'), { code: '23505' }));
+    const user = userEvent.setup();
+    renderPanel();
+    await user.type(screen.getByPlaceholderText('Nazwa kategorii (np. Jedzenie)'), 'Zdrowie');
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj' })[0]);
+    expect(await screen.findByText('Kategoria "Zdrowie" już istnieje dla typu Wydatek')).toBeInTheDocument();
+  });
+
   it('usunięcie kategorii w użyciu: ostrzeżenie z liczbą transakcji, po potwierdzeniu API', async () => {
     api.deleteKategoria.mockResolvedValue({ success: true });
     const user = userEvent.setup();

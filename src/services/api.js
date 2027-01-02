@@ -731,6 +731,9 @@ export async function seedDefaultKategorie(autor = biezacyUzytkownik()) {
   const token = await potwierdzAutora(autor);
   const { error } = await zTokenem(db.budzet.from('kategorie').insert(rows), token);
 
+  // Drugie urządzenie założyło je w tej samej chwili (#262). Zapis jest jeden,
+  // więc z naszego nic nie zostało.
+  if (error?.code === '23505') return { success: true, seeded: 0 };
   if (error) {
     handleAuthError(error);
   }
