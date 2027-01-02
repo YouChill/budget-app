@@ -36,7 +36,7 @@ it('okno otwarte w trakcie cofania poprzedniego: zostaje otwarte i ma własny wp
   const posprzataj = otworzWpisModala(zamknij);
   await spokoj();
   expect(zamknij).not.toHaveBeenCalled();
-  expect(window.history.state).toMatchObject({ modal: 1, idx: 6 });
+  expect(window.history.state).toMatchObject({ modal: true, idx: 6 });
 
   window.history.back();
   await spokoj();
@@ -71,6 +71,50 @@ it('widok otwarty znad okna: następne okno cofa tylko swój wpis', async () => 
   zamknijDol();
   await spokoj();
   expect(idx()).toBe(7);
+});
+
+it('„wstecz" w oknie otwartym po przejściu routera zamyka tylko to okno', async () => {
+  const dolne = vi.fn();
+  const gorne = vi.fn();
+  const zamknijDol = otworzWpisModala(dolne);
+  window.history.pushState({ idx: 7 }, '');
+  const zamknijGore = otworzWpisModala(gorne);
+  window.history.back();
+  await spokoj();
+  expect(gorne).toHaveBeenCalledTimes(1);
+  expect(dolne).not.toHaveBeenCalled();
+  zamknijGore();
+  zamknijDol();
+  await spokoj();
+  expect(idx()).toBe(7);
+});
+
+it('router podmienił wpis okna (`replace`): po zamknięciu nie zostaje nadmiarowy', async () => {
+  const zamknij = otworzWpisModala(() => {});
+  window.history.replaceState({ idx: 6 }, '', '/inny');
+  zamknij();
+  await spokoj();
+  expect(idx()).toBe(5);
+});
+
+it('cofnięcie przepadło: po limicie następne okno dostaje swój wpis', async () => {
+  const go = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  let posprzataj;
+  try {
+    otworzWpisModala(() => {})();
+    await Promise.resolve();
+    expect(go).toHaveBeenCalledTimes(1);
+    posprzataj = otworzWpisModala(() => {});
+    expect(idx()).toBe(6);
+    vi.advanceTimersByTime(500);
+    expect(idx()).toBe(7);
+  } finally {
+    vi.useRealTimers();
+    go.mockRestore();
+  }
+  posprzataj();
+  await spokoj();
 });
 
 it('losowe otwieranie i zamykanie: w historii jest dokładnie tyle wpisów, ile okien', async () => {

@@ -4,29 +4,24 @@
 // widzi cofnięcie modala jako przejście na tę samą stronę.
 
 // O tym, co zamknąć, decyduje położenie w historii, a nie liczenie zdarzeń:
-// wpisy modali są zamienne, więc wystarczy porównać, ile ich jest pod nami,
-// z liczbą otwartych modali. Liczniki gubiły się przy szybkim otwieraniu
+// wpisy modali są zamienne, więc wystarczy porównać, ile ich zostało, z liczbą
+// otwartych modali. Liczniki gubiły się przy szybkim otwieraniu
 // i zamykaniu (#234).
 
 // Otwarte modale, od dołu. `wstecz`: „wstecz" zabrało już wpis modala, więc nie
 // dostaje nowego, nawet jeśli sam się jeszcze nie zamknął.
 const stos = [];
-// Numer (idx) wpisu, na którym otwarto pierwszy modal.
-let baza = null;
-// Ile wpisów modali ma być w historii po zakończeniu trwającego cofania.
-let wpisy = 0;
+// Numery (idx) wpisów modali, które mają być w historii po zakończeniu
+// trwającego cofania. Numer, a nie znacznik w stanie: router przy `replace`
+// zastępuje cały stan, a przy `push` dokłada własny wpis nad modalem.
+let wpisy = [];
 // Nasze cofnięcie trwa (go() jest asynchroniczne). Do jego końca nie dokładamy
 // wpisów, bo cofnęłoby nowy zamiast starego.
 let cofanie = null;
 
 const LIMIT_MS = 500;
 
-// Ile wpisów modali zostało pod nami. Wpis modala niesie swój numer; wpis bez
-// numeru powyżej bazy to widok otwarty przez router znad modala — nic nie zabrano.
-function zostalo() {
-  const stan = window.history.state;
-  return (stan?.idx ?? 0) <= baza ? 0 : stan.modal ?? wpisy;
-}
+const tutaj = () => window.history.state?.idx ?? 0;
 
 function koniecCofania() {
   clearTimeout(cofanie);
@@ -35,28 +30,25 @@ function koniecCofania() {
 
 // Doprowadza historię do stanu „jeden wpis na otwarty modal".
 function uzgodnij() {
-  if (cofanie !== null || baza === null) return;
+  if (cofanie !== null) return;
   const potrzebne = stos.filter(m => !m.wstecz).length;
-  while (wpisy < potrzebne) {
-    const idx = (window.history.state?.idx ?? 0) + 1;
-    wpisy++;
-    window.history.pushState({ ...window.history.state, idx, modal: wpisy }, '');
+  while (wpisy.length < potrzebne) {
+    const idx = tutaj() + 1;
+    window.history.pushState({ ...window.history.state, idx, modal: true }, '');
+    wpisy.push(idx);
   }
-  if (wpisy > potrzebne) {
-    wpisy = potrzebne;
-    // Poza wpisem modala nie cofamy. Skok o kilka wpisów mógł go już opuścić,
-    // zanim modal się o tym dowiedział, i cofnięcie zmieniłoby cel tego skoku
-    // (#204); tak samo router mógł przejść do innego widoku.
-    const nadmiar = (window.history.state?.modal ?? 0) - potrzebne;
-    if (nadmiar > 0) {
-      // Bezpiecznik: gdyby popstate nie nadszedł, następne okna mają działać.
-      cofanie = setTimeout(() => { cofanie = null; uzgodnij(); }, LIMIT_MS);
-      window.history.go(-nadmiar);
-      return;
-    }
+  // Cofamy tylko wpisy, na których stoimy. Skok o kilka wpisów mógł już opuścić
+  // wpis modala, zanim modal się o tym dowiedział, i cofnięcie zmieniłoby cel
+  // tego skoku (#204); tak samo router mógł przejść do innego widoku.
+  let doCofniecia = 0;
+  while (wpisy.length > potrzebne) {
+    if (wpisy.pop() === tutaj() - doCofniecia) doCofniecia++;
   }
-  if (stos.length === 0) {
-    baza = null;
+  if (doCofniecia > 0) {
+    // Bezpiecznik: gdyby popstate nie nadszedł, następne okna mają działać.
+    cofanie = setTimeout(() => { cofanie = null; uzgodnij(); }, LIMIT_MS);
+    window.history.go(-doCofniecia);
+  } else if (stos.length === 0) {
     window.removeEventListener('popstate', onPopState);
   }
 }
@@ -64,8 +56,9 @@ function uzgodnij() {
 function onPopState() {
   koniecCofania();
   // Mniej wpisów, niż sami zostawiliśmy: resztę zabrał użytkownik.
-  const zabrane = Math.max(0, wpisy - zostalo());
-  wpisy -= zabrane;
+  const zostalo = wpisy.filter(idx => idx <= tutaj());
+  const zabrane = wpisy.length - zostalo.length;
+  wpisy = zostalo;
   const doZamkniecia = zabrane > 0 ? stos.filter(m => !m.wstecz).slice(-zabrane) : [];
   doZamkniecia.reverse().forEach(m => { m.wstecz = true; m.zamknij(); });
   uzgodnij();
@@ -96,11 +89,7 @@ function poPopstate() {
 
 /** Odkłada wpis modala; zwraca funkcję sprzątającą przy odmontowaniu. */
 export function otworzWpisModala(zamknij) {
-  if (baza === null) {
-    baza = window.history.state?.idx ?? 0;
-    wpisy = 0;
-    window.addEventListener('popstate', onPopState);
-  }
+  window.addEventListener('popstate', onPopState); // ponowne dodanie nic nie zmienia
   const modal = { zamknij, wstecz: false };
   stos.push(modal);
   uzgodnij();

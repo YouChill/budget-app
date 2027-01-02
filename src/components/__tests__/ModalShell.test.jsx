@@ -102,7 +102,7 @@ describe('ModalShell', () => {
     );
     await spokoj();
     expect(onClose).not.toHaveBeenCalled();
-    expect(window.history.state).toMatchObject({ modal: 1, idx: 8 });
+    expect(window.history.state).toMatchObject({ modal: true, idx: 8 });
     window.history.back();
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(window.history.state).toEqual({ idx: 7 });
@@ -115,7 +115,7 @@ describe('ModalShell — zmiana widoku z wnętrza modala', () => {
     const { unmount } = render(
       <ModalShell onClose={onClose} ariaLabel="Menu"><button>OK</button></ModalShell>
     );
-    expect(window.history.state).toMatchObject({ modal: 1, idx: 4 });
+    expect(window.history.state).toMatchObject({ modal: true, idx: 4 });
 
     const stanPrzyPrzejsciu = vi.fn();
     poZamknieciuModali(() => stanPrzyPrzejsciu(window.history.state));
@@ -184,7 +184,7 @@ describe('ConfirmDialog', () => {
         new MutationObserver((_, o) => { o.disconnect(); ok(window.history.state?.modal); }).observe(div, { childList: true });
       });
       root.render(<ModalShell onClose={onClose} ariaLabel="Dialog"><button>OK</button></ModalShell>);
-      expect(await wpisPrzyPokazaniu).toBe(1);
+      expect(await wpisPrzyPokazaniu).toBe(true);
     } finally {
       root.unmount();
       div.remove();
