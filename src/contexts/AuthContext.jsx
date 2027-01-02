@@ -37,6 +37,25 @@ function wyczyscDaneKarty() {
   clearProfileCache();
 }
 
+// Czyje hasło jest właśnie zmieniane z linku. Przeładowanie karty (#230) gubi stan
+// i adres, a formularz ma do niej wrócić (#241).
+const ZMIANA_HASLA = 'budzet_zmiana_hasla';
+function zapamietajZmianeHasla(id) {
+  try {
+    if (id) sessionStorage.setItem(ZMIANA_HASLA, id);
+    else sessionStorage.removeItem(ZMIANA_HASLA);
+  } catch {
+    // bez sessionStorage formularz zostaje tylko do przeładowania
+  }
+}
+function czyZmieniaHaslo(id) {
+  try {
+    return sessionStorage.getItem(ZMIANA_HASLA) === id;
+  } catch {
+    return false;
+  }
+}
+
 function normalizeUser(supabaseUser) {
   if (!supabaseUser) return null;
   const meta = supabaseUser.user_metadata || {};
@@ -49,6 +68,7 @@ function normalizeUser(supabaseUser) {
 
 export function AuthProvider({ children }) {
   const [session, ustawSesje] = useState(null);
+  const [isRecoveringPassword, setIsRecoveringPassword] = useState(false);
   // Zapisy w toku muszą wiedzieć o zmianie konta od razu, nie po renderze.
   // Inna osoba niż poprzednio w tej karcie (także po zalogowaniu w innej):
   // przeładowujemy stronę (#230). To przerywa cały kod poprzedniej sesji,
@@ -68,6 +88,7 @@ export function AuthProvider({ children }) {
     if (id) {
       ostatniRef.current = id;
       usunCudzeSlowniki(id);
+      if (czyZmieniaHaslo(id)) setIsRecoveringPassword(true);
     }
     ustawBezTokenu(Boolean(id) && bezTokenu);
     ustawBiezacego(id, bezTokenu ? null : nowa?.access_token ?? null);
@@ -82,7 +103,6 @@ export function AuthProvider({ children }) {
   const [error, setError] = useState(null);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [infoMessage, setInfoMessage] = useState(null);
-  const [isRecoveringPassword, setIsRecoveringPassword] = useState(false);
 
   useEffect(() => {
     // Supabase puts the recovery token in the URL hash; detect it before the
@@ -124,6 +144,7 @@ export function AuthProvider({ children }) {
     const { data: sub } = supabase.auth.onAuthStateChange((event, newSession) => {
       przyjmij(newSession);
       if (event === 'PASSWORD_RECOVERY') {
+        zapamietajZmianeHasla(newSession?.user?.id); // po przyjmij(): zmiana osoby czyści sessionStorage
         setIsRecoveringPassword(true);
         setError(null);
         setSessionExpired(false);
@@ -136,6 +157,7 @@ export function AuthProvider({ children }) {
         setIsRecoveringPassword(false);
       } else if (event === 'USER_UPDATED') {
         // PASSWORD_RECOVERY dociera do wszystkich kart, a hasło ustawia jedna.
+        zapamietajZmianeHasla(null);
         setIsRecoveringPassword(false);
       }
     });
@@ -204,6 +226,7 @@ export function AuthProvider({ children }) {
       setError(translateAuthError(err, 'Nie udało się zmienić hasła. Spróbuj ponownie.'));
       return false;
     }
+    zapamietajZmianeHasla(null);
     setIsRecoveringPassword(false);
     if (typeof window !== 'undefined' && window.location.hash) {
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);

@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { fetchSupabase } from './fetchSupabase';
-import { przygotujStart } from './odswiezanieTokenu';
+import { przygotujStart, usunBladZLinku } from './odswiezanieTokenu';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -14,6 +14,7 @@ if (!supabaseUrl || !supabaseAnonKey) {
   );
 }
 
+usunBladZLinku();
 // Jeden klient = jedna sesja auth. Domyślny schemat (public) to tylko część
 // wspólna: `profiles` i `households`.
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {

@@ -129,6 +129,37 @@ describe('otwarcie', () => {
   });
 });
 
+describe('link z błędem w adresie (#272)', () => {
+  const BLAD = 'error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid';
+
+  it.each([['fragment', `/prad?rok=2026#${BLAD}`], ['zapytanie', `/prad?rok=2026&${BLAD}`]])(
+    'bez sieci, %s: od razu zapisana osoba, a adres zostaje bez błędu', async (_, adres) => {
+      window.history.replaceState({ idx: 3 }, '', adres);
+      onLine = false;
+      await start();
+      widac('A offline');
+      await minie(60_000);
+      widac('A offline');
+      expect(window.location.pathname + window.location.search + window.location.hash).toBe('/prad?rok=2026');
+      expect(window.history.state).toEqual({ idx: 3 });
+    });
+
+  it('bez zapisanej sesji: logowanie, bez formularza nowego hasła', async () => {
+    window.history.replaceState(null, '', `/#${BLAD}&type=recovery`);
+    localStorage.clear();
+    await start();
+    await minie(10);
+    widac('logowanie');
+    expect(auth.isRecoveringPassword).toBe(false);
+  });
+
+  it('inny fragment adresu zostaje', async () => {
+    window.history.replaceState(null, '', '/prad#errorbar');
+    await start();
+    expect(window.location.hash).toBe('#errorbar');
+  });
+});
+
 describe('bez tokenu nic nie wychodzi', () => {
   it('odczyt i zapis kończą się od razu, bez żądania', async () => {
     onLine = false;

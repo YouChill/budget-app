@@ -103,6 +103,42 @@ it('bieżący token idzie za odświeżeniem i wylogowaniem (#222)', async () => 
   expect(biezacyToken()).toBeNull();
 });
 
+describe('link do zmiany hasła otwarty w drugiej karcie (#241)', () => {
+  // Przeładowanie: nowa strona, ale sessionStorage karty zostaje.
+  const poPrzeladowaniu = async (osoba) => {
+    cleanup();
+    render(<AuthProvider><Sonda onAuth={(s) => { auth = s; }} /></AuthProvider>);
+    await screen.findByText(osoba);
+  };
+
+  it('karta innej osoby po przeładowaniu też pokazuje formularz, do ustawienia hasła', async () => {
+    await zdarzenie('PASSWORD_RECOVERY', sesja('B'));
+    expect(przeladowan()).toBe(1);
+    await poPrzeladowaniu('B');
+    expect(auth.isRecoveringPassword).toBe(true);
+
+    await zdarzenie('USER_UPDATED', sesja('B')); // hasło ustawiła druga karta
+    expect(auth.isRecoveringPassword).toBe(false);
+    await poPrzeladowaniu('B');
+    expect(auth.isRecoveringPassword).toBe(false);
+  });
+
+  it('hasło ustawione w tej karcie: formularz nie wraca', async () => {
+    await zdarzenie('PASSWORD_RECOVERY', sesja('A'));
+    await act(() => auth.updatePassword('nowe-haslo'));
+    localStorage.setItem(KLUCZ, JSON.stringify(sesja('A'))); // atrapa /user nie oddaje osoby
+    await poPrzeladowaniu('A');
+    expect(auth.isRecoveringPassword).toBe(false);
+  });
+
+  it('rezygnacja: po zalogowaniu formularz nie wraca', async () => {
+    await zdarzenie('PASSWORD_RECOVERY', sesja('A'));
+    await act(() => auth.cancelPasswordRecovery());
+    await zdarzenie('SIGNED_IN', sesja('A'));
+    expect(auth.isRecoveringPassword).toBe(false);
+  });
+});
+
 describe('kategorie i osoby zapamiętane na urządzeniu (#237)', () => {
   const LISTY = { kategorie: { Wydatek: { Dom: [] } }, osoby: ['Ala'] };
   const naUrzadzeniu = () => localStorage.getItem('budzet_slowniki');
