@@ -638,6 +638,27 @@ describe('formularz wpisu', () => {
     expect(baza.wiersze.faktury).toEqual([{ ...FAKTURA, okres_od: '2026-11-03', okres_do: '2026-12-05' }]);
   });
 
+  it('dziennik i taryfy też pokazują zapisane wartości bez odświeżenia (#269)', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let okno = await otworz('prad-dziennik', EDYTUJ);
+    wpisz(okno, 'Od kiedy', '2026-01-22T09:30');
+    baza.blad = 'x';
+    await zapisz(okno);
+    await screen.findByText('Zmiany zapisane');
+    const wpis = (await screen.findByText(/22.01.2026, 09:30/)).closest('li');
+    expect(wpis).not.toHaveTextContent('Ogrzewanie'); // efekt liczono dla starej daty
+    await userEvent.click(within(wpis).getByRole('button', { name: EDYTUJ }));
+    expect(screen.getByLabelText('Od kiedy')).toHaveValue('2026-01-22T09:30');
+    cleanup();
+
+    baza.blad = null;
+    okno = await otworz('prad-taryfy', /^Edytuj: PRZYKŁAD od 01.01.2025/);
+    wpisz(okno, /^Uwagi/, 'Nowa uwaga');
+    baza.blad = 'x';
+    await zapisz(okno);
+    expect(await screen.findByText('Nowa uwaga')).toBeInTheDocument();
+  });
+
   const nowaFaktura = async () => {
     baza.wiersze.faktury = [];
     const okno = await otworz('prad-taryfy', 'Dodaj fakturę');

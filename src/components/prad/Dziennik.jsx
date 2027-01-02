@@ -78,6 +78,9 @@ function Wpis({ z, onEdytuj }) {
 const NOWY = () => ({ od: czasWarszawski(Date.now()), kategoria: 'krzywa' });
 const doFormularza = (z) => ({ ...z, od: czasWarszawski(z.od), do: z.do && czasWarszawski(z.do) });
 
+// Efekt policzono dla poprzedniej daty; nowy przyjdzie z odświeżoną listą.
+const bezEfektu = ({ id, zmiany }) => ({ id, zmiany: 'od' in zmiany ? { ...zmiany, efekt: null } : zmiany });
+
 export default function Dziennik() {
   const zapytanie = useDanePradu('dziennik', api.getZmiany);
   const [edytowany, setEdytowany] = useState(null); // {} = nowy wpis
@@ -94,7 +97,7 @@ export default function Dziennik() {
           {edytowany && (
             <FormularzWpisu tabela="zmiany" tytul={edytowany.id ? 'Zmiana ustawień' : 'Nowa zmiana ustawień'} id={edytowany.id}
               poczatkowe={edytowany.id ? doFormularza(edytowany) : NOWY()} pola={POLA} sprawdz={sprawdz} doBazy={doBazy} bledy={BLEDY}
-              onZamknij={() => setEdytowany(null)} onZmiana={(z) => (z ? zapytanie.popraw(lista => zPoprawka(lista, z)) : zapytanie.refresh())} fokusPoUsunieciu={dodajRef} />
+              onZamknij={() => setEdytowany(null)} onZmiana={(z) => (z ? zapytanie.popraw(lista => zPoprawka(lista, bezEfektu(z))) : zapytanie.refresh())} fokusPoUsunieciu={dodajRef} />
           )}
         </>
       )}
