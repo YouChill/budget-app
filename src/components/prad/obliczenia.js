@@ -296,3 +296,6 @@ export function liczbaZPola(tekst, { cena = false } = {}) {
   if (czysty === '') return null;
   return /^-?\d+(\.\d+)?$/.test(czysty) ? Number(czysty) : NaN;
 }
+
+/** Lista wpisów z naniesioną zapisaną zmianą: `{ id, zmiany }` z FormularzWpisu (#269). */
+export const zPoprawka = (wpisy, { id, zmiany }) => wpisy.map(w => (w.id === id ? { ...w, ...zmiany } : w));

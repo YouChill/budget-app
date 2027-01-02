@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import * as api from '../../services/energia';
 import Button from '../Button';
 import FormularzWpisu, { PrzyciskEdycji } from './FormularzWpisu';
-import { okresyFaktur, rachunkiBezOkresu } from './obliczenia';
+import { okresyFaktur, rachunkiBezOkresu, zPoprawka } from './obliczenia';
 import { dataPl, kwh, kwota, liczba, okresPl } from './format';
 import { useDanePradu } from './useDanePradu';
 import { Karta, Stan } from './wspolne';
@@ -155,7 +155,10 @@ export default function Taryfy() {
           {edycja && (
             <FormularzWpisu {...edycja.rodzaj} tytul={edycja.wpis.id ? edycja.rodzaj.nazwa.edycja : edycja.rodzaj.nazwa.nowy} id={edycja.wpis.id}
               poczatkowe={edycja.wpis.id ? edycja.wpis : edycja.rodzaj.nowy()}
-              onZamknij={() => setEdycja(null)} onZmiana={zapytanie.refresh} fokusPoUsunieciu={edycja.rodzaj === FAKTURA ? fakturyRef : taryfyRef} />
+              onZamknij={() => setEdycja(null)} onZmiana={(z) => (z
+                ? zapytanie.popraw(dane => ({ ...dane, [edycja.rodzaj.tabela]: zPoprawka(dane[edycja.rodzaj.tabela], z) }))
+                : zapytanie.refresh())}
+              fokusPoUsunieciu={edycja.rodzaj === FAKTURA ? fakturyRef : taryfyRef} />
           )}
         </>
       )}

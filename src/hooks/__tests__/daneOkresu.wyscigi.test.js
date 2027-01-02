@@ -56,6 +56,28 @@ describe('useDaneOkresu', () => {
     expect(result.current).toMatchObject({ dane: 'b', isLoading: false, blad: false });
   });
 
+  it('popraw: widać zmianę od razu, starsza odpowiedź jej nie cofa, a nowsza wchodzi (#269)', async () => {
+    const { result } = uruchom();
+    await oddaj('A', ['stare']);
+    act(() => { result.current.refresh(); }); // pytanie sprzed zapisu
+    act(() => { result.current.popraw(dane => [...dane, 'zapisane']); });
+    expect(result.current).toMatchObject({ dane: ['stare', 'zapisane'], isLoading: true });
+    expect(zapytania.klucze()).toEqual(['A', 'A']);
+    await oddaj('A', ['stare']);
+    expect(result.current.dane).toEqual(['stare', 'zapisane']);
+    await oddaj('A', ['z serwera']);
+    expect(result.current).toMatchObject({ dane: ['z serwera'], isLoading: false });
+  });
+
+  it('popraw po zmianie okresu nie rusza danych poprzedniego', async () => {
+    const { result, rerender } = uruchom();
+    await oddaj('A', ['a']);
+    rerender('B');
+    act(() => { result.current.popraw(dane => [...dane, 'b']); });
+    rerender('A');
+    expect(result.current.dane).toEqual(['a']);
+  });
+
   it('błąd B zostaje, gdy potem przyjdzie odpowiedź albo błąd A', async () => {
     for (const spozniona of [() => oddaj('A', 'a'), () => odrzuc('A')]) {
       const { result, rerender, unmount } = uruchom();

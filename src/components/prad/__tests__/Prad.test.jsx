@@ -5,10 +5,10 @@ import { MemoryRouter } from 'react-router';
 import { DZIS, modelZwrotu, odpowiedziBazy } from '../../../test/atrapaEnergii';
 
 // Prawdziwy serwis i widoki, atrapa dopiero w miejscu klienta Supabase.
-const baza = vi.hoisted(() => ({ wiersze: {}, blad: null, bladZapisu: null, zgubOdpowiedz: false, zapisy: [], wstrzymaj: null }));
+const baza = vi.hoisted(() => ({ wiersze: {}, blad: null, bladZapisu: null, zgubOdpowiedz: false, zapisy: [], wstrzymaj: null, odczyt: null }));
 vi.mock('../../../lib/supabase', async () => {
   const { mockSupabase } = await import('../../../test/mocks/supabase');
-  const odpowiedz = async (nazwa, id) => (baza.blad
+  const odpowiedz = async (nazwa, id) => (await baza.odczyt, baza.blad
     ? { data: null, error: { message: baza.blad } }
     : { data: (baza.wiersze[nazwa] ?? []).filter(w => typeof id !== 'string' || w.id === id), error: null, count: baza.wiersze[nazwa]?.length ?? 0 });
   const zapiszDoBazy = async (nazwa, zapis, warunki) => {
@@ -62,6 +62,7 @@ beforeEach(() => {
   baza.blad = null;
   baza.bladZapisu = null;
   baza.wstrzymaj = null;
+  baza.odczyt = null;
   baza.zgubOdpowiedz = false;
   baza.zapisy = [];
   vi.useFakeTimers({ now: new Date(`${DZIS}T12:00:00Z`), toFake: ['Date'] });
@@ -521,7 +522,7 @@ describe('formularz wpisu', () => {
 
   it.each([
     ['23514', /^Baza odrzuciła te wartości/], ['22008', /^Baza odrzuciła te wartości/], [undefined, /Sprawdź połączenie/],
-    ['23505', /Jest już dokument bez numeru z tą datą i okresem/],
+    ['23505', /Jest już dokument bez numeru z tą datą i okresem/], ['42501', /^Nie udało się zapisać\. /],
   ])('błąd zapisu %s ma właściwy komunikat', async (kod, tresc) => {
     blad(kod);
     const okno = await otworz('prad-taryfy', 'Dodaj fakturę');
@@ -614,6 +615,48 @@ describe('formularz wpisu', () => {
     await zapisz(okno);
     expect(await screen.findByText(new RegExp(komunikat))).toBeInTheDocument();
     expect(baza.wiersze.faktury[0].okres_do).toBe(okresOd && '2026-11-29');
+  });
+
+  // Lista po zapisie jeszcze się nie odświeżyła albo już się nie odświeży (#269).
+  it.each([['trwa', { wisi: true }], ['nie powiodło się', { blad: 'x' }]])('ponowne otwarcie, gdy odświeżanie listy %s: widać zapisane wartości i można je zmienić', async (_, { wisi, blad: bladOdczytu }) => {
+    baza.wiersze.faktury = [FAKTURA];
+    const okno = await otworz('prad-taryfy', 'Edytuj: Faktura N1');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    wpisz(okno, /^Okres do/, '2026-12-05');
+    baza.blad = bladOdczytu;
+    if (wisi) baza.odczyt = new Promise(() => {});
+    await zapisz(okno);
+    await screen.findByText('Zmiany zapisane');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole('button', { name: 'Edytuj: Faktura N1' }));
+    const drugie = within(screen.getByRole('dialog'));
+    expect(drugie.getByLabelText(/^Okres do/)).toHaveValue('2026-12-05');
+    wpisz(drugie, /^Okres od/, '2026-11-03');
+    await zapisz(drugie);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(baza.wiersze.faktury).toEqual([{ ...FAKTURA, okres_od: '2026-11-03', okres_do: '2026-12-05' }]);
+  });
+
+  it('dziennik i taryfy też pokazują zapisane wartości bez odświeżenia (#269)', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let okno = await otworz('prad-dziennik', EDYTUJ);
+    wpisz(okno, 'Od kiedy', '2026-01-22T09:30');
+    baza.blad = 'x';
+    await zapisz(okno);
+    await screen.findByText('Zmiany zapisane');
+    const wpis = (await screen.findByText(/22.01.2026, 09:30/)).closest('li');
+    expect(wpis).not.toHaveTextContent('Ogrzewanie'); // efekt liczono dla starej daty
+    await userEvent.click(within(wpis).getByRole('button', { name: EDYTUJ }));
+    expect(screen.getByLabelText('Od kiedy')).toHaveValue('2026-01-22T09:30');
+    cleanup();
+
+    baza.blad = null;
+    okno = await otworz('prad-taryfy', /^Edytuj: PRZYKŁAD od 01.01.2025/);
+    wpisz(okno, /^Uwagi/, 'Nowa uwaga');
+    baza.blad = 'x';
+    await zapisz(okno);
+    expect(await screen.findByText('Nowa uwaga')).toBeInTheDocument();
   });
 
   const nowaFaktura = async () => {

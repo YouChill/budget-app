@@ -8,6 +8,8 @@ import { useZmianaDanych } from './useZmianaDanych';
  *  - wynik jest zapisany razem z kluczem okresu, więc `dane` nigdy nie należą
  *    do innego okresu niż wybrany (undefined = jeszcze ich nie ma);
  *  - odpowiedź starsza niż już pokazana jest pomijana;
+ *  - `popraw(zmien)` nanosi na pokazane dane to, co właśnie zapisano, i pobiera
+ *    od nowa; odpowiedzi na wcześniejsze pytania już tej zmiany nie cofną (#269);
  *  - `refresh` ma stałą tożsamość i zawsze pobiera okres wybrany teraz, także
  *    wywołany z akcji rozpoczętej przed zmianą okresu.
  * `ostatnie` to ostatnia odpowiedź bez względu na okres. Bez sieci od razu
@@ -50,6 +52,11 @@ export function useDaneOkresu({ klucz, pobierz, onError, enabled = true, tabele,
     }
   }, []);
   const refresh = useCallback(() => pobierzTeraz(false), [pobierzTeraz]);
+  const popraw = useCallback((zmien) => {
+    pokazanyRef.current = nrRef.current + 1; // numer, który zaraz dostanie refresh
+    setWynik(w => (w && w.klucz === biezaceRef.current.klucz ? { ...w, dane: zmien(w.dane) } : w));
+    return refresh();
+  }, [refresh]);
   useZmianaDanych(enabled ? tabele : null, () => pobierzTeraz(true));
 
   useEffect(() => {
@@ -70,5 +77,6 @@ export function useDaneOkresu({ klucz, pobierz, onError, enabled = true, tabele,
     // Okres pokazano z pamięci, zanim odpowiedział serwer.
     bylZPamieci: saDane && !!wynik.bylZPamieci,
     refresh,
+    popraw,
   };
 }
