@@ -32,6 +32,7 @@ export default function CategoriesTab({ kategorie, transakcje, onKategorieChange
   };
 
   const handleAddKategoria = async () => {
+    if (isProcessing) return; // Enter działa mimo zablokowanego przycisku
     const nazwa = newKatNazwa.trim();
     const podkat = newPodkatNazwa.trim();
     

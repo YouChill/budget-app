@@ -95,6 +95,18 @@ describe('tekst zmieniony w trakcie zapisu zostaje, a niezmieniony znika (#280)'
       expect(pola.map(p => p.value)).toEqual(wynik);
     });
 
+  it('Osoby: Enter w trakcie zapisu nie dodaje drugiej osoby, więc żadna nie znika z listy', async () => {
+    const user = userEvent.setup();
+    const zwolnij = wstrzymaj(api.addOsoba);
+    ustawienia();
+    await user.click(screen.getByRole('button', { name: 'Osoby' }));
+    const pole = screen.getByPlaceholderText(/Imię/);
+    await user.type(pole, 'Ala{Enter}Ola{Enter}');
+    expect(api.addOsoba).toHaveBeenCalledTimes(1);
+    await zwolnij();
+    expect(pole).toHaveValue('AlaOla');
+  });
+
   it.each([['Ola', 'AlaOla'], ['', '']])('Osoby: dopisane „%s”', async (dopisek, wynik) => {
     const user = userEvent.setup();
     const zwolnij = wstrzymaj(api.addOsoba);

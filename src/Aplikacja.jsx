@@ -86,7 +86,8 @@ const pytanieOWylogowanie = ({ niewyslane, reguly, innyZapis, bylInnyZapis, wysy
   if (niewyslane + reguly === 0 && !innyZapis) {
     return kolejkaDirty ? {} : {
       title: 'Wylogować się?',
-      message: `${bylInnyZapis ? '' : 'Zmiany zapisane offline nie czekają już na wysłanie. '}Nic nie przepadnie.`,
+      // Inny zapis skończył się, ale nie wiadomo jak: niczego nie obiecujemy.
+      message: bylInnyZapis ? null : 'Zmiany zapisane offline nie czekają już na wysłanie. Nic nie przepadnie.',
       confirmLabel: 'Wyloguj',
     };
   }

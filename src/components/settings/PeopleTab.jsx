@@ -14,6 +14,7 @@ export default function PeopleTab({ osoby, transakcje, onOsobyChange, isProcessi
   const countForOsoba = (osoba) => countTransactionsForOsoba(transakcje, osoba);
 
   const handleAddOsoba = async () => {
+    if (isProcessing) return; // Enter działa mimo zablokowanego przycisku
     const nazwa = newOsoba.trim();
     if (!nazwa) {
       showError('Wpisz nazwę osoby');

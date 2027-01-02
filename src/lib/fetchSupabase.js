@@ -4,7 +4,7 @@ import { czyWymieniony, odswiezToken, wymienWygasly, zWaznosciaUrzadzenia } from
 import { biezacyToken, biezacyUzytkownik } from './wlasciciel';
 
 // Funkcje bazy, które tylko czytają, choć są wołane metodą POST.
-const ODCZYTY = /\/rpc\/(match_category_rules|istniejace_odciski|model_zwrotu)/;
+const ODCZYTY = /\/rpc\/(match_category_rules|istniejace_odciski|model_zwrotu|kandydaci_wydatku)/;
 const czyZapis = (adres, { method = 'GET' } = {}) =>
   method !== 'GET' && method !== 'HEAD' && !ODCZYTY.test(String(adres));
 

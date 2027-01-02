@@ -41,7 +41,7 @@ export default function ConfirmDialog({
           )}
           <h3 className="text-lg font-semibold text-gray-800">{title}</h3>
         </div>
-        <p className="text-sm text-gray-600 leading-relaxed">{message}</p>
+        {message && <p className="text-sm text-gray-600 leading-relaxed">{message}</p>}
         <div className="flex gap-3 pt-2">
           <button
             onClick={onCancel}

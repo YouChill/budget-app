@@ -197,6 +197,7 @@ it.each([
 it.each([
   ['/rest/v1/budzety', 'POST', true], ['/rest/v1/kategorie?id=eq.1', 'DELETE', true], ['/rest/v1/transakcje_dowody', 'POST', true],
   ['/rest/v1/transakcje', 'POST', false], ['/rest/v1/transakcje?id=eq.1', 'PATCH', false], ['/auth/v1/user', 'PUT', false], ['/rest/v1/budzety', 'GET', false],
+  ['/rest/v1/rpc/zapisz_fakture', 'POST', true], ['/rest/v1/rpc/kandydaci_wydatku', 'POST', false],
 ])('„Wyloguj” uprzedza o zapisie innym niż transakcja: %s %s', async (sciezka, method, uprzedza) => {
   let odpowiedz;
   vi.stubGlobal('fetch', vi.fn(() => new Promise(r => { odpowiedz = r; })));

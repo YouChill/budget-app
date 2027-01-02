@@ -984,10 +984,10 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
       await wylogujZPaska(user);
       expect(okno()).toHaveTextContent('nie została jeszcze wysłana');
       setOffline(false);
-      await waitFor(() => expect(okno()).toHaveTextContent('jest właśnie wysyłana i mogła jeszcze nie dotrzeć'));
+      await waitFor(() => expect(okno()).toHaveTextContent('Zmiana transakcji jest właśnie wysyłana i mogła jeszcze nie dotrzeć.'));
       await act(async () => { zwolnij({ success: true }); });
       const zwykle = await screen.findByRole('dialog', { name: 'Wylogować się?' });
-      expect(zwykle).toHaveTextContent('Nic nie przepadnie');
+      expect(zwykle).toHaveTextContent('Zmiany zapisane offline nie czekają już na wysłanie. Nic nie przepadnie.');
       expect(pytanie()).not.toBeInTheDocument();
       await user.click(within(zwykle).getByRole('button', { name: 'Wyloguj' }));
       expect(auth.logout).toHaveBeenCalledTimes(1);
@@ -1002,9 +1002,10 @@ describe('App — strażnik niezatwierdzonych zmian kolejki', () => {
       await wylogujZPaska(user);
       const pytanieOZapis = screen.getByRole('dialog', { name: 'Wylogować się?' });
       expect(pytanieOZapis).toHaveTextContent('Trwa zapis, który mógł jeszcze nie dotrzeć. Wylogowanie przerwie wysyłanie');
+      expect(within(pytanieOZapis).getByRole('button', { name: 'Wyloguj' })).toBeInTheDocument();
       await act(async () => { zwolnij(); await zapis; });
-      expect(pytanieOZapis).toHaveTextContent('Nic nie przepadnie.');
-      expect(pytanieOZapis).not.toHaveTextContent('offline');
+      // Nie wiadomo, czy się udał, więc ani straszenia, ani obietnicy.
+      expect(pytanieOZapis).not.toHaveTextContent(/Trwa zapis|przepadnie|offline/);
       await user.click(within(pytanieOZapis).getByRole('button', { name: 'Wyloguj' }));
       expect(auth.logout).toHaveBeenCalledTimes(1);
     });
