@@ -37,8 +37,11 @@ async function przygotuj() {
   const zastane = (await caches.keys()).filter(nazwa => czyWersji(nazwa) && nazwa !== MOJA);
   // Od razu, żeby na urządzeniu nie leżały naraz trzy wersje (#275). Starszej niż
   // poprzednia nikt już nie potrzebuje, chyba że właśnie do niej wracamy.
-  const [, poprzednia = KOPIA] = await czytaj(DZIALAJACE);
-  if (poprzednia !== MOJA) await caches.delete(poprzednia);
+  const [dzialajaca, poprzednia = KOPIA] = await czytaj(DZIALAJACE);
+  // Inna wersja właśnie wchodzi: może to być ta „poprzednia", do której wrócił serwer.
+  const { waiting, active } = self.registration;
+  const ktosWchodzi = waiting || active?.state === 'activating';
+  if (!ktosWchodzi && dzialajaca !== MOJA && poprzednia !== MOJA) await caches.delete(poprzednia);
   await zapisz(ZASTANE, zastane);
 }
 
@@ -48,6 +51,9 @@ async function posprzataj() {
   // Ponowna aktywacja tej samej wersji: poprzednia się nie zmienia.
   const poprzednia = dzialajaca === MOJA ? starsza : dzialajaca;
   await zapisz(DZIALAJACE, [MOJA, poprzednia].filter(Boolean));
+  // Następna już się instaluje i może nią być wersja, którą uznalibyśmy za zbędną
+  // (powrót do wcześniejszej). Resztę usunie jej aktywacja.
+  if (self.registration.installing || self.registration.waiting) return;
   const zbedne = [...zastane, starsza].filter(nazwa => nazwa && nazwa !== MOJA && nazwa !== poprzednia);
   await Promise.all(zbedne.map(nazwa => caches.delete(nazwa)));
   const stan = await caches.open(STAN);

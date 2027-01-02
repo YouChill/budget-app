@@ -37,18 +37,18 @@ function pamieci(poczatkowe = {}) {
     open: vi.fn(otworz),
     keys: async () => [...wszystkie.keys()],
     delete: async (nazwa) => wszystkie.delete(nazwa),
-    match: async (q) => [...wszystkie.values()].map(p => p.get(klucz(q))).find(Boolean),
+    match: vi.fn(async (q) => [...wszystkie.values()].map(p => p.get(klucz(q))).find(Boolean)),
     wersje: () => [...wszystkie.keys()].filter(n => n !== 'budzet-wersje').sort(),
     stan: () => [...(wszystkie.get('budzet-wersje')?.keys() ?? [])].length,
   };
 }
 
 // Uruchamia dołączony plik tak jak importScripts i zwraca wywoływanie zdarzeń.
-function uruchom(caches, wersja = 'A') {
+function uruchom(caches, wersja = 'A', rejestracja = {}) {
   const sluchacze = {};
   const self = {
     location: { origin: ADRES },
-    registration: { scope: ZAKRES },
+    registration: { scope: ZAKRES, ...rejestracja },
     skipWaiting: vi.fn(async () => {}),
     addEventListener: (nazwa, fn) => { sluchacze[nazwa] = fn; },
   };
@@ -64,10 +64,10 @@ function uruchom(caches, wersja = 'A') {
 }
 
 // Cała droga wersji; workbox dokłada pliki w trakcie instalacji.
-async function wdroz(caches, wersja) {
-  const sw = uruchom(caches, wersja);
+async function wdroz(caches, wersja, rejestracja) {
+  const sw = uruchom(caches, wersja, rejestracja);
   await Promise.all([sw.zdarzenie('install'), caches.open(moja(wersja))]);
-  return { ...sw, aktywuj: () => uruchom(caches, wersja).zdarzenie('activate') }; // po uśpieniu: nowa kopia
+  return { ...sw, aktywuj: (stan) => uruchom(caches, wersja, stan).zdarzenie('activate') }; // po uśpieniu: nowa kopia
 }
 
 describe('zbudowany sw.js', () => {
@@ -159,6 +159,39 @@ describe('sw-przejecie.js', () => {
     expect(caches.wersje()).toEqual(['B', 'C'].map(moja));
   });
 
+  // Działa B, poprzednia to A, a serwer wraca do A w trakcie innego wdrożenia.
+  const dzialaB = async () => {
+    const caches = pamieci();
+    for (const wersja of ['A', 'B']) await (await wdroz(caches, wersja)).aktywuj();
+    return caches;
+  };
+
+  it.each(['installing', 'waiting'])('powrót do A, gdy C dopiero się aktywuje (A: %s): C nie kasuje A', async (stan) => {
+    const caches = await dzialaB();
+    const c = await wdroz(caches, 'C');
+    const a = await wdroz(caches, 'A', { waiting: {} });
+    await c.aktywuj({ [stan]: {} });
+    expect(caches.wersje()).toContain(moja('A'));
+    await a.aktywuj();
+    expect(caches.wersje()).toEqual(['A', 'C'].map(moja));
+  });
+
+  it.each([['czeka', { waiting: {} }], ['aktywuje się', { active: { state: 'activating' } }]])('powrót do A, a A %s, gdy instaluje się C: C nie kasuje A', async (_, stan) => {
+    const caches = await dzialaB();
+    const a = await wdroz(caches, 'A');
+    const c = await wdroz(caches, 'C', stan);
+    expect(caches.wersje()).toContain(moja('A'));
+    await a.aktywuj({ installing: {} });
+    await c.aktywuj();
+    expect(caches.wersje()).toEqual(['A', 'C'].map(moja));
+  });
+
+  it('ta sama wersja z nowym sw.js nie usuwa poprzedniej', async () => {
+    const caches = await dzialaB();
+    await (await wdroz(caches, 'B', { active: { state: 'activated' } })).aktywuj();
+    expect(caches.wersje()).toEqual(['A', 'B'].map(moja));
+  });
+
   it('instalacja przerwana albo pominięta: sprząta ją następna aktywacja, działająca wersja zostaje', async () => {
     const caches = pamieci();
     await (await wdroz(caches, 'A')).aktywuj();
@@ -196,9 +229,11 @@ describe('sw-przejecie.js', () => {
   });
 
   it('plik poprzedniej wersji podaje z pamięci, nieznany bierze z serwera, resztę zostawia', async () => {
-    const { fetch, zdarzenie } = uruchom(pamieci({ [moja('B')]: {}, [moja('A')]: { '/assets/index-A.js': 'A' } }));
+    const caches = pamieci({ [moja('B')]: {}, [moja('A')]: { '/assets/index-A.js': 'A' } });
+    const { fetch, zdarzenie } = uruchom(caches);
     const pobierz = (adres, method = 'GET') => zdarzenie('fetch', { request: { url: adres, method } });
     expect(await pobierz(`${ADRES}/assets/index-A.js`)).toBe('A');
+    expect(caches.match.mock.calls[0][1]).toEqual({ ignoreVary: true }); // serwer dokłada Vary
     expect(fetch).not.toHaveBeenCalled();
     expect(await pobierz(`${ADRES}/assets/index-X.js`)).toBe('z serwera');
     expect(await pobierz(`${ADRES}/wydatki/miesiac`)).toBeUndefined();
